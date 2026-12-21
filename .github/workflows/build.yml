@@ -1,6 +1,12 @@
-# Собирает Клиппер в один .exe (Windows) и .app (macOS). Запуск: вкладка Actions → Build → Run workflow.
+# Собирает установщик для Windows (Klipper-Setup.exe) и образ для macOS (Klipper.dmg).
+# Вручную: вкладка Actions → Build → Run workflow. Релиз с файлами: git tag v1.0.1 && git push --tags
 name: Build
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
 jobs:
   build:
     strategy:
@@ -21,5 +27,28 @@ jobs:
             --collect-all faster_whisper --collect-all ctranslate2 --collect-all imageio_ffmpeg \
             --collect-all yt_dlp --collect-data cv2 --collect-all webview \
             main.py
+      - name: Windows installer
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          choco install innosetup -y --no-progress
+          V=$(python -c "from klipper import VERSION; print(VERSION)")
+          KLIPPER_VERSION=$V "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" installer/klipper.iss
+      - name: macOS disk image
+        if: runner.os == 'macOS'
+        run: |
+          mkdir dmg && cp -R dist/Klipper.app dmg/ && ln -s /Applications dmg/Applications
+          hdiutil create -volname "Klipper" -srcfolder dmg -ov -format UDZO dist/Klipper.dmg
       - uses: actions/upload-artifact@v4
-        with: { name: "Klipper-${{ matrix.os }}", path: dist/ }
+        with:
+          name: "Klipper-${{ matrix.os }}"
+          path: |
+            dist/Klipper-Setup.exe
+            dist/Klipper.dmg
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Klipper-Setup.exe
+            dist/Klipper.dmg
