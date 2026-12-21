@@ -69,6 +69,7 @@ const TABS={
  ['skip_start','Пропустить начало, сек','n'],['skip_end','Пропустить конец, сек','n'],['start','Только отрезок: с, сек','n'],['end','до, сек (0 — до конца)','n'],
  ['words','Слова, которые искать (через запятую)','t'],
  ['use_chat','Учитывать чат Twitch (ссылка twitch.tv/videos/…)','b'],['chat_file','Или файл чата JSON (TwitchDownloader)','t'],
+ ['twitch_hash','Хеш запроса чата Twitch (если чат перестал грузиться)','t'],['skip_intro','Режим папки: не брать заставки и «Ранее в сериале»','b'],
  ['chat_weight','Вес чата 0–1','n'],['audio_weight','Вес звука 0–1','n'],
  ['skip_casino','Без казино, рулетки, ставок','b'],['no_repeat','Не повторять уже нарезанные моменты','b']],
 'Оформление':[
@@ -91,7 +92,7 @@ const TABS={
 'Автонарезка':[
  ['channels','Каналы, по одному в строке: twitch.tv/имя, kick.com/имя, youtube.com/@канал','r'],
  ['publish_times','Время публикаций (через запятую)','l']],
-'Сервис':[],
+'Сервис':[['update_repo','Где искать обновления: владелец/репозиторий на GitHub','t']],
 'Публикация':[
  ['caption','Подпись к клипу','t'],
  ['tg_token','Telegram: токен своего бота (от @BotFather)','t'],['tg_chat','Telegram: id чата','t'],
@@ -118,6 +119,7 @@ function extra(k){
  if(k=='Сервис')return `<button id="tr" class="sec full">Тест-рендер: 6 секунд с текущим оформлением</button><video id="trv" controls style="width:100%;max-height:360px;display:none;margin-top:6px"></video>
   <button id="qadd" class="sec full" style="margin-top:8px">Добавить в очередь (вместо запуска сразу)</button><div class="hint" id="qhint"></div>
   <label class="chk"><input id="auto" type="checkbox"> Запускать вместе с системой (Windows и Mac)</label>
+  <button id="upd" class="sec full">Проверить обновления</button><div class="hint" id="uhint"></div>
   <button id="rep" class="sec full">Собрать отчёт для поддержки (без токенов)</button><div class="hint" id="rhint"></div>
   <h3>История запусков</h3><div id="hist" class="plan"></div><button class="sec sm" id="hclr" style="margin-top:6px">Очистить историю</button>`;
  if(k=='Публикация')return `<button id="tgc" class="sec full">Найти id чата по токену (сначала нажми «Старт» в своём боте)</button><div class="hint">Токены хранятся только у тебя на компьютере.</div>`;
@@ -152,6 +154,7 @@ function bind(){bindPick();
   if(r.error){$('fhint').textContent=r.error;return}$('f_filler_video').value=r.file;$('f_layout').value='filler';$('fhint').textContent='Готово: '+r.file});
  on('tr',async()=>{const src=$('source').value.trim();if(!src){$('err').textContent='Укажи видеофайл сверху';return}$('err').textContent='Рендерю тест…';const r=await post('/api/test_render',{source:src,settings:read(),t:30});if(r.error){$('err').textContent=r.error;return}$('err').textContent='';const v=$('trv');v.style.display='block';v.src=r.file;v.play()});
  on('qadd',async()=>{const src=$('source').value.trim();if(!src)return;const r=await post('/api/queue',{source:src,settings:read()});$('qhint').textContent='В очереди: '+r.queued});
+ on('upd',async()=>{const r=await post('/api/update',{repo:$('f_update_repo').value.trim()});$('uhint').textContent=r.error||(r.new?'Есть новая версия '+r.latest+': '+r.url:'У тебя последняя версия '+r.current)});
  on('rep',async()=>{const r=await post('/api/report',{});$('rhint').textContent=r.error||'Готово: '+r.file});
  on('hclr',()=>post('/api/history/clear'));
  if($('auto'))$('auto').onchange=async e=>{const r=await post('/api/autostart',{on:e.target.checked});if(r.error){$('err').textContent=r.error;e.target.checked=!e.target.checked}};

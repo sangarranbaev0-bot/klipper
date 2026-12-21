@@ -24,7 +24,7 @@ def load_json(path):
     return [float(c.get("content_offset_seconds", c.get("contentOffsetSeconds", 0))) for c in items]
 
 
-def fetch(vid, total, cancel=None, progress=None):
+def fetch(vid, total, cancel=None, progress=None, client_id=None, sha=None):
     """Времена всех сообщений повтора чата. Листаем по времени (так Twitch не просит проверку)."""
     times, off = [], 0.0
     while off < total:
@@ -32,12 +32,15 @@ def fetch(vid, total, cancel=None, progress=None):
             raise InterruptedError
         body = [{"operationName": "VideoCommentsByOffsetOrCursor",
                  "variables": {"videoID": vid, "contentOffsetSeconds": off},
-                 "extensions": {"persistedQuery": {"version": 1, "sha256Hash": HASH}}}]
-        r = requests.post(GQL, json=body, headers={"Client-ID": CLIENT_ID}, timeout=20)
+                 "extensions": {"persistedQuery": {"version": 1, "sha256Hash": sha or HASH}}}]
+        r = requests.post(GQL, json=body, headers={"Client-ID": client_id or CLIENT_ID}, timeout=20)
         r.raise_for_status()
         j = r.json()[0]
         if "errors" in j:
-            raise RuntimeError(j["errors"][0].get("message", "ошибка Twitch"))
+            m = j["errors"][0].get("message", "ошибка Twitch")
+            if "PersistedQuery" in m:
+                m += ". Twitch сменил внутренний запрос: впиши новый хеш в «Хеш запроса чата» на вкладке «Нарезка» или загрузи чат файлом JSON"
+            raise RuntimeError(m)
         edges = ((j.get("data") or {}).get("video") or {}).get("comments", {}).get("edges") or []
         if not edges:
             off += 30  # пустое место в чате, прыгаем дальше

@@ -1,5 +1,6 @@
 """Локальный сервер: интерфейс в браузере/окне + JSON-API. Только stdlib."""
-import json, mimetypes, os, subprocess, sys, threading, time, urllib.parse
+import json
+import re, mimetypes, os, subprocess, sys, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -143,6 +144,21 @@ def set_autostart(on):
         raise RuntimeError("Автозапуск есть только для Windows и macOS")
 
 
+def check_update(repo, api="https://api.github.com"):
+    """Новее ли последний релиз на GitHub, чем эта версия."""
+    import requests
+    from . import VERSION
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo or ""):
+        raise ValueError("Впиши репозиторий в виде владелец/название")
+    r = requests.get(f"{api}/repos/{repo}/releases/latest", timeout=15, headers={"Accept": "application/vnd.github+json"})
+    if r.status_code == 404:
+        raise ValueError("У репозитория нет релизов (или он закрыт)")
+    r.raise_for_status()
+    j = r.json()
+    key = lambda v: [int(x) for x in re.findall(r"\d+", v)]
+    return {"current": VERSION, "latest": j["tag_name"], "new": key(j["tag_name"]) > key(VERSION), "url": j["html_url"]}
+
+
 def make_report():
     """Архив для поддержки: журнал и история. Токены и ключи не включаем."""
     import zipfile
@@ -281,6 +297,8 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/api/history/clear":
             HISTORY.write_text("[]")
             return self.send_json({"ok": True})
+        if self.path == "/api/update":
+            return self.send_json(check_update(body.get("repo", "")))
         if self.path == "/api/report":
             return self.send_json({"file": make_report()})
         if self.path == "/api/autostart":

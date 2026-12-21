@@ -56,6 +56,11 @@ DEFAULTS = {
     "particles": "",        # snow | sparks | "" — частицы поверх клипа
     "ad_file": "", "ad_when": "middle",   # свой рекламный ролик: middle | end | секунда
     "part_text": "",        # подпись у частей, например «Часть {n} из {total}»
+    "update_repo": "",      # «владелец/репозиторий» на GitHub, где лежат релизы
+    "twitch_client": "",    # свой Client-ID, если встроенный перестал работать
+    "twitch_hash": "",      # свой хеш запроса чата (меняется у Twitch)
+    "skip_ranges": [],      # [[с, по], …] секунды, где не искать моменты (ставит режим папки)
+    "skip_intro": True,     # в режиме папки не брать заставки и «Ранее в сериале»
     "phrase_only": False,   # резать только места, где сказаны слова из поля «Слова»
     "channels": [],         # автонарезка: каналы Twitch/Kick/YouTube
     "publish_times": ["12:00", "18:00"],
@@ -118,6 +123,47 @@ def audio_energy(path, start=0, end=0, cancel=None, progress=None):
         p.stdout.close()
         p.wait()
     return np.array(out, dtype=np.float32)
+
+
+def common_ranges(a, b, win=20, thr=0.93, lo=10):
+    """Места, где две серии звучат одинаково (заставка, «Ранее в сериале»).
+    a, b — громкость по секундам. Возвращает диапазоны секунд серии a.
+    shortcut: сравнивается только огибающая громкости, не сам звук; сдвиг ищется целыми секундами."""
+    if a.size < win or b.size < win:
+        return []
+    da, db_ = (20 * np.log10(x + 1.0) for x in (a, b))
+    wb = np.lib.stride_tricks.sliding_window_view(db_, win)
+    wb = wb - wb.mean(1, keepdims=True)
+    nb = np.linalg.norm(wb, axis=1)
+    hit = np.zeros(a.size, bool)
+    for i in range(a.size - win + 1):
+        w = da[i:i + win] - da[i:i + win].mean()
+        n = np.linalg.norm(w)
+        if n < 3:  # тишина или ровный шум: совпадение ничего не значит
+            continue
+        c = (wb @ w) / (nb * n + 1e-9)
+        j = int(c.argmax())
+        if c[j] >= thr:  # одинаковый всплеск на ровном фоне не считается: совпасть должны минимум 3 из 4 частей окна
+            q = win // 4
+            pa, pb = da[i:i + win], db_[j:j + win]
+            with np.errstate(all="ignore"):  # ровный кусок даёт nan, это «не совпало»
+                ok = sum(np.corrcoef(pa[k:k + q], pb[k:k + q])[0, 1] >= 0.7 for k in range(0, win - q + 1, q))
+            if ok >= 3:
+                hit[i:i + win] = True
+    out, i = [], 0
+    while i < hit.size:
+        if hit[i]:
+            j = i
+            while j < hit.size and hit[j]:
+                j += 1
+            # одиночный всплеск на ровном фоне тоже «совпадает» с таким же в другой серии: отсекаем
+            # диапазоны, где громкость почти не отличается от обычной
+            if j - i >= lo and (np.abs(da[i:j] - np.median(da)) > 3).mean() >= 0.5:
+                out.append((i, j))
+            i = j
+        else:
+            i += 1
+    return out
 
 
 def score_energy(rms):
@@ -499,7 +545,8 @@ def _chat_times(url, dur, cfg, log, cancel, progress):
         vid = chat.vod_id(url)
         if cfg["use_chat"] and vid:
             log("Качаю чат стрима…")
-            return chat.fetch(vid, dur, cancel, lambda f: progress(0.2 + f * 0.1))
+            return chat.fetch(vid, dur, cancel, lambda f: progress(0.2 + f * 0.1),
+                              cfg.get("twitch_client") or None, cfg.get("twitch_hash") or None)
     except InterruptedError:
         raise
     except Exception as e:
@@ -515,7 +562,8 @@ def _chat_times(url, dur, cfg, log, cancel, progress):
         vid = chat.vod_id(url)
         if cfg["use_chat"] and vid:
             log("Качаю чат стрима…")
-            return chat.fetch(vid, dur, cancel, lambda f: progress(0.2 + f * 0.1))
+            return chat.fetch(vid, dur, cancel, lambda f: progress(0.2 + f * 0.1),
+                              cfg.get("twitch_client") or None, cfg.get("twitch_hash") or None)
     except InterruptedError:
         raise
     except Exception as e:
@@ -553,10 +601,21 @@ def run(source, out_dir, cfg, log, progress, cancel):
         if not vids:
             raise RuntimeError("В папке нет видеофайлов")
         allc = []
+        env = {}
+        if cfg["skip_intro"] and len(vids) > 1:
+            log("Ищу заставки и повторы между сериями (первые 10 минут)…")
+            for f in vids:
+                env[f] = audio_energy(os.path.join(source, f), 0, 600, cancel)
         for i, f in enumerate(vids):
             log(f"Файл {i + 1}/{len(vids)}: {f}")
+            skip = []
+            if env:
+                other = vids[i + 1] if i + 1 < len(vids) else vids[i - 1]
+                skip = common_ranges(env[f], env[other])
+                if skip:
+                    log("Не режу повторяющиеся места: " + ", ".join(f"{a}–{b} с" for a, b in skip))
             try:
-                allc += run(os.path.join(source, f), out_dir, cfg, log,
+                allc += run(os.path.join(source, f), out_dir, {**cfg, "skip_ranges": skip}, log,
                             lambda p, i=i: progress((i + p) / len(vids)), cancel)
             except RuntimeError as e:  # в одном файле ничего не нашлось — идём дальше
                 log(f"{f}: {e}")
@@ -580,6 +639,8 @@ def run(source, out_dir, cfg, log, progress, cancel):
         log("Ищу слова в речи (долго на длинных видео)…")
         hits = phrase_boost(source, cfg["words"], cfg["whisper_model"], cfg["start"], end, cancel)
     score = score_energy(rms)
+    for a_, b_ in cfg["skip_ranges"]:  # заставки и повторы из режима папки
+        score[max(0, int(a_ - cfg["start"])): max(0, int(b_ - cfg["start"]))] = 0
     if cfg["phrase_only"]:
         if not hits:
             raise RuntimeError("Этих слов в речи не нашлось")
