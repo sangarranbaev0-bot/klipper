@@ -22,7 +22,8 @@ jobs:
         shell: bash
         run: |
           SEP=":"; [ "$RUNNER_OS" = "Windows" ] && SEP=";"
-          pyinstaller --noconfirm --windowed --name Klipper \
+          ICON="installer/icon.ico"; [ "$RUNNER_OS" = "macOS" ] && ICON="installer/icon.icns"
+          pyinstaller --noconfirm --windowed --name Klipper --icon "$ICON" \
             --add-data "klipper/ui${SEP}klipper/ui" \
             --collect-all faster_whisper --collect-all ctranslate2 --collect-all imageio_ffmpeg \
             --collect-all yt_dlp --collect-data cv2 --collect-all webview \

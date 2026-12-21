@@ -11,7 +11,13 @@ OutputDir=..\dist
 OutputBaseFilename=Klipper-Setup
 Compression=lzma2/fast
 SolidCompression=yes
-WizardStyle=modern
+WizardStyle=modern dark
+WizardImageFile=side.bmp
+WizardSmallImageFile=small.bmp
+SetupIconFile=icon.ico
+DisableWelcomePage=no
+DisableProgramGroupPage=yes
+AppPublisher=Клиппер
 UninstallDisplayIcon={app}\Klipper.exe
 ArchitecturesInstallIn64BitMode=x64compatible
 
