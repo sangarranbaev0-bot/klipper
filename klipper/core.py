@@ -1,0 +1,644 @@
+"""Ядро клиппера: поиск ярких моментов, нарезка 9:16, субтитры, загрузка.
+
+Всё работает через ffmpeg (его даёт imageio-ffmpeg, отдельная установка не нужна),
+поэтому одинаково на Windows и macOS.
+"""
+import json, math, os, random, re, shutil, subprocess, sys, tempfile, threading
+import numpy as np
+from . import chat
+
+NO_WINDOW = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
+SR = 16000  # частота для анализа звука
+
+DEFAULTS = {
+    "clips": 10,            # сколько клипов
+    "pre": 20,              # секунд до пика
+    "post": 12,             # секунд после пика
+    "min_gap": 90,          # минимум между клипами
+    "skip_start": 0,        # не искать в первых N сек
+    "skip_end": 0,          # и в последних N сек
+    "layout": "center",     # center | facecam | blur
+    "facecam": [0.0, 0.0, 0.262, 0.262],  # x, y, w, h долями кадра
+    "subtitles": True,
+    "whisper_model": "small",
+    "sub_font": "Arial Black",
+    "sub_size": 78,
+    "words": "",            # слова/фразы через запятую: такие места берутся в первую очередь
+    "word_boost": 3.0,
+    "start": 0,             # анализировать только отрезок (сек); end=0 — до конца
+    "end": 0,
+    "crf": 20,
+    "use_chat": True,       # чат Twitch (для ссылок twitch.tv/videos/…)
+    "chat_file": "",        # или файл чата JSON из TwitchDownloader
+    "chat_weight": 0.7,
+    "audio_weight": 0.3,
+    "chat_delay": 5,        # через сколько секунд после события чат реагирует
+    "mode": "best",         # best = лучшие моменты, parts = всё видео по частям
+    "part_by": "len",       # len = по длине части, count = по числу частей
+    "part_len": 60,
+    "parts_n": 5,
+    "skip_casino": True,    # выкинуть моменты с рулеткой, слотами, ставками
+    "no_repeat": True,      # не брать моменты, из которых уже нарезали
+    "mask_profanity": False,  # мат: звёздочки в субтитрах и тишина в звуке
+    "top_text": "",         # надпись сверху на весь клип
+    "filler_video": "",     # свой ролик для раскладки «залипалка» (внизу, по кругу)
+    "font_dir": "",         # папка со своими шрифтами для субтитров
+    "fx_zoom": 0,           # уникализация: макс. приближение, %
+    "fx_tilt": 0,           # макс. наклон кадра, градусы
+    "fx_hue": 0,            # макс. сдвиг оттенка, градусы
+    "fx_grain": 0,          # зерно 0–30
+    "fx_vignette": False, "fx_sharpen": False,
+    "fx_border": 0, "fx_border_color": "#ffffff",   # рамка, пикселей
+    "fx_progress": False, "fx_progress_color": "#ff3366",  # полоса прогресса снизу
+    "fx_random": True,      # у каждого клипа своя случайная сила эффектов (до максимума)
+    "blur_areas": [],       # области исходного кадра для размытия (реклама, ники): [x, y, w, h] долями
+    "overlay_image": "", "overlay_pos": "bottom", "overlay_size": 60,  # картинка/логотип поверх (ширина, % кадра)
+    "particles": "",        # snow | sparks | "" — частицы поверх клипа
+    "ad_file": "", "ad_when": "middle",   # свой рекламный ролик: middle | end | секунда
+    "part_text": "",        # подпись у частей, например «Часть {n} из {total}»
+    "phrase_only": False,   # резать только места, где сказаны слова из поля «Слова»
+    "channels": [],         # автонарезка: каналы Twitch/Kick/YouTube
+    "publish_times": ["12:00", "18:00"],
+    "caption": "",
+    "tg_token": "", "tg_chat": "", "tg_auto": False, "tg_as_file": False,
+    "yt_secrets": "", "yt_auto": False, "yt_privacy": "private", "yt_title": "", "yt_desc": "", "yt_tags": "",
+}
+
+
+def ffmpeg_exe():
+    exe = os.environ.get("KLIPPER_FFMPEG") or shutil.which("ffmpeg")
+    if exe:
+        return exe
+    import imageio_ffmpeg
+    return imageio_ffmpeg.get_ffmpeg_exe()
+
+
+def _run(args, **kw):
+    return subprocess.run([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", *args],
+                          capture_output=True, text=True, **NO_WINDOW, **kw)
+
+
+def duration(path):
+    p = subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", path], capture_output=True,
+                       text=True, **NO_WINDOW)
+    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.?\d*)", p.stderr)
+    if not m:
+        raise RuntimeError("Не удалось прочитать видео: " + path)
+    h, mi, s = m.groups()
+    return int(h) * 3600 + int(mi) * 60 + float(s)
+
+
+# ---------- поиск моментов ----------
+
+def audio_energy(path, start=0, end=0, cancel=None, progress=None):
+    """Громкость по секундам (RMS), читаем поток ffmpeg, память почти не растёт."""
+    args = [ffmpeg_exe(), "-hide_banner", "-loglevel", "error"]
+    if start:
+        args += ["-ss", str(start)]
+    args += ["-i", path]
+    if end:
+        args += ["-t", str(end - start)]
+    args += ["-vn", "-ac", "1", "-ar", str(SR), "-f", "s16le", "-"]
+    total = (end or duration(path)) - start
+    p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **NO_WINDOW)
+    out, chunk = [], SR * 2
+    try:
+        while True:
+            if cancel and cancel.is_set():
+                p.kill()
+                raise InterruptedError
+            b = p.stdout.read(chunk)
+            if not b:
+                break
+            x = np.frombuffer(b[: len(b) // 2 * 2], dtype=np.int16).astype(np.float32)
+            out.append(float(np.sqrt(np.mean(x * x))) if x.size else 0.0)
+            if progress and len(out) % 60 == 0:
+                progress(len(out) / max(total, 1))
+    finally:
+        p.stdout.close()
+        p.wait()
+    return np.array(out, dtype=np.float32)
+
+
+def score_energy(rms):
+    """Яркость момента: громко относительно соседей + резкий скачок громкости."""
+    if rms.size < 10:
+        return np.zeros_like(rms)
+    db = 20 * np.log10(rms + 1.0)
+    k = np.ones(5) / 5
+    smooth = np.convolve(db, k, mode="same")
+    base = np.convolve(db, np.ones(61) / 61, mode="same")  # фон за минуту
+    z = (smooth - base) / (db.std() + 1e-6)
+    jump = np.maximum(0, smooth - np.roll(smooth, 3))
+    sc = z + jump / (db.std() + 1e-6)
+    sc[:30] = 0  # края: свёртка там врёт
+    sc[-30:] = 0
+    return sc
+
+
+def phrase_boost(path, words, model, start, end, cancel=None, progress=None):
+    """[(время, вес)] там, где в речи встретились нужные слова. Окончания не важны."""
+    stems = []
+    for w in re.split(r"[,\n]", words):
+        w = w.strip().lower()
+        if w:
+            stems.append(w if " " in w else w[: max(3, len(w) - 2)])
+    if not stems:
+        return []
+    hits = []
+    segs, _ = _whisper(model).transcribe(_wav(path, start, end - start if end else 0),
+                                         vad_filter=True, word_timestamps=True)
+    for s in segs:
+        if cancel and cancel.is_set():
+            raise InterruptedError
+        for w in s.words or []:
+            t = w.word.lower().strip(" .,!?…")
+            if any(t.startswith(st) for st in stems):
+                hits.append(start + w.start)
+        if s.text and any(st in s.text.lower() for st in stems if " " in st):
+            hits.append(start + s.start)
+        if progress:
+            progress(s.end / max((end - start) or 1, 1))
+    return hits
+
+
+def pick_moments(score, cfg, extra_hits=(), avoid=()):
+    """Лучшие пики с учётом отступов и минимальной дистанции."""
+    s = score.copy()
+    for t in extra_hits:
+        i = int(t)
+        if 0 <= i < s.size:
+            s[max(0, i - 3): i + 4] += cfg["word_boost"]
+    off = int(cfg["start"])
+    n = s.size
+    s[: max(0, cfg["skip_start"] - off)] = -1e9
+    if cfg["skip_end"]:
+        s[max(0, n - cfg["skip_end"]):] = -1e9
+    for t in avoid:  # из этих мест уже нарезали
+        i = int(t) - off
+        s[max(0, i - cfg['min_gap'] // 2): max(0, i + cfg['min_gap'] // 2)] = -1e9
+    picked = []
+    for i in np.argsort(-s):
+        if s[i] < 0.5 or len(picked) >= cfg["clips"]:
+            break
+        if all(abs(i - j) >= cfg["min_gap"] for j, _ in picked):
+            picked.append((int(i), float(s[i])))
+    total = off + n
+    res = []
+    for i, sc in sorted(picked, key=lambda p: -p[1]):
+        t = off + i
+        a = max(0.0, t - cfg["pre"])
+        b = min(float(total), t + cfg["post"])
+        res.append({"peak": t, "start": a, "end": b, "score": round(sc, 2)})
+    return res
+
+
+
+# ---------- нарезка ----------
+
+CASINO = re.compile(r"\b(рулетк|слот|казино|ставк|занос|фриспин|фри спин|джекпот|casino|jackpot|roulette)", re.I)
+PROFANITY = re.compile(r"(хуй|хуё|хуя|хуе|пизд|бляд|блят|ёб|еб[аеиоуы]|сука|суки|мудак|мудил|залуп|пидор|пидр)", re.I)
+
+
+def is_casino(words):
+    return len(CASINO.findall(" ".join(w[0] for w in words))) >= 2
+
+
+def mask_word(w):
+    t = w.strip(" .,!?…-")
+    return w.replace(t, t[0] + "*" * (len(t) - 1)) if t and PROFANITY.search(t) else w
+
+
+def layout_graph(cfg, face=None):
+    """Граф ffmpeg: вход [0:v] (и [1:v] у залипалки), выход без метки, к нему дописываются субтитры."""
+    lay = cfg["layout"]
+    if lay == "facecam":
+        x, y, w, h = cfg["facecam"]
+        return (f"[0:v]split[a][b];[a]crop=iw*{w}:ih*{h}:iw*{x}:ih*{y},"
+                f"scale=1080:608:force_original_aspect_ratio=increase,crop=1080:608[cam];"
+                f"[b]scale=1080:1312:force_original_aspect_ratio=increase,crop=1080:1312[game];"
+                f"[cam][game]vstack,setsar=1")
+    if lay == "filler":
+        x, y, w, h = cfg["facecam"]
+        return (f"[0:v]split[a][b];[a]crop=iw*{w}:ih*{h}:iw*{x}:ih*{y},"
+                f"scale=1080:608:force_original_aspect_ratio=increase,crop=1080:608[cam];"
+                f"[b]scale=1080:700:force_original_aspect_ratio=increase,crop=1080:700[game];"
+                f"[1:v]scale=1080:612:force_original_aspect_ratio=increase,crop=1080:612[fill];"
+                f"[cam][game][fill]vstack=inputs=3,setsar=1")
+    if lay in ("blur", "movie"):
+        return ("[0:v]split[a][b];[a]scale=1080:1920:force_original_aspect_ratio=increase,"
+                "crop=1080:1920,boxblur=25:5[bg];[b]scale=1080:-2[fg];"
+                "[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1")
+    if lay == "face":  # крупно, окно 9:16 вокруг лица
+        fx, fy = face or (0.5, 0.5)
+        z = 1.6
+        return (f"[0:v]crop='min(iw,ih*9/16)/{z}':'min(ih,iw*16/9)/{z}':"
+                f"'min(max(iw*{fx}-out_w/2,0),iw-out_w)':'min(max(ih*{fy}-out_h/2,0),ih-out_h)',"
+                f"scale=1080:1920,setsar=1")
+    return "[0:v]crop='min(iw,ih*9/16)':'min(ih,iw*16/9)',scale=1080:1920,setsar=1"
+
+
+def face_center(src, a, b):
+    """Где лицо в кадре (доли 0–1): медиана по 6 кадрам клипа. Окно не следит за лицом, а стоит на месте."""
+    import cv2
+    d = max(b - a, 1)
+    p = subprocess.run([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-ss", str(a), "-t", str(d), "-i", src,
+                        "-vf", f"fps=6/{d},scale=640:360", "-pix_fmt", "gray", "-f", "rawvideo", "-"],
+                       capture_output=True, **NO_WINDOW)
+    det = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+    pts = []
+    for i in range(len(p.stdout) // (640 * 360)):
+        img = np.frombuffer(p.stdout, np.uint8, 640 * 360, i * 640 * 360).reshape(360, 640)
+        f = det.detectMultiScale(img, 1.1, 5, minSize=(40, 40))
+        if len(f):
+            x, y, w, h = max(f, key=lambda r: r[2] * r[3])
+            pts.append(((x + w / 2) / 640, (y + h / 2) / 360))
+    return (float(np.median([q[0] for q in pts])), float(np.median([q[1] for q in pts]))) if pts else None
+
+
+def _hex(c):
+    return "0x" + c.lstrip("#")
+
+
+def blur_prefix(cfg):
+    """Размываем выбранные области исходного кадра до раскладки. Возвращает (граф, имя метки входа)."""
+    areas = cfg.get("blur_areas") or []
+    if not areas:
+        return "", "[0:v]"
+    g, cur = "", "[0:v]"
+    for i, (x, y, w, h) in enumerate(areas):
+        g += (f"{cur}split[a{i}][b{i}];[b{i}]crop=iw*{w}:ih*{h}:iw*{x}:ih*{y},boxblur=25:4[z{i}];"
+              f"[a{i}][z{i}]overlay=W*{x}:H*{y}[v{i}];")
+        cur = f"[v{i}]"
+    return g, cur
+
+
+def fx_chain(cfg, rng, dur):
+    """Фильтры уникализации после раскладки (1080×1920). Возвращает (цепочка фильтров, граф с полосой прогресса)."""
+    k = (lambda mx: rng.uniform(0.4 * mx, mx)) if cfg["fx_random"] else (lambda mx: mx)
+    f = []
+    z, a = 1.0 + k(cfg["fx_zoom"]) / 100, k(cfg["fx_tilt"]) * rng.choice((-1, 1))
+    if a:
+        z = max(z, math.cos(math.radians(a)) + 1.78 * math.sin(math.radians(abs(a))) + 0.01)  # чтобы не было чёрных углов
+    if z > 1.0001:
+        f.append(f"scale=iw*{z:.4f}:ih*{z:.4f}")
+    if a:
+        f.append(f"rotate={math.radians(a):.5f}:ow=iw:oh=ih:fillcolor=black")
+    if z > 1.0001:
+        f.append("crop=1080:1920")
+    if cfg["fx_hue"]:
+        f.append(f"hue=h={k(cfg['fx_hue']) * rng.choice((-1, 1)):.1f}")
+    if cfg["fx_grain"]:
+        f.append(f"noise=alls={int(k(cfg['fx_grain']))}:allf=t")
+    if cfg["fx_vignette"]:
+        f.append("vignette=PI/5")
+    if cfg["fx_sharpen"]:
+        f.append("unsharp=5:5:0.8")
+    if cfg["fx_border"]:
+        f.append(f"drawbox=0:0:iw:ih:color={_hex(cfg['fx_border_color'])}:t={int(cfg['fx_border'])}")
+    prog = ""
+    if cfg["fx_progress"]:
+        prog = (f"[m];color=c={_hex(cfg['fx_progress_color'])}:s=1080x14:r=30:d={dur:.2f}[bar];"
+                f"[m][bar]overlay=x='-w+w*t/{dur:.2f}':y=H-h:shortest=1")
+    return ("," + ",".join(f)) if f else "", prog
+
+
+_models = {}
+_mlock = threading.Lock()
+
+
+def _whisper(name):
+    with _mlock:
+        if name not in _models:
+            from faster_whisper import WhisperModel
+            try:
+                _models[name] = WhisperModel(name, device="cuda", compute_type="float16")
+            except Exception:
+                _models[name] = WhisperModel(name, device="cpu", compute_type="int8")
+        return _models[name]
+
+
+def _wav(path, start, dur):
+    tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
+    tmp.close()
+    a = ["-ss", str(start)] if start else []
+    d = ["-t", str(dur)] if dur else []
+    _run([*a, "-i", path, *d, "-vn", "-ac", "1", "-ar", str(SR), "-y", tmp.name])
+    return tmp.name
+
+
+def _ts(t):
+    h, r = divmod(t, 3600)
+    m, s = divmod(r, 60)
+    return f"{int(h)}:{int(m):02d}:{s:05.2f}"
+
+
+def make_ass(words, cfg, label=""):
+    """Субтитры по 3 слова + надпись сверху. Крупно, белые с чёрной обводкой, заглавными."""
+    st = ("Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,"
+          "Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,"
+          "MarginR,MarginV,Encoding\n")
+    f, n = cfg["sub_font"], cfg["sub_size"]
+    head = ("[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n\n[V4+ Styles]\n" + st +
+            f"Style: Default,{f},{n},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,6,2,2,60,60,420,1\n"
+            f"Style: Top,{f},{int(n * .8)},&H0000E5FF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,6,2,8,60,60,160,1\n\n"
+            "[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n")
+    lines = []
+    if cfg["top_text"].strip():
+        lines.append(f"Dialogue: 0,0:00:00.00,9:00:00.00,Top,,0,0,0,,{cfg['top_text'].strip()}")
+    if label:
+        lines.append(f"Dialogue: 0,0:00:00.00,9:00:00.00,Top,,0,0,330,,{label.upper()}")
+    for i in range(0, len(words), 3):
+        g = words[i:i + 3]
+        end = g[-1][2]
+        if i + 3 < len(words):
+            end = max(end, min(words[i + 3][1], end + 0.3))
+        text = " ".join(w[0] for w in g).upper().replace("\n", " ")
+        lines.append(f"Dialogue: 0,{_ts(g[0][1])},{_ts(end)},Default,,0,0,0,,{text}")
+    return head + "\n".join(lines) + "\n"
+
+
+def transcribe_clip(src, a, b, cfg):
+    wav = _wav(src, a, b - a)
+    try:
+        segs, _ = _whisper(cfg["whisper_model"]).transcribe(wav, vad_filter=True, word_timestamps=True)
+        return [(w.word.strip(), w.start, w.end) for s in segs for w in (s.words or []) if w.word.strip()]
+    finally:
+        os.unlink(wav)
+
+
+def cut_clip(src, m, out, cfg, words=None):
+    """Один клип. words — слова клипа (если уже распознаны). Субтитры не вышли — клип всё равно сохраняется."""
+    work = tempfile.mkdtemp()
+    warn = None
+    face = None
+    if cfg["layout"] == "face":
+        face = face_center(src, m["start"], m["end"])
+    dur = m["end"] - m["start"]
+    graph = layout_graph(cfg, face)
+    pre, cur = blur_prefix(cfg)
+    if pre:
+        graph = pre + graph.replace("[0:v]", cur, 1)
+    fx, prog = fx_chain(cfg, random.Random(out), dur)
+    graph += fx + prog
+    inputs = ["-ss", str(m["start"]), "-i", src]
+    n = 1  # номер следующего входа ffmpeg
+    if cfg["layout"] == "filler":
+        if not os.path.isfile(cfg["filler_video"]):
+            raise FileNotFoundError("Для раскладки «залипалка» укажи свой ролик (filler_video)")
+        inputs += ["-stream_loop", "-1", "-i", cfg["filler_video"]]
+        n += 1
+    if cfg["overlay_image"]:  # картинка или логотип поверх кадра
+        if not os.path.isfile(cfg["overlay_image"]):
+            raise FileNotFoundError("Картинка не найдена: " + cfg["overlay_image"])
+        pos = {"bottom": "(W-w)/2:H-h-120", "top": "(W-w)/2:120", "center": "(W-w)/2:(H-h)/2",
+               "top-right": "W-w-40:40", "bottom-right": "W-w-40:H-h-120"}[cfg["overlay_pos"]]
+        inputs += ["-loop", "1", "-i", cfg["overlay_image"]]
+        graph += (f"[g{n}];[{n}:v]scale=1080*{cfg['overlay_size'] / 100}:-1,format=rgba[i{n}];"
+                  f"[g{n}][i{n}]overlay={pos}:shortest=1")
+        n += 1
+    if cfg["particles"]:  # снег/искры по экрану
+        from . import filler
+        pv = filler.particles_file(cfg["particles"])
+        inputs += ["-stream_loop", "-1", "-i", pv]
+        graph += (f"[g{n}];[{n}:v]format=gbrp[p{n}];[g{n}]format=gbrp[q{n}];"
+                  f"[q{n}][p{n}]blend=all_mode=screen:shortest=1")
+        n += 1
+    af = []
+    if words and cfg["mask_profanity"]:
+        bad = [(w[1], w[2]) for w in words if PROFANITY.search(w[0])]
+        words = [(mask_word(w[0]), w[1], w[2]) for w in words]
+        if bad:
+            af = ["-af", "volume=enable='" + "+".join(f"between(t,{a:.2f},{b:.2f})" for a, b in bad[:60]) + "':volume=0"]
+    if (cfg["subtitles"] and words) or cfg["top_text"].strip() or m.get("part_label"):
+        open(os.path.join(work, "s.ass"), "w", encoding="utf8").write(
+            make_ass(words if cfg["subtitles"] and words else [], cfg, m.get("part_label", "")))
+        graph += ",ass=s.ass" + (f":fontsdir={shlex_q(cfg['font_dir'])}" if cfg["font_dir"] else "")
+    r = _run([*inputs, "-t", str(dur), "-filter_complex", graph + "[vout]", "-map", "[vout]", "-map", "0:a?", *af,
+              "-c:v", "libx264", "-preset", "veryfast", "-crf", str(cfg["crf"]), "-pix_fmt", "yuv420p",
+              "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-y", os.path.abspath(out)], cwd=work)
+    shutil.rmtree(work, ignore_errors=True)
+    if r.returncode:
+        raise RuntimeError(r.stderr.strip()[-400:])
+    if cfg["ad_file"]:
+        insert_ad(out, cfg["ad_file"], cfg["ad_when"])
+    return warn
+
+
+def insert_ad(clip, ad, when="middle"):
+    """Вставляет свой рекламный ролик в клип: в середину, в конец или на секунде N."""
+    if not os.path.isfile(ad):
+        raise FileNotFoundError("Реклама не найдена: " + ad)
+    total = duration(clip)
+    t = total / 2 if when == "middle" else total if when == "end" else min(float(when), total)
+    has_a = "Audio:" in subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", ad], capture_output=True, text=True,
+                                       **NO_WINDOW).stderr
+    fmt = "aformat=sample_rates=44100:channel_layouts=stereo"
+    adur = duration(ad)
+    a2 = f"[1:a]{fmt},asetpts=PTS-STARTPTS[a2];" if has_a else f"anullsrc=r=44100:cl=stereo,atrim=0:{adur:.2f}[a2];"
+    parts = [("v1", "a1", f"trim=0:{t:.3f}", f"atrim=0:{t:.3f}")]
+    g = (f"[0:v]trim=0:{t:.3f},setpts=PTS-STARTPTS[v1];[0:a]{fmt},atrim=0:{t:.3f},asetpts=PTS-STARTPTS[a1];"
+         f"[1:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1,setpts=PTS-STARTPTS[v2];{a2}")
+    seq = "[v1][a1][v2][a2]"
+    cnt = 2
+    if t < total - 0.1:
+        g += (f"[0:v]trim={t:.3f},setpts=PTS-STARTPTS[v3];[0:a]{fmt},atrim={t:.3f},asetpts=PTS-STARTPTS[a3];")
+        seq += "[v3][a3]"
+        cnt = 3
+    tmp = clip + ".ad.mp4"
+    r = _run(["-i", clip, "-i", ad, "-filter_complex", g + f"{seq}concat=n={cnt}:v=1:a=1[vo][ao]", "-map", "[vo]",
+              "-map", "[ao]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+              "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-y", tmp])
+    if r.returncode:
+        raise RuntimeError("реклама не вставилась: " + r.stderr.strip()[-300:])
+    os.replace(tmp, clip)
+
+
+def test_render(src, cfg, t, out, seconds=6):
+    """Быстрый пробный клип с текущими настройками, чтобы посмотреть оформление."""
+    cfg = {**DEFAULTS, **cfg, "crf": 30}
+    m = {"start": float(t), "end": min(float(t) + seconds, duration(src)), "part_label": cfg["part_text"].format(n=1, total=1)
+         if cfg["part_text"] else ""}
+    words = None
+    if cfg["subtitles"] or cfg["mask_profanity"]:
+        try:
+            words = transcribe_clip(src, m["start"], m["end"], cfg)
+        except Exception:
+            pass
+    cut_clip(src, m, out, cfg, words)
+    return out
+
+
+def shlex_q(p):
+    return "'" + p.replace("\\", "/").replace(":", "\\:").replace("'", "") + "'"
+
+
+# ---------- загрузка ----------
+
+def download(url, folder, progress=None):
+    from yt_dlp import YoutubeDL
+
+    def hook(d):
+        if progress and d.get("status") == "downloading" and d.get("total_bytes"):
+            progress(d["downloaded_bytes"] / d["total_bytes"])
+
+    opts = {"format": "bv*[height<=1080]+ba/b[height<=1080]/b", "merge_output_format": "mp4",
+            "outtmpl": os.path.join(folder, "%(id)s.%(ext)s"), "ffmpeg_location": ffmpeg_exe(),
+            "progress_hooks": [hook], "quiet": True, "noprogress": True}
+    with YoutubeDL(opts) as y:
+        info = y.extract_info(url, download=True)
+        return y.prepare_filename(info) if os.path.exists(y.prepare_filename(info)) else \
+            os.path.splitext(y.prepare_filename(info))[0] + ".mp4"
+
+
+def _chat_times(url, dur, cfg, log, cancel, progress):
+    """Времена сообщений чата или [] (тогда ищем только по звуку)."""
+    try:
+        if cfg["chat_file"]:
+            return chat.load_json(cfg["chat_file"])
+        vid = chat.vod_id(url)
+        if cfg["use_chat"] and vid:
+            log("Качаю чат стрима…")
+            return chat.fetch(vid, dur, cancel, lambda f: progress(0.2 + f * 0.1))
+    except InterruptedError:
+        raise
+    except Exception as e:
+        log(f"Чат недоступен ({e}), ищу только по звуку")
+    return []
+
+
+def _chat_times(url, dur, cfg, log, cancel, progress):
+    """Времена сообщений чата или [] (тогда ищем только по звуку)."""
+    try:
+        if cfg["chat_file"]:
+            return chat.load_json(cfg["chat_file"])
+        vid = chat.vod_id(url)
+        if cfg["use_chat"] and vid:
+            log("Качаю чат стрима…")
+            return chat.fetch(vid, dur, cancel, lambda f: progress(0.2 + f * 0.1))
+    except InterruptedError:
+        raise
+    except Exception as e:
+        log(f"Чат недоступен ({e}), ищу только по звуку")
+    return []
+
+
+# ---------- весь процесс ----------
+
+def split_parts(total, cfg):
+    n = cfg["parts_n"] if cfg["part_by"] == "count" else int(total // cfg["part_len"]) + 1
+    L = total / cfg["parts_n"] if cfg["part_by"] == "count" else cfg["part_len"]
+    parts = [(i * L, min((i + 1) * L, total)) for i in range(min(n, 200))]
+    return [(a, b) for a, b in parts if b - a >= 10]
+
+
+def rate(moments, ref):
+    """Оценка 1–10: сила момента относительно самого яркого места всего видео (не ниже 2.0)."""
+    ref = max(float(ref), 2.0)
+    for m in moments:
+        m["rating"] = int(min(10, max(1, round(1 + 9 * m["score"] / ref))))
+        m["label"] = "В Shorts" if m["rating"] >= 8 else "Можно" if m["rating"] >= 5 else "Проходная"
+
+
+def _used_path(out_dir, name):
+    return os.path.join(out_dir, f"{name}_used.json")
+
+
+def run(source, out_dir, cfg, log, progress, cancel):
+    """source — путь к файлу или ссылка. Возвращает список готовых клипов (лучшие первыми)."""
+    cfg = {**DEFAULTS, **cfg}
+    os.makedirs(out_dir, exist_ok=True)
+    if os.path.isdir(source):  # папка с сериями или видео: режем каждый файл по очереди
+        vids = sorted(f for f in os.listdir(source) if f.lower().endswith((".mp4", ".mkv", ".mov", ".avi", ".webm", ".ts")))
+        if not vids:
+            raise RuntimeError("В папке нет видеофайлов")
+        allc = []
+        for i, f in enumerate(vids):
+            log(f"Файл {i + 1}/{len(vids)}: {f}")
+            try:
+                allc += run(os.path.join(source, f), out_dir, cfg, log,
+                            lambda p, i=i: progress((i + p) / len(vids)), cancel)
+            except RuntimeError as e:  # в одном файле ничего не нашлось — идём дальше
+                log(f"{f}: {e}")
+        if not allc:
+            raise RuntimeError("Из папки ничего не нарезалось")
+        return sorted(allc, key=lambda c: -c["rating"])
+    url = source
+    if re.match(r"https?://", source):
+        log("Скачиваю видео…")
+        source = download(source, out_dir, lambda f: progress(f * 0.2))
+    if not os.path.isfile(source):
+        raise FileNotFoundError("Файл не найден: " + source)
+    dur = duration(source)
+    cfg["start"] = max(0, int(cfg["start"]))
+    end = int(cfg["end"]) if cfg["end"] and cfg["end"] < dur else 0
+    name = re.sub(r"[^\w\-]+", "_", os.path.splitext(os.path.basename(source))[0])[:40]
+    log(f"Видео {int(dur // 60)} мин. Ищу яркие моменты по звуку…")
+    rms = audio_energy(source, cfg["start"], end, cancel, lambda f: progress(0.2 + f * 0.3))
+    hits = []
+    if cfg["words"].strip():
+        log("Ищу слова в речи (долго на длинных видео)…")
+        hits = phrase_boost(source, cfg["words"], cfg["whisper_model"], cfg["start"], end, cancel)
+    score = score_energy(rms)
+    if cfg["phrase_only"]:
+        if not hits:
+            raise RuntimeError("Этих слов в речи не нашлось")
+        score = np.zeros_like(score)  # остаются только места со словами
+    times = _chat_times(url, dur, cfg, log, cancel, progress)
+    if times:
+        z = chat.activity(times, rms.size, cfg["start"], cfg["chat_delay"])
+        score = cfg["audio_weight"] * score + cfg["chat_weight"] * z
+        log(f"Чат: {len(times)} сообщений учтено вместе со звуком")
+    used = []
+    if cfg["mode"] == "parts":
+        total = cfg["start"] + rms.size
+        cand = []
+        for a, b in split_parts(total - cfg["start"], cfg):
+            a, b = a + cfg["start"], b + cfg["start"]
+            seg = score[int(a - cfg["start"]): int(b - cfg["start"])]
+            cand.append({"peak": a + int(seg.argmax()) if seg.size else a, "start": a, "end": b,
+                         "score": round(float(seg.max()) if seg.size else 0, 2)})
+        want = len(cand)
+        if cfg["part_text"]:
+            for i, m in enumerate(cand, 1):
+                m["part_label"] = cfg["part_text"].format(n=i, total=len(cand))
+    else:
+        want = cfg["clips"]
+        if cfg["no_repeat"] and os.path.exists(_used_path(out_dir, name)):
+            used = json.load(open(_used_path(out_dir, name)))
+        pool = {**cfg, "clips": want * 3 if cfg["skip_casino"] else want}
+        cand = pick_moments(score, pool, hits, used)
+    if not cand:
+        raise RuntimeError("Ярких моментов не нашлось. Уменьши отступы или длину минимального промежутка.")
+    log(f"Кандидатов: {len(cand)}. Режу клипы…")
+    need_words = cfg["subtitles"] or cfg["mask_profanity"] or cfg["skip_casino"]
+    done = []
+    for m in cand:
+        if len(done) >= want:
+            break
+        if cancel and cancel.is_set():
+            raise InterruptedError
+        words, warn = None, None
+        if need_words:
+            try:
+                words = transcribe_clip(source, m["start"], m["end"], cfg)
+            except Exception as e:
+                warn = f"речь не распознана: {e}"
+        if cfg["skip_casino"] and words and is_casino(words):
+            log(f"Пропущен момент {int(m['peak'])} с: казино/ставки")
+            continue
+        out = os.path.join(out_dir, f"{name}_{len(done) + 1:02d}.mp4")
+        warn = cut_clip(source, m, out, cfg, words) or warn
+        done.append({**m, "file": out, "warn": warn})
+        used.append(m["peak"])
+        log(f"Клип {len(done)}/{want} готов" + (f" ({warn})" if warn else ""))
+        progress(0.5 + 0.5 * len(done) / want)
+    if not done:
+        raise RuntimeError("Все найденные моменты оказались с казино/ставками.")
+    rate(done, score.max())
+    done.sort(key=lambda c: -c["rating"])
+    if cfg["mode"] == "best":
+        json.dump(used, open(_used_path(out_dir, name), "w"))
+    json.dump(done, open(os.path.join(out_dir, f"{name}_clips.json"), "w", encoding="utf8"),
+              ensure_ascii=False, indent=1)
+    return done

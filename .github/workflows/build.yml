@@ -1,0 +1,25 @@
+# Собирает Клиппер в один .exe (Windows) и .app (macOS). Запуск: вкладка Actions → Build → Run workflow.
+name: Build
+on: workflow_dispatch
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt pyinstaller
+      - name: Build
+        shell: bash
+        run: |
+          SEP=":"; [ "$RUNNER_OS" = "Windows" ] && SEP=";"
+          pyinstaller --noconfirm --windowed --name Klipper \
+            --add-data "klipper/ui${SEP}klipper/ui" \
+            --collect-all faster_whisper --collect-all ctranslate2 --collect-all imageio_ffmpeg \
+            --collect-all yt_dlp --collect-data cv2 --collect-all webview \
+            main.py
+      - uses: actions/upload-artifact@v4
+        with: { name: "Klipper-${{ matrix.os }}", path: dist/ }
