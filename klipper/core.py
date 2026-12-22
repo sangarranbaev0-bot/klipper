@@ -7,7 +7,7 @@ import hashlib
 from concurrent.futures import ThreadPoolExecutor
 import json, math, os, random, re, shutil, subprocess, sys, tempfile, threading
 import numpy as np
-from . import chat
+from . import chat, extras
 
 NO_WINDOW = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
 SR = 16000  # частота для анализа звука
@@ -72,7 +72,25 @@ DEFAULTS = {
     "caption": "",
     "tg_token": "", "tg_chat": "", "tg_auto": False, "tg_as_file": False,
     "yt_secrets": "", "yt_auto": False, "yt_privacy": "private", "yt_title": "", "yt_desc": "", "yt_tags": "",
+    "fx_autozoom": False,   # плавные наезды кадра на пиках громкости
+    "autozoom_pct": 8,      # сила наезда, % (1..20)
+    "sub_style": "classic", # см. SUB_STYLES
+    "sub_emoji": False,     # эмодзи к словам (нужен системный шрифт с эмодзи)
+    "sub_highlight": False, "sub_highlight_color": "#FFD400",  # ключевые слова другим цветом
+    "cut_pauses": False, "pause_min": 0.45,  # вырезать паузы длиннее pause_min с и слова-паразиты
+    "hook_text": "", "hook_secs": 2.5,       # заголовок-крючок в начале: "" выкл., "auto" из речи, или свой текст
+    "norm_audio": True,     # выровнять громкость (loudnorm)
+    "music_file": "", "music_vol": 0.15,     # фоновая музыка по кругу, приглушается под речь
+    "sfx": False,           # «свуш» на автозумах
+    "intro_file": "", "outro_file": "",      # ролики до и после клипа
+    "extend_start": True,   # начало клипа сдвигается к началу фразы, если оно с середины мысли
+    "hook_score": True,     # бонус моментам с сильным первым отрезком
+    "export_srt": False,    # .srt рядом с клипом
+    "ai_text": False, "ollama_url": "http://127.0.0.1:11434", "ollama_model": "qwen2.5:3b",  # улучшение заголовка локальной Ollama
 }
+SUB_STYLES = ["classic", "yellow", "karaoke", "box", "neon", "minimal"]
+SUB_STYLE_NAMES = {"classic": "Классика", "yellow": "Жёлтый", "karaoke": "Караоке", "box": "Подложка",
+                   "neon": "Неон", "minimal": "Минимализм"}
 
 
 def ffmpeg_exe():
@@ -199,33 +217,95 @@ def score_energy(rms):
     return sc
 
 
-def phrase_boost(path, words, model, start, end, cancel=None, progress=None):
-    """[(время, вес)] там, где в речи встретились нужные слова. Окончания не важны."""
-    stems = []
-    for w in re.split(r"[,\n]", words):
-        w = w.strip().lower()
-        if w:
-            stems.append(w if " " in w else w[: max(3, len(w) - 2)])
-    if not stems:
-        return []
-    hits = []
+def _cache_path(path, model, start, end):
+    st = os.stat(path)
+    key = json.dumps([os.path.abspath(path), st.st_size, int(st.st_mtime), model, int(start), int(end)])
+    d = os.path.join(os.path.expanduser("~"), ".klipper_cache")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return os.path.join(d, hashlib.sha1(key.encode("utf8", "replace")).hexdigest() + ".json")
+
+
+def transcript(path, model, start=0, end=0, cancel=None, progress=None):
+    """Слова всего видео (или отрезка) [(слово, с, по)] в абсолютных секундах. Кэш в ~/.klipper_cache (json, 0600)."""
+    cp = _cache_path(path, model, start, end)
+    try:
+        return [tuple(w) for w in json.load(open(cp, encoding="utf8"))]
+    except (OSError, ValueError):
+        pass
+    out = []
     wav = _wav(path, start, end - start if end else 0)
     try:
         segs, _ = _whisper(model).transcribe(wav, vad_filter=True, word_timestamps=True)
         for s in segs:
             if cancel and cancel.is_set():
                 raise InterruptedError
-            for w in s.words or []:
-                t = w.word.lower().strip(" .,!?…")
-                if any(t.startswith(st) for st in stems):
-                    hits.append(start + w.start)
-            if s.text and any(st in s.text.lower() for st in stems if " " in st):
-                hits.append(start + s.start)
+            out += [(w.word.strip(), start + w.start, start + w.end) for w in (s.words or []) if w.word.strip()]
             if progress:
                 progress(s.end / max((end - start) or 1, 1))
     finally:
         os.unlink(wav)
-    return hits
+    from .safe import write_json
+    try:
+        write_json(cp, out)
+    except OSError:
+        pass
+    return out
+
+
+def _stems(words):
+    stems = []
+    for w in re.split(r"[,\n]", words):
+        w = w.strip().lower()
+        if w:
+            stems.append(w if " " in w else w[: max(3, len(w) - 2)])
+    return stems
+
+
+def phrase_boost(path, words, model, start, end, cancel=None, progress=None):
+    """[время] там, где в речи встретились нужные слова. Окончания не важны."""
+    stems = _stems(words)
+    if not stems:
+        return []
+    ws = transcript(path, model, start, end, cancel, progress)
+    hits = [s for w, s, _ in ws if any(w.lower().strip(" .,!?…").startswith(st) for st in stems if " " not in st)]
+    multi = [st for st in stems if " " in st]
+    if multi:
+        txt, pos = "", []
+        for w, s, _ in ws:
+            pos.append((len(txt), s))
+            txt += w.lower().strip(" .,!?…") + " "
+        for st in multi:
+            for m in re.finditer(re.escape(st), txt):
+                hits.append(max((p for p in pos if p[0] <= m.start()), key=lambda p: p[0])[1])
+    return sorted(hits)
+
+
+def search_phrases(source, query, cfg, cancel=None):
+    """Поиск слов запроса в речи всего видео (или отрезка start/end из настроек): [{start, end, text}]."""
+    cfg = {**DEFAULTS, **cfg}
+    toks = [t for t in re.findall(r"\w+", query.lower()) if t]
+    if not toks:
+        return []
+    pre = [t if len(t) < 4 else t[: max(4, len(t) - 2)] for t in toks]
+    source = os.path.abspath(source)
+    if not os.path.isfile(source):
+        raise FileNotFoundError("Файл не найден: " + source)
+    end = int(cfg["end"]) if cfg["end"] else 0
+    ws = transcript(source, cfg["whisper_model"], max(0, int(cfg["start"])), end, cancel)
+    hit = [i for i, (w, _, _) in enumerate(ws) if any((n.startswith(p) if len(t) >= 4 else n == t)
+           for n in [re.sub(r"[^\w]", "", w.lower())] for t, p in zip(toks, pre))]
+    res = []
+    for i in hit:  # соседние совпадения ближе 8 секунд склеиваем
+        if res and ws[i][1] - ws[res[-1][1]][2] < 8:
+            res[-1][1] = i
+        else:
+            res.append([i, i])
+    out = []
+    for a, b in res[:200]:
+        lo, hi = max(0, a - 4), min(len(ws), b + 5)
+        out.append({"start": round(max(0.0, ws[a][1] - 1.5), 2), "end": round(ws[b][2] + 3.0, 2),
+                    "text": " ".join(w for w, _, _ in ws[lo:hi])})
+    return out
 
 
 def pick_moments(score, cfg, extra_hits=(), avoid=()):
@@ -466,30 +546,78 @@ def _ts(t):
     return f"{int(h)}:{int(m):02d}:{s:05.2f}"
 
 
-def make_ass(words, cfg, label=""):
-    """Субтитры по 3 слова + надпись сверху. Крупно, белые с чёрной обводкой, заглавными."""
+def _bgr(c, default="FFD400"):
+    c = str(c or "").lstrip("#")
+    c = c if re.fullmatch(r"[0-9a-fA-F]{6}", c) else default
+    return "&H00" + c[4:6] + c[2:4] + c[0:2]
+
+
+# цвета ASS (&HAABBGGRR) и параметры стилей: primary, secondary, outline, back, bold, borderstyle, outline px, shadow, margin v, размер, верхний регистр
+_ST = {
+    "classic": ("&H00FFFFFF", "&H000000FF", "&H00000000", "&H64000000", -1, 1, 6, 2, 420, 1.0, True),
+    "yellow": ("&H0000D4FF", "&H000000FF", "&H00000000", "&H64000000", -1, 1, 7, 2, 420, 1.0, True),
+    "karaoke": ("&H0000D4FF", "&H00FFFFFF", "&H00000000", "&H64000000", -1, 1, 6, 2, 420, 1.0, True),
+    "box": ("&H00FFFFFF", "&H000000FF", "&H8C000000", "&H8C000000", -1, 3, 12, 0, 420, 0.9, True),
+    "neon": ("&H00FFFFFF", "&H000000FF", "&H00FFF000", "&H00000000", -1, 1, 3, 0, 420, 1.0, True),
+    "minimal": ("&H00FFFFFF", "&H000000FF", "&H00000000", "&H64000000", 0, 1, 2, 0, 170, 0.6, False),
+}
+
+
+def make_ass(words, cfg, label="", hook="", hi=None):
+    """Субтитры по 3 слова + надпись сверху + заголовок-крючок. Стиль задаёт cfg["sub_style"].
+    hi — номера слов для цветного выделения (если включено sub_highlight)."""
     st = ("Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,"
           "Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,"
           "MarginR,MarginV,Encoding\n")
     from .safe import ass_text
+    style = cfg.get("sub_style") if cfg.get("sub_style") in SUB_STYLES else "classic"
+    pc, sc, oc, bc, bold, bs, ol, sh, mv, k, up = _ST[style]
     f, n = ass_text(cfg["sub_font"]).replace(",", " "), int(cfg["sub_size"])
     label = ass_text(label)
+    hn = max(10, int(n * .9))
     head = ("[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n\n[V4+ Styles]\n" + st +
-            f"Style: Default,{f},{n},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,6,2,2,60,60,420,1\n"
-            f"Style: Top,{f},{int(n * .8)},&H0000E5FF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,6,2,8,60,60,160,1\n\n"
+            f"Style: Default,{f},{int(n * k)},{pc},{sc},{oc},{bc},{bold},0,0,0,100,100,0,0,{bs},{ol},{sh},2,60,60,{mv},1\n"
+            f"Style: Top,{f},{int(n * .8)},&H0000E5FF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,6,2,8,60,60,160,1\n"
+            f"Style: Hook,{f},{hn},&H00FFFFFF,&H000000FF,&H00000000,&HB4000000,-1,0,0,0,100,100,0,0,3,14,0,8,70,70,520,1\n\n"
             "[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n")
     lines = []
     if cfg["top_text"].strip():
         lines.append(f"Dialogue: 0,0:00:00.00,9:00:00.00,Top,,0,0,0,,{ass_text(cfg['top_text'])}")
     if label:
         lines.append(f"Dialogue: 0,0:00:00.00,9:00:00.00,Top,,0,0,330,,{label.upper()}")
+    hook = " ".join(ass_text(hook).split())
+    if hook:  # появление: выезд из 70% с прозрачности и плавное исчезновение
+        hs = max(0.5, min(float(cfg.get("hook_secs", 2.5)), 10.0))
+        lines.append(f"Dialogue: 2,0:00:00.00,{_ts(hs)},Hook,,0,0,0,,{{\\fad(200,300)\\fscx70\\fscy70\\t(0,250,\\fscx100\\fscy100)}}{hook.upper()}")
+    hl = _bgr(cfg.get("sub_highlight_color")) if cfg.get("sub_highlight") else None
+    hi = hi or set()
+    efont = extras.emoji_font() if cfg.get("sub_emoji") else None
     for i in range(0, len(words), 3):
         g = words[i:i + 3]
         end = g[-1][2]
         if i + 3 < len(words):
             end = max(end, min(words[i + 3][1], end + 0.3))
-        text = ass_text(" ".join(w[0] for w in g)).upper()
-        lines.append(f"Dialogue: 0,{_ts(g[0][1])},{_ts(end)},Default,,0,0,0,,{text}")
+        parts, prev_hi = [], False
+        for j, w in enumerate(g):
+            tag = ""
+            if style == "karaoke":
+                nxt = g[j + 1][1] if j + 1 < len(g) else end
+                tag += f"\\k{max(1, int(round((nxt - w[1]) * 100)))}"
+            on = hl is not None and (i + j) in hi
+            if on:
+                tag += f"\\1c{hl}\\2c{hl}"
+            elif prev_hi:
+                tag += f"\\1c{pc}\\2c{sc}"
+            prev_hi = on
+            t = ass_text(w[0])
+            t = t.upper() if up else t
+            if efont and (em := extras.emoji_for(w[0])):
+                t += f"{{\\fn{efont}}}{em}{{\\fn{f}}}"
+            parts.append(("{" + tag + "}" if tag else "") + t)
+        text = " ".join(parts)
+        if style == "neon":  # слой свечения под текстом
+            lines.append(f"Dialogue: 0,{_ts(g[0][1])},{_ts(end)},Default,,0,0,0,,{{\\bord14\\blur12\\1c{oc}\\3c{oc}}}" + re.sub(r"\{[^}]*\}", "", text))
+        lines.append(f"Dialogue: 1,{_ts(g[0][1])},{_ts(end)},Default,,0,0,0,,{text}")
     return head + "\n".join(lines) + "\n"
 
 
@@ -536,21 +664,50 @@ def cut_clip(src, m, out, cfg, words=None):
 
 
 def _cut_clip(src, m, out, cfg, words, work):
-    warn = None
+    warn = []
     face = None
     if cfg["layout"] == "face":
         face = face_center(src, m["start"], m["end"])
     dur = m["end"] - m["start"]
+    src = os.path.abspath(src)
+    for k_ in ("filler_video", "overlay_image", "ad_file", "music_file", "intro_file", "outro_file"):
+        if cfg[k_]:
+            cfg = {**cfg, k_: os.path.abspath(cfg[k_])}
+    for k_, what in (("music_file", "Музыка"), ("intro_file", "Начальная вставка"), ("outro_file", "Конечная вставка")):
+        if cfg[k_] and not os.path.isfile(cfg[k_]):
+            raise FileNotFoundError(f"{what} не найдена: {cfg[k_]}")
+    # звук клипа нужен автозумам, вырезанию пауз, выделению слов и обложке
+    want_x = cfg["fx_autozoom"] or cfg["cut_pauses"] or cfg["sub_highlight"] or m.get("_meta")
+    x = extras.decode(src, m["start"], dur) if want_x else np.zeros(0, np.float32)
+    raw = [tuple(w) for w in words] if words else []  # слова без маски мата, время клипа
+    keep = None
+    if cfg["cut_pauses"]:
+        keep = extras.pause_keep(raw, x, dur, extras.num(cfg, "pause_min", 0.2, 2.0, 0.45))
+        if keep is None:
+            warn.append("паузы не вырезаны: нечего резать или клип стал бы короче 8 с")
+    rm = extras.Remap(keep) if keep else None
+    dur2 = rm.total if rm else dur
+    zooms = []
+    if cfg["fx_autozoom"]:
+        zooms = extras.zoom_times(x, dur)
+        if rm:
+            zooms = [t2 for t2 in (rm.t(t) for t in zooms) if t2 is not None and t2 + extras.ZOOM_LEN <= dur2]
+    bad = []
+    if raw and cfg["mask_profanity"]:
+        bad = [(w[1], w[2]) for w in raw if PROFANITY.search(w[0])]
+        words = [(mask_word(w[0]), w[1], w[2]) for w in raw]
+    else:
+        words = raw
+    hi = extras.pick_highlights(words, x if x.size else None) if cfg["sub_highlight"] and words else set()
+    if rm:
+        words, idx = rm.words(words)
+        hi = {j for j, oi in enumerate(idx) if oi in hi}
     graph = layout_graph(cfg, face)
     pre, cur = blur_prefix(cfg)
     if pre:
         graph = pre + graph.replace("[0:v]", cur, 1)
-    fx, prog = fx_chain(cfg, random.Random(out), dur)
-    graph += fx + prog
-    src = os.path.abspath(src)
-    for k_ in ("filler_video", "overlay_image", "ad_file"):
-        if cfg[k_]:
-            cfg = {**cfg, k_: os.path.abspath(cfg[k_])}
+    fx, prog = fx_chain(cfg, random.Random(out), dur2)
+    graph += extras.zoom_filter(zooms, int(extras.num(cfg, "autozoom_pct", 1, 20, 8))) + fx + prog
     inputs = ["-ss", str(m["start"]), "-i", src]
     n = 1  # номер следующего входа ffmpeg
     if cfg["layout"] == "filler":
@@ -574,25 +731,88 @@ def _cut_clip(src, m, out, cfg, words, work):
         graph += (f"[g{n}];[{n}:v]format=gbrp[p{n}];[g{n}]format=gbrp[q{n}];"
                   f"[q{n}][p{n}]blend=all_mode=screen:shortest=1")
         n += 1
-    af = []
-    if words and cfg["mask_profanity"]:
-        bad = [(w[1], w[2]) for w in words if PROFANITY.search(w[0])]
-        words = [(mask_word(w[0]), w[1], w[2]) for w in words]
-        if bad:
-            af = ["-af", "volume=enable='" + "+".join(f"between(t,{a:.2f},{b:.2f})" for a, b in bad[:60]) + "':volume=0"]
-    if (cfg["subtitles"] and words) or cfg["top_text"].strip() or m.get("part_label"):
+    hook = ""
+    if str(cfg["hook_text"]).strip():
+        hook = (extras.make_title(words, "") if str(cfg["hook_text"]).strip().lower() == "auto" else str(cfg["hook_text"]).strip())[:80]
+    if cfg["sub_emoji"] and not extras.emoji_font():
+        warn.append("эмодзи в субтитрах пропущены: в системе нет шрифта с эмодзи")
+    if (cfg["subtitles"] and words) or cfg["top_text"].strip() or m.get("part_label") or hook:
         open(os.path.join(work, "s.ass"), "w", encoding="utf8").write(
-            make_ass(words if cfg["subtitles"] and words else [], cfg, m.get("part_label", "")))
+            make_ass(words if cfg["subtitles"] and words else [], cfg, m.get("part_label", ""), hook, hi))
         graph += ",ass=s.ass" + (f":fontsdir={shlex_q(cfg['font_dir'])}" if cfg["font_dir"] else "")
-    r = _run([*inputs, "-t", str(dur), "-filter_complex", graph + "[vout]", "-map", "[vout]", "-map", "0:a?", *af,
+    if rm:  # вырезание пауз: до раскладки оставляем только нужные куски
+        graph = f"[0:v]select='{rm.select()}',setpts=N/FRAME_RATE/TB[cv];" + graph.replace("[0:v]", "[cv]", 1)
+    music_idx = None
+    if cfg["music_file"]:
+        inputs += ["-stream_loop", "-1", "-i", cfg["music_file"]]
+        music_idx = n
+        n += 1
+    ag = extras.audio_graph(extras.has_audio(src), dur2, keep, bad, extras.swoosh_times(zooms), cfg, music_idx, cfg["sfx"])
+    if ag:
+        graph += "[vout];" + ag
+        amap = ["-map", "[aout]"]
+    else:
+        graph += "[vout]"
+        amap = ["-map", "0:a?"]
+    r = _run([*inputs, "-t", str(dur2), "-filter_complex", graph, "-map", "[vout]", *amap,
               "-c:v", "libx264", "-preset", "veryfast", "-crf", str(cfg["crf"]), "-pix_fmt", "yuv420p",
               "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-y", os.path.abspath(out)], cwd=work)
     shutil.rmtree(work, ignore_errors=True)
     if r.returncode:
         raise RuntimeError(r.stderr.strip()[-400:])
+    if m.get("_meta"):  # данные для заголовка, обложки и sidecar-json: считаются по готовому клипу
+        try:
+            m["_x"] = _finalize(src, out, m, raw, words, x, cfg, rm, warn)
+        except Exception as e:
+            m["_x"] = {}
+            warn.append(f"метаданные не созданы: {e}")
     if cfg["ad_file"]:
         insert_ad(out, cfg["ad_file"], cfg["ad_when"])
-    return warn
+    if cfg["intro_file"] or cfg["outro_file"]:
+        extras.wrap_clip(out, cfg["intro_file"], cfg["outro_file"])
+    return "; ".join(warn) or None
+
+
+_NO_SAVE = {"tg_token", "tg_chat", "yt_secrets", "profiles", "channels", "twitch_client", "twitch_hash",
+            "yt_title", "yt_desc", "yt_tags", "caption", "update_repo", "chat_file", "skip_ranges"}
+
+
+def meta_path_for(out):
+    return os.path.splitext(out)[0] + ".klipper.json"
+
+
+def _finalize(src, out, m, raw, words, x, cfg, rm, warn):
+    """Заголовок, описание, теги, обложка, srt и sidecar-json клипа. words — слова на времени готового клипа."""
+    from .safe import write_json
+    base = os.path.splitext(out)[0]
+    title = extras.make_title(words)
+    desc = extras.make_description(words, title)
+    if cfg["ai_text"]:
+        got = extras.ai_improve(title, desc, extras._text(words), cfg)
+        if got:
+            title, desc = got
+    res = {"title": title, "description": desc, "tags": extras.make_tags(words, title), "thumb": "", "srt": "",
+           "meta": meta_path_for(out)}
+    peak = 0.0
+    if x.size:
+        fr = extras.frame_rms(x, 0.1)
+        peak = float(fr.argmax() * 0.1) if fr.size else 0.0
+        peak = (rm.t(peak) or 0.0) if rm else peak
+    try:
+        res["thumb"] = extras.make_thumb(out, base + ".jpg", title, peak, cfg)
+    except Exception as e:
+        warn.append(f"обложка не создана: {e}")
+    if cfg["export_srt"] and words:
+        lead = duration(cfg["intro_file"]) if cfg["intro_file"] else 0.0
+        res["srt"] = extras.write_srt(words, base + ".srt", lead)
+    st = m["start"]
+    write_json(res["meta"], {
+        "source": src, "start": st, "end": m["end"], "peak": m.get("peak"), "score": m.get("score"), "layout": cfg["layout"],
+        "words": [{"w": w[0], "s": round(st + w[1], 3), "e": round(st + w[2], 3)} for w in raw],
+        "title": title, "description": desc, "tags": res["tags"],
+        "cfg": {k: v for k, v in cfg.items() if k in DEFAULTS and k not in _NO_SAVE}})
+    os.chmod(res["meta"], 0o600)
+    return res
 
 
 def insert_ad(clip, ad, when="middle"):
@@ -737,6 +957,34 @@ def rate(moments, ref, floor=None):
         m["label"] = "В Shorts" if m["rating"] >= 8 else "Можно" if m["rating"] >= 5 else "Проходная"
 
 
+def _patch_meta(path, **kw):
+    if not path or not os.path.isfile(path):
+        return
+    try:
+        from .safe import write_json
+        d = json.load(open(path, encoding="utf8"))
+        d.update(kw)
+        write_json(path, d)
+    except (OSError, ValueError):
+        pass
+
+
+def _hook_bonus(cand, rms, source, cfg, off, dur, texts):
+    """Мягкий бонус (до +15% к score) моментам с сильным началом: громкие первые 3 с, вопрос/число/«секрет»…
+    Список сортируется заново; оценка 1–10 считается позже от самого яркого."""
+    for c in cand:
+        i = int(c["start"] - off)
+        seg = rms[max(0, i): max(0, i) + 12] if rms.size else []
+        words = None
+        if texts:
+            try:
+                words = [(w, s_, e_) for w, s_, e_ in transcribe_clip(source, c["start"], min(dur, c["start"] + 3.5), cfg)]
+            except Exception:
+                pass
+        c["score"] = round(c["score"] * (1 + 0.15 * extras.hook_strength(seg, words)), 2)
+    cand.sort(key=lambda c: -c["score"])
+
+
 def _used_path(out_dir, name):
     return os.path.join(out_dir, f"{name}_used.json")
 
@@ -837,8 +1085,10 @@ def run(source, out_dir, cfg, log, progress, cancel):
         want = cfg["clips"]
         if cfg["no_repeat"] and os.path.exists(_used_path(out_dir, name)):
             used = json.load(open(_used_path(out_dir, name)))
-        pool = {**cfg, "clips": want * 3 if cfg["skip_casino"] else want}
+        pool = {**cfg, "clips": want * 3 if cfg["skip_casino"] else want * 2 if cfg["hook_score"] else want}
         cand = pick_moments(score, pool, hits, used)
+        if cfg["hook_score"] and len(cand) > 1:
+            _hook_bonus(cand, rms, source, cfg, cfg["start"], dur, need_words and not model_err)
     if not cand:
         raise RuntimeError("Ярких моментов не нашлось. Уменьши отступы или длину минимального промежутка.")
     log(f"Кандидатов: {len(cand)}. Режу клипы…")
@@ -848,8 +1098,12 @@ def run(source, out_dir, cfg, log, progress, cancel):
     done, jobs = [], []
 
     def finish(m, out, warn, fut):
-        warn = fut.result() or warn
-        done.append({**m, "file": out, "warn": warn})
+        w2 = fut.result()
+        warn = "; ".join(x_ for x_ in (warn, w2) if x_) or None
+        x_ = m.pop("_x", None) or {}
+        m.pop("_meta", None)
+        done.append({**m, "file": out, "warn": warn, "title": "", "description": "", "tags": [], "thumb": "", "srt": "",
+                     "meta": "", **x_})
         log(f"Клип {len(done)}/{want} готов" + (f" ({warn})" if warn else ""))
         progress(0.5 + 0.5 * len(done) / want)
 
@@ -865,10 +1119,13 @@ def run(source, out_dir, cfg, log, progress, cancel):
                 warn = ("Без субтитров: " if cfg["subtitles"] else "Распознавание речи недоступно: ") + model_err
             if need_words:
                 try:
-                    ws, we = (max(0.0, m["start"] - 3), min(dur, m["end"] + 4)) if snap else (m["start"], m["end"])
+                    back = 6 if cfg["extend_start"] else 3
+                    ws, we = (max(0.0, m["start"] - back), min(dur, m["end"] + 4)) if snap else (m["start"], m["end"])
                     raw = transcribe_clip(source, ws, we, cfg)
                     if snap:  # слова вокруг клипа нужны, чтобы найти границы фраз
                         a2, b2 = snap_to_phrases([(w, ws + s_, ws + e_) for w, s_, e_ in raw], m["start"], m["end"], dur, cfg)
+                        if cfg["extend_start"]:
+                            a2 = min(a2, extras.extend_start([(w, ws + s_, ws + e_) for w, s_, e_ in raw], a2))
                         m = {**m, "start": a2, "end": b2}
                         raw = [(w, s_ + ws - a2, e_ + ws - a2) for w, s_, e_ in raw]
                         words = [w for w in raw if w[2] > 0 and w[1] < b2 - a2]
@@ -880,6 +1137,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
                 log(f"Пропущен момент {int(m['peak'])} с: казино/ставки")
                 continue
             out = free_name(out_dir, name, len(jobs) + 1)
+            m = {**m, "_meta": True}
             jobs.append((m, out, warn, pool.submit(cut_clip, source, m, out, cfg, words)))
             used.append(m["peak"])
             if workers == 1:
@@ -892,8 +1150,98 @@ def run(source, out_dir, cfg, log, progress, cancel):
         raise RuntimeError("Все найденные моменты оказались с казино/ставками.")
     rate(done, score.max() if score.size else 0, cfg["rating_ref"])
     done.sort(key=lambda c: -c["rating"])
+    for c in done:  # оценка в sidecar, чтобы rerender мог её сохранить
+        _patch_meta(c.get("meta"), rating=c["rating"], label=c["label"])
     if cfg["mode"] == "best":
         json.dump(used, open(_used_path(out_dir, name), "w"))
     json.dump(done, open(os.path.join(out_dir, f"{name}_clips.json"), "w", encoding="utf8"),
               ensure_ascii=False, indent=1)
     return done
+
+
+# ---------- правка готового клипа и график сигналов ----------
+
+def rerender(meta_path, start, end, edits, cfg, out=None, cancel=None):
+    """Пересобирает клип по sidecar-json: новые границы (секунды исходника) и правки слов субтитров.
+    edits = {"words": {"<номер слова>": "новый текст" или "" (удалить)}}. Возвращает dict клипа, как в run."""
+    try:
+        meta = json.load(open(meta_path, encoding="utf8"))
+        src = meta["source"]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise RuntimeError("Не удалось прочитать файл данных клипа: " + str(meta_path))
+    if not os.path.isfile(src):
+        raise RuntimeError("Исходное видео не найдено: " + str(src) + ". Верни файл на прежнее место и повтори.")
+    try:
+        start, end = float(start), float(end)
+    except (TypeError, ValueError):
+        raise ValueError("Границы клипа должны быть числами")
+    if not (math.isfinite(start) and math.isfinite(end)) or start >= end:
+        raise ValueError("Начало должно быть раньше конца")
+    if not 3 <= end - start <= 180:
+        raise ValueError("Длина клипа должна быть от 3 до 180 секунд")
+    total = duration(src)
+    if start < 0 or end > total + 0.5:
+        raise ValueError(f"Границы выходят за видео (длина {total:.1f} с)")
+    end = min(end, total)
+    ed = (edits or {}).get("words") or {}
+    ws = []
+    for i, w in enumerate(meta.get("words") or []):
+        t = ed.get(str(i), w["w"])
+        if not isinstance(t, str):
+            raise ValueError("Текст слова должен быть строкой")
+        if t.strip() and w["e"] > start and w["s"] < end:
+            ws.append((t.strip(), max(0.0, w["s"] - start), min(end - start, w["e"] - start)))
+    cfg = {**DEFAULTS, **meta.get("cfg", {}), **(cfg or {})}
+    folder = os.path.dirname(os.path.abspath(meta_path))
+    if not out:
+        stem = re.sub(r"_\d+$", "", os.path.basename(meta_path)[: -len(".klipper.json")])
+        out = free_name(folder, stem, 1)
+    m = {"peak": meta.get("peak"), "start": start, "end": end, "score": meta.get("score") or 0, "_meta": True}
+    if cancel and cancel.is_set():
+        raise InterruptedError
+    cfg_abs = {**cfg, "ad_file": cfg["ad_file"]}
+    warn = cut_clip(src, m, out, cfg_abs, ws or None)
+    x = m.pop("_x", None) or {}
+    m.pop("_meta", None)
+    _patch_meta(x.get("meta"), rating=meta.get("rating"), label=meta.get("label"))
+    rating = meta.get("rating") or 5
+    return {**m, "rating": rating, "label": meta.get("label") or ("В Shorts" if rating >= 8 else "Можно" if rating >= 5 else "Проходная"),
+            "file": out, "warn": warn, "title": "", "description": "", "tags": [], "thumb": "", "srt": "", "meta": "", **x}
+
+
+def _down(a, step):
+    n = len(a) // step * step
+    head = np.asarray(a[:n], float).reshape(-1, step).mean(1) if n else np.zeros(0)
+    return np.r_[head, [np.mean(a[n:])]] if len(a) > n else head
+
+
+def signals(source, cfg, cancel=None):
+    """Данные для графика: громкость, чат и итоговая яркость по секундам (≤600 точек) и найденные моменты."""
+    cfg = {**DEFAULTS, **cfg}
+    if re.match(r"https?://", str(source)):
+        raise RuntimeError("График считается по скачанному файлу: сначала нарежь или скачай видео")
+    source = os.path.abspath(source)
+    if not os.path.isfile(source):
+        raise FileNotFoundError("Файл не найден: " + source)
+    dur = duration(source)
+    off = max(0, int(cfg["start"]))
+    end = int(cfg["end"]) if cfg["end"] and cfg["end"] < dur else 0
+    rms = audio_energy(source, off, end, cancel, None, dur)
+    score = score_energy(rms)
+    z = np.zeros(0)
+    times = _chat_times(source, dur, cfg, lambda s: None, cancel, lambda p: None)
+    if times:
+        z = chat.activity(times, rms.size, off, cfg["chat_delay"])
+        score = cfg["audio_weight"] * score + cfg["chat_weight"] * z
+    moments = pick_moments(score, cfg)
+    rate(moments, score.max() if score.size else 0, cfg["rating_ref"])
+    step = max(1, math.ceil(rms.size / 600))
+
+    def norm(a):
+        a = np.clip(np.asarray(a, float), 0, None)
+        return (a / a.max()).round(3).tolist() if a.size and a.max() > 0 else [0.0] * len(a)
+    db = 20 * np.log10(rms + 1.0)
+    au = _down(db - db.min() if db.size else db, step)
+    return {"dur": dur, "step": step, "t": [off + i * step for i in range(len(au))], "audio": norm(au),
+            "chat": norm(_down(z, step)) if z.size else [], "score": norm(_down(score, step)),
+            "moments": [{"start": m["start"], "end": m["end"], "rating": m["rating"], "peak": m["peak"]} for m in moments]}

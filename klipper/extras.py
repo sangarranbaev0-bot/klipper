@@ -1,0 +1,565 @@
+"""Дополнения к клиппера: автозумы, паузы, эмодзи, заголовки, обложка, склейка вставок, Ollama.
+
+Чистые функции (без ffmpeg) тут же, всё что дёргает ffmpeg берёт core лениво (иначе круговой импорт).
+"""
+import json
+import math
+import os
+import re
+import subprocess
+from functools import lru_cache
+
+import numpy as np
+
+SR = 16000
+HEX = re.compile(r"#?[0-9a-fA-F]{6}")
+
+# ---------- звук клипа ----------
+
+
+def decode(src, start, dur):
+    """Моно 16 кГц float32 звук куска. Нет звука: пустой массив."""
+    from . import core
+    p = subprocess.run([core.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-ss", str(start), "-t", str(dur),
+                        "-i", src, "-vn", "-ac", "1", "-ar", str(SR), "-f", "s16le", "-"],
+                       capture_output=True, **core.NO_WINDOW)
+    return np.frombuffer(p.stdout[: len(p.stdout) // 2 * 2], dtype="<i2").astype(np.float32)
+
+
+def has_audio(path):
+    from . import core
+    p = subprocess.run([core.ffmpeg_exe(), "-hide_banner", "-i", path], capture_output=True, text=True, **core.NO_WINDOW)
+    return "Audio:" in p.stderr
+
+
+def frame_rms(x, hop=0.02):
+    n = int(SR * hop)
+    k = x.size // n
+    return np.sqrt(np.mean(x[: k * n].reshape(k, n) ** 2, axis=1)) if k else np.zeros(0, np.float32)
+
+
+def num(cfg, key, lo, hi, default):
+    try:
+        v = float(cfg.get(key, default))
+    except (TypeError, ValueError):
+        v = default
+    return min(hi, max(lo, v)) if v == v else default
+
+
+# ---------- автозумы ----------
+
+ZOOM_LEN = 1.1  # длительность одного «наезда», с
+
+
+def zoom_times(x, dur, lo=3, hi=6, gap=3.0):
+    """Начала зумов (с, от начала клипа) на пиках громкости: 3–6 штук, не чаще раза в `gap` секунд."""
+    room = dur - ZOOM_LEN - 0.2
+    if room <= 0:
+        return []
+    maxn = int(min(hi, max(1, (room // gap) + 1)))
+    env = frame_rms(x, 0.1)
+    if env.size < 5 or env.max() <= 0:  # звука нет: равномерно
+        n = min(lo, maxn)
+        return [round(0.5 + (room - 0.5) * (i + 0.5) / n, 2) for i in range(n)]
+    env = np.convolve(env, np.ones(3) / 3, mode="same")
+    picked = []
+    for i in np.argsort(-env):
+        t0 = min(max(0.1, i * 0.1 - ZOOM_LEN / 2), room)
+        if all(abs(t0 - q) >= gap for q in picked):
+            picked.append(t0)
+        if len(picked) >= maxn:
+            break
+    # слабые пики (ниже 1.3 медианы) оставляем только до минимума lo
+    med = float(np.median(env)) + 1e-6
+    strong = [t for t in picked if env[min(env.size - 1, int((t + ZOOM_LEN / 2) * 10))] > 1.3 * med]
+    picked = strong if len(strong) >= min(lo, maxn) else picked[: min(lo, maxn)]
+    return sorted(round(float(t), 2) for t in picked)
+
+
+def zoom_expr(times, pct):
+    """Выражение масштаба от времени t: плавный наезд (sin²) на pct% и возврат к 100%."""
+    p = pct / 100.0
+    terms = "+".join(f"between(t,{t:.2f},{t + ZOOM_LEN:.2f})*pow(sin(PI*(t-{t:.2f})/{ZOOM_LEN}),2)" for t in times)
+    return f"(1+{p:.3f}*({terms}))"
+
+
+def zoom_filter(times, pct):
+    """Фильтры для кадра 1080×1920 (после любой раскладки): scale по кадрам и обрезка обратно по центру."""
+    if not times:
+        return ""
+    z = zoom_expr(times, pct)
+    return f",scale=w='trunc(1080*{z}/2)*2':h='trunc(1920*{z}/2)*2':eval=frame:flags=bilinear,crop=1080:1920"
+
+
+# ---------- паузы и «эээ» ----------
+
+FILLERS = {"э", "ээ", "эээ", "эм", "эмм", "мм", "ммм", "м", "хм", "хмм", "ам", "ааа", "аа", "uh", "um", "uhm", "umm", "er", "erm", "hmm", "mm"}
+SOFT_FILLERS = {"ну", "like"}  # режем, только если рядом пауза
+
+
+def _norm(w):
+    return re.sub(r"[^\w]", "", str(w).lower())
+
+
+def _merge(iv):
+    out = []
+    for a, b in sorted(iv):
+        if out and a <= out[-1][1] + 1e-3:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out
+
+
+def pause_keep(words, x, dur, pause_min=0.45, keep_gap=0.12, min_total=8.0, max_segs=120):
+    """Какие куски клипа оставить: [(с, по)] или None (резать нечего или клип станет короче min_total).
+    words — [(слово, с, по)] клипа; x — звук клипа. Паузы длиннее pause_min сжимаются до keep_gap."""
+    cuts = []
+    fr = frame_rms(x, 0.02)
+    p90 = float(np.percentile(fr, 90)) if fr.size else 0.0
+    thr = max(p90 * 0.08, 1.0)
+    if fr.size and p90 > 0:  # тишина по энергии
+        sil = np.r_[False, fr < thr, False]
+        d = np.diff(sil.astype(np.int8))
+        for a, b in zip(np.where(d == 1)[0], np.where(d == -1)[0]):
+            s, e = a * 0.02, b * 0.02
+            if e - s >= pause_min:
+                cuts.append((s, e))
+    if words:
+        edges = [(0.0, words[0][1])] + [(words[i][2], words[i + 1][1]) for i in range(len(words) - 1)] + [(words[-1][2], dur)]
+        for s, e in edges:
+            if e - s >= pause_min:
+                seg = fr[int(s / 0.02): int(e / 0.02)]
+                if not seg.size or p90 <= 0 or np.median(seg) < 0.25 * p90:  # в паузе правда тихо
+                    cuts.append((s, e))
+        for i, (w, s, e) in enumerate(words):
+            n = _norm(w)
+            before = s - words[i - 1][2] if i else s
+            after = (words[i + 1][1] - e) if i + 1 < len(words) else dur - e
+            if n in FILLERS or (n in SOFT_FILLERS and max(before, after) >= 0.25):
+                cuts.append((max(0.0, s - 0.02), min(dur, e + 0.02)))
+    # пауза сжимается: остаётся keep_gap, остальное вырезается; слово-паразит вырезается целиком
+    iv = []
+    for s, e in cuts:
+        if e - s > keep_gap + 0.05:
+            iv.append((s + keep_gap / 2, e - keep_gap / 2) if e - s >= pause_min else (s, e))
+    iv = _merge(iv)
+    if len(iv) > max_segs - 1:
+        iv = sorted(sorted(iv, key=lambda c: c[0] - c[1])[: max_segs - 1])
+    keep, pos = [], 0.0
+    for a, b in iv:
+        if a - pos > 0.08:
+            keep.append((pos, a))
+        pos = max(pos, b)
+    if dur - pos > 0.08:
+        keep.append((pos, dur))
+    total = sum(b - a for a, b in keep)
+    if not iv or total < min_total or dur - total < 0.15:
+        return None
+    return keep
+
+
+class Remap:
+    """Пересчёт времени после вырезания: keep — оставленные куски [(с, по)] исходного времени клипа."""
+
+    def __init__(self, keep):
+        self.keep = list(keep)
+        self.off, acc = [], 0.0
+        for a, b in self.keep:
+            self.off.append(acc)
+            acc += b - a
+        self.total = acc
+
+    def t(self, x):
+        for (a, b), o in zip(self.keep, self.off):
+            if a - 1e-6 <= x <= b + 1e-6:
+                return o + x - a
+        return None
+
+    def words(self, words):
+        """(новые слова, номера исходных слов). Слово живёт, если его середина попала в оставленный кусок."""
+        out, idx = [], []
+        for i, (w, s, e) in enumerate(words):
+            mid = (s + e) / 2
+            for (a, b), o in zip(self.keep, self.off):
+                if a <= mid <= b:
+                    out.append((w, o + max(s, a) - a, o + min(e, b) - a))
+                    idx.append(i)
+                    break
+        return out, idx
+
+    def select(self):
+        return "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in self.keep)
+
+
+# ---------- субтитры: эмодзи и выделение ----------
+
+EMOJI = [  # (начало слова (нижний регистр), эмодзи)
+    ("ахах", "😂"), ("хаха", "😂"), ("смех", "😂"), ("смешн", "😂"), ("угар", "😂"), ("лол", "😂"), ("lol", "😂"), ("lmao", "😂"),
+    ("огон", "🔥"), ("жёстк", "🔥"), ("жестк", "🔥"), ("fire", "🔥"), ("крут", "🔥"),
+    ("деньг", "💰"), ("денег", "💰"), ("бабк", "💰"), ("money", "💰"), ("миллион", "💰"), ("cash", "💰"),
+    ("сердц", "❤️"), ("люблю", "❤️"), ("love", "❤️"), ("любов", "❤️"),
+    ("череп", "💀"), ("умер", "💀"), ("убил", "💀"), ("dead", "💀"), ("смерт", "💀"),
+    ("сотк", "💯"), ("100", "💯"), ("сто", "💯"), ("вау", "😮"), ("wow", "😮"), ("ничего себе", "😮"),
+    ("победа", "🏆"), ("выиграл", "🏆"), ("win", "🏆"), ("gg", "🏆"),
+]
+HI_WORDS = ("никогда", "секрет", "смотри", "представь", "вот", "жёстк", "жестк", "невероят", "миллион", "never", "secret", "insane")
+
+
+@lru_cache(maxsize=1)
+def emoji_font():
+    """Имя шрифта с эмодзи, который libass найдёт в системе, или None."""
+    import sys
+    if sys.platform == "win32":
+        return "Segoe UI Emoji" if os.path.isfile(os.path.expandvars(r"%WINDIR%\Fonts\seguiemj.ttf")) else None
+    if sys.platform == "darwin":
+        return "Apple Color Emoji" if os.path.isfile("/System/Library/Fonts/Apple Color Emoji.ttc") else None
+    try:
+        r = subprocess.run(["fc-list", ":lang=und-zsye", "family"], capture_output=True, text=True, timeout=5)
+        fam = r.stdout.strip().splitlines()
+        return fam[0].split(",")[0].strip() if fam and fam[0].strip() else None
+    except Exception:
+        return None
+
+
+def emoji_for(word):
+    t = _norm(word)
+    for st, em in EMOJI:
+        if t.startswith(st) if len(st) >= 4 or st.isdigit() else t == st:
+            return em
+    return ""
+
+
+def pick_highlights(words, x=None, share=0.08):
+    """Номера слов для цветного выделения: самые громкие (около 8%) и слова из словаря HI_WORDS."""
+    hi = {i for i, (w, _, _) in enumerate(words) if _norm(w).startswith(HI_WORDS) or re.search(r"\d", w)}
+    if x is not None and x.size and words:
+        fr = frame_rms(x, 0.02)
+        lv = []
+        for i, (w, s, e) in enumerate(words):
+            seg = fr[int(s / 0.02): int(e / 0.02) + 1]
+            lv.append((float(seg.max()) if seg.size else 0.0, i))
+        long_ = [p for p in lv if len(_norm(words[p[1]][0])) >= 4]
+        for _, i in sorted(long_, reverse=True)[: max(1, int(len(words) * share))]:
+            hi.add(i)
+    return hi
+
+
+# ---------- заголовок, описание, теги (без сети) ----------
+
+STOP = set("это как так что чтоб если или для при над под про без ещё еще уже вот там тут тоже даже когда потом после "
+           "очень просто сейчас сегодня всё все его ему они она оно мне меня тебя себя было были будет быть есть нет "
+           "this that with have from they what when then them were been will just like about there their".split())
+HOOK_RE = re.compile(r"\?|\d|никогда|секрет|смотри|представь|невероят|жёстк|жестк|never|secret|watch|look|imagine|insane", re.I)
+
+
+def _text(words):
+    return " ".join(w[0] for w in words)
+
+
+def _phrases(words):
+    ph, cur = [], []
+    for i, w in enumerate(words):
+        if cur and (w[1] - words[i - 1][2] >= 0.5 or cur[-1][0].rstrip().endswith((".", "?", "!", "…"))):
+            ph.append(cur)
+            cur = []
+        cur.append(w)
+    return ph + ([cur] if cur else [])
+
+
+def best_phrase(words):
+    """Самая «цепляющая» фраза клипа: длина 3–12 слов, вопрос/число/сильные слова, ближе к началу."""
+    best, bs = None, -1e9
+    for k, ph in enumerate(_phrases(words)):
+        n = len(ph)
+        if n < 2:
+            continue
+        t = _text(ph)
+        sc = (3 if 3 <= n <= 12 else 0) + 2 * bool(HOOK_RE.search(t)) + 1.0 * t.rstrip().endswith(("?", "!")) - 0.15 * k - 0.1 * abs(n - 7)
+        if sc > bs:
+            best, bs = ph, sc
+    return best or (words[:8] if words else [])
+
+
+def make_title(words, fallback="Яркий момент"):
+    """Короткий заголовок (до 80 символов) из лучшей фразы клипа. Без сети."""
+    ph = best_phrase(words) if words else []
+    t = re.sub(r"\s+", " ", _text(ph)).strip(" ,;:-—")
+    if not t:
+        return fallback
+    t = re.sub(r"^(и|а|но|ну|э+м*|м+)\s+", "", t, flags=re.I)
+    t = t[:1].upper() + t[1:]
+    if len(t) > 80:
+        t = t[:79].rsplit(" ", 1)[0].rstrip(" ,;:-—.") + "…"
+    return t[:80]
+
+
+def _is_ru(text):
+    return len(re.findall("[а-яё]", text, re.I)) >= len(re.findall("[a-z]", text, re.I))
+
+
+def make_description(words, title=""):
+    """2–3 строки: суть, цитата, призыв. По языку речи."""
+    txt = _text(words)
+    ru = _is_ru(txt or title)
+    first = title or make_title(words)
+    quote = re.sub(r"\s+", " ", _text(best_phrase(words))).strip()
+    lines = [first]
+    if quote and quote.lower().strip(".!?…") != first.lower().strip(".!?…"):
+        lines.append("«" + quote[:140] + "»")
+    lines.append("Смотри до конца и подписывайся, чтобы не пропустить новые моменты." if ru
+                 else "Watch till the end and subscribe so you don't miss new moments.")
+    return "\n".join(lines[:3])
+
+
+def make_tags(words, title="", n=8):
+    """5–8 хештегов: частые значимые слова + общие."""
+    txt = _text(words) + " " + title
+    ru = _is_ru(txt)
+    cnt = {}
+    for w in re.findall(r"[^\W\d_]{4,}", txt.lower()):
+        if w not in STOP:
+            cnt[w] = cnt.get(w, 0) + 1
+    tags = ["#" + w for w, _ in sorted(cnt.items(), key=lambda p: (-p[1], -len(p[0])))[: n - 3]]
+    base = ["#shorts", "#клип", "#моменты", "#стрим", "#рекомендации"] if ru else ["#shorts", "#clips", "#viral", "#stream", "#highlights"]
+    for b in base:
+        if len(tags) >= n:
+            break
+        if b not in tags:
+            tags.append(b)
+    for b in ("#shorts", "#viral", "#fyp"):
+        if len(tags) >= 5 and "#shorts" in tags:
+            break
+        if b not in tags:
+            tags.append(b)
+    return tags[:n]
+
+
+def ai_improve(title, desc, text, cfg):
+    """Улучшает заголовок и описание через локальную Ollama. Любая ошибка или чужой адрес: None."""
+    try:
+        from urllib.parse import urlparse
+        import requests
+        u = urlparse(str(cfg.get("ollama_url") or ""))
+        if u.scheme not in ("http", "https") or u.hostname not in ("127.0.0.1", "localhost"):
+            return None
+        prompt = ("Улучши заголовок и описание короткого видео. Верни ТОЛЬКО JSON {\"title\":\"до 80 символов\","
+                  "\"description\":\"2-3 строки\"}. Язык тот же, что у текста.\nТекст: " + text[:1500] +
+                  f"\nСейчас заголовок: {title}\nОписание: {desc}")
+        r = requests.post(f"{u.scheme}://{u.hostname}:{u.port or 11434}/api/generate", timeout=20,
+                          json={"model": str(cfg.get("ollama_model") or "qwen2.5:3b"), "prompt": prompt,
+                                "stream": False, "format": "json"})
+        r.raise_for_status()
+        d = json.loads(r.json()["response"])
+        t, de = re.sub(r"\s+", " ", str(d["title"])).strip()[:80], "\n".join(str(d["description"]).splitlines()[:3]).strip()
+        return (t, de) if t and de else None
+    except Exception:
+        return None
+
+
+# ---------- SRT ----------
+
+def _srt_ts(t):
+    ms = int(round(max(0.0, t) * 1000))
+    return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+
+
+def write_srt(words, path, lead=0.0):
+    out = []
+    for k, i in enumerate(range(0, len(words), 3), 1):
+        g = words[i:i + 3]
+        end = g[-1][2]
+        if i + 3 < len(words):
+            end = max(end, min(words[i + 3][1], end + 0.3))
+        out.append(f"{k}\n{_srt_ts(g[0][1] + lead)} --> {_srt_ts(end + lead)}\n{_text(g)}\n")
+    with open(path, "w", encoding="utf8") as f:
+        f.write("\n".join(out))
+    os.chmod(path, 0o600)
+    return path
+
+
+# ---------- обложка ----------
+
+def find_font(cfg=None):
+    """Путь к ttf с кириллицей или None."""
+    cands = []
+    fd = (cfg or {}).get("font_dir")
+    if fd and os.path.isdir(fd):
+        cands += [os.path.join(fd, f) for f in sorted(os.listdir(fd)) if f.lower().endswith((".ttf", ".otf"))]
+    cands += [os.path.expandvars(r"%WINDIR%\Fonts\arialbd.ttf"), os.path.expandvars(r"%WINDIR%\Fonts\arial.ttf"),
+              "/System/Library/Fonts/Supplemental/Arial Bold.ttf", "/Library/Fonts/Arial Bold.ttf",
+              "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+              "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"]
+    return next((c for c in cands if os.path.isfile(c)), None)
+
+
+def make_thumb(clip, out_jpg, title, peak_t, cfg=None):
+    """Обложка 1080×1920: кадр клипа с лицом (OpenCV), иначе кадр на пике; сверху заголовок (нужен Pillow и шрифт)."""
+    from . import core
+    d = max(core.duration(clip), 0.5)
+    t = min(max(peak_t, 0.0), max(d - 0.2, 0.0))
+    try:
+        import cv2
+        n = 8
+        p = subprocess.run([core.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-i", clip, "-vf",
+                            f"fps={n}/{d:.3f},scale=270:480", "-frames:v", str(n), "-pix_fmt", "gray", "-f", "rawvideo", "-"],
+                           capture_output=True, **core.NO_WINDOW)
+        det = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+        best = 0
+        for i in range(len(p.stdout) // (270 * 480)):
+            img = np.frombuffer(p.stdout, np.uint8, 270 * 480, i * 270 * 480).reshape(480, 270)
+            f = det.detectMultiScale(img, 1.1, 5, minSize=(24, 24))
+            a = max((r[2] * r[3] for r in f), default=0)
+            if a > best:
+                best, t = a, min((i + 0.5) * d / n, d - 0.1)
+    except Exception:
+        pass
+    r = subprocess.run([core.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-ss", f"{t:.2f}", "-i", clip,
+                        "-frames:v", "1", "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
+                        "-q:v", "3", "-y", out_jpg], capture_output=True, **core.NO_WINDOW)
+    if r.returncode or not os.path.isfile(out_jpg):
+        raise RuntimeError("обложка не создана")
+    font = find_font(cfg)
+    if title and font:
+        try:
+            from PIL import Image, ImageDraw, ImageFont
+            im = Image.open(out_jpg).convert("RGB")
+            dr = ImageDraw.Draw(im)
+            f = ImageFont.truetype(font, 84)
+            lines, cur = [], ""
+            for w in title.upper().split():
+                if cur and dr.textlength(cur + " " + w, font=f) > 960:
+                    lines.append(cur)
+                    cur = w
+                else:
+                    cur = (cur + " " + w).strip()
+            lines.append(cur)
+            y = 200
+            for ln in lines[:4]:
+                x = (1080 - dr.textlength(ln, font=f)) / 2
+                dr.text((x, y), ln, font=f, fill=(255, 229, 0), stroke_width=8, stroke_fill=(0, 0, 0))
+                y += 104
+            im.save(out_jpg, quality=90)
+        except Exception:
+            pass
+    os.chmod(out_jpg, 0o644)
+    return out_jpg
+
+
+# ---------- звук: свуш, музыка ----------
+
+def audio_graph(has_a, dur, keep, bad, zooms, cfg, music_idx, sfx):
+    """Звуковая часть filter_complex, итоговая метка [aout]; None, если звука нет вообще.
+    keep — оставленные куски (вырезание пауз), bad — [(с, по)] где глушим мат, zooms — моменты свуша."""
+    norm, mus = cfg.get("norm_audio"), music_idx is not None
+    zs = zooms if sfx else []
+    if not (has_a or mus) or not (norm or mus or zs or keep or bad):
+        return None
+    fmt = "aformat=sample_rates=44100:channel_layouts=stereo"
+    ch = []
+    if bad:
+        ch.append("volume=enable='" + "+".join(f"between(t,{a:.2f},{b:.2f})" for a, b in bad[:60]) + "':volume=0")
+    if keep:
+        ch += [f"aselect='{Remap(keep).select()}'", "asetpts=N/SR/TB"]
+    ch.append(fmt)
+    g = (f"[0:a]{','.join(ch)}[sp];" if has_a else f"anullsrc=r=44100:cl=stereo,atrim=0:{dur:.2f},{fmt}[sp];")
+    cur = "[sp]"
+    if zs:
+        zs = zs[:8]
+        g += (f"anoisesrc=d=0.45:c=pink:r=44100:a=0.7,highpass=f=500,lowpass=f=6000,afade=t=in:d=0.2,afade=t=out:st=0.2:d=0.25,"
+              f"aformat=channel_layouts=stereo,volume=0.5,asplit={len(zs)}" + "".join(f"[w{i}]" for i in range(len(zs))) + ";")
+        for i, t in enumerate(zs):
+            ms = int(max(0, t) * 1000)
+            g += f"[w{i}]adelay={ms}|{ms}[d{i}];"
+        g += f"{cur}" + "".join(f"[d{i}]" for i in range(len(zs))) + f"amix=inputs={len(zs) + 1}:duration=first:dropout_transition=0,volume={len(zs) + 1}[sx];"
+        cur = "[sx]"
+    if mus:
+        vol = num(cfg, "music_vol", 0.0, 1.0, 0.15)
+        g += (f"{cur}asplit=2[s1][s2];[{music_idx}:a]{fmt},volume={vol:.3f}[mu];"
+              f"[mu][s1]sidechaincompress=threshold=0.04:ratio=10:attack=20:release=400[mc];"
+              f"[s2][mc]amix=inputs=2:duration=first:dropout_transition=0,volume=2[mx];")
+        cur = "[mx]"
+    if norm:
+        g += f"{cur}loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100[aout]"
+    else:
+        g += f"{cur}anull[aout]"
+    return g
+
+
+def swoosh_times(zooms):
+    return [t + 0.1 for t in zooms]
+
+
+# ---------- вставки: интро и концовка ----------
+
+def wrap_clip(clip, intro="", outro=""):
+    """Склеивает intro + клип + outro в один mp4 1080×1920 30 к/с со стерео-звуком (нет звука у вставки: тишина)."""
+    from . import core
+    parts = [p for p in (intro, clip, outro) if p]
+    if len(parts) == 1:
+        return
+    for p in (intro, outro):
+        if p and not os.path.isfile(p):
+            raise FileNotFoundError("Вставка не найдена: " + p)
+    fmt = "aformat=sample_rates=44100:channel_layouts=stereo"
+    g, ins, seq = "", [], ""
+    for i, p in enumerate(parts):
+        d = core.duration(p)
+        ins += ["-i", p]
+        g += (f"[{i}:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1,"
+              f"format=yuv420p,setpts=PTS-STARTPTS[v{i}];")
+        g += (f"[{i}:a]{fmt},asetpts=PTS-STARTPTS[a{i}];" if has_audio(p) else
+              f"anullsrc=r=44100:cl=stereo,atrim=0:{d:.3f},asetpts=PTS-STARTPTS[a{i}];")
+        seq += f"[v{i}][a{i}]"
+    tmp = clip + ".wrap.mp4"
+    r = core._run([*ins, "-filter_complex", g + f"{seq}concat=n={len(parts)}:v=1:a=1[vo][ao]", "-map", "[vo]", "-map", "[ao]",
+                   "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                   "-b:a", "160k", "-movflags", "+faststart", "-y", tmp])
+    if r.returncode:
+        raise RuntimeError("вставки не склеились: " + r.stderr.strip()[-300:])
+    os.replace(tmp, clip)
+
+
+# ---------- выбор начала и бонус «хука» ----------
+
+STARTERS = {"и", "а", "но", "это", "он", "она", "они", "потому", "поэтому", "тогда", "там"}
+
+
+def extend_start(words, start, maxback=6.0):
+    """Если клип начинается с «и/а/но/…» или с середины предложения, сдвигает начало к началу фразы (до maxback с назад).
+    words — [(слово, с, по)] всего видео (абсолютное время)."""
+    if not words:
+        return start
+    ph = []
+    for cur in _phrases(words):
+        ph.append(cur)
+    k = next((i for i, p in enumerate(ph) if p[-1][2] > start + 0.05), None)
+    if k is None:
+        return start
+    s0 = start
+
+    def weak(i):
+        w = ph[i][0][0].strip()
+        if _norm(w) in STARTERS:
+            return True
+        prev_end = i > 0 and ph[i - 1][-1][0].rstrip().endswith((".", "?", "!", "…"))
+        return bool(w) and w[0].islower() and not prev_end
+
+    # клип начался внутри фразы: первое слово не её начало, тогда фраза и есть «начало» (его уже поправил snap)
+    k0 = k
+    while k > 0 and weak(k) and s0 - ph[k - 1][0][1] <= maxback:
+        k -= 1
+    return max(0.0, min(start, ph[k][0][1] - 0.1)) if k != k0 else start
+
+
+def hook_strength(rms, words=None):
+    """0..1: энергия первых 3 секунд (rms по секундам клипа) + вопрос/число/слова-крючки в начале речи."""
+    e = 0.0
+    if rms is not None and len(rms) >= 4:
+        r = np.asarray(rms[:3], float).mean()
+        e = float(min(1.0, max(0.0, (r / (np.asarray(rms, float).mean() + 1e-6) - 1) / 0.6)))
+    t = 0.0
+    if words:
+        txt = _text([w for w in words if w[1] < 3.5])
+        t = 1.0 if HOOK_RE.search(txt) or re.search(r"\bвот\b", txt, re.I) else 0.0
+    return 0.6 * e + 0.4 * t

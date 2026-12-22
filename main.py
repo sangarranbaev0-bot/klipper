@@ -28,6 +28,13 @@ class Api:
             webview.OPEN_DIALOG, file_types=("Видео (*.mp4;*.mkv;*.mov;*.avi;*.webm;*.ts)",))
         return r[0] if r else ""
 
+    def pick_media(self, kind="video"):
+        """Файл для музыки (audio) или вступления/концовки (video)."""
+        import webview
+        t = {"audio": "Аудио (*.mp3;*.wav;*.m4a;*.aac;*.ogg;*.flac)", "video": "Видео (*.mp4;*.mkv;*.mov;*.avi;*.webm)"}
+        r = webview.windows[0].create_file_dialog(webview.OPEN_DIALOG, file_types=(t.get(kind, t["video"]),))
+        return r[0] if r else ""
+
     def pick_folder(self):
         import webview
         r = webview.windows[0].create_file_dialog(webview.FOLDER_DIALOG)
@@ -51,7 +58,8 @@ if __name__ == "__main__":
         pass
     try:
         import webview
-        webview.create_window("Клиппер", url, width=1180, height=800, js_api=Api())
+        webview.create_window("Клиппер", url, width=1180, height=800, min_size=(900, 640),
+                              background_color="#0E0F13", js_api=Api())
         webview.start()
     except Exception:  # pywebview нет или нет WebView — открываем в браузере
         webbrowser.open(url)

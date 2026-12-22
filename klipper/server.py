@@ -1,5 +1,6 @@
 """Локальный сервер: интерфейс в браузере/окне + JSON-API. Только stdlib."""
 import json
+import shutil
 import hmac, re, mimetypes, secrets, os, subprocess, sys, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -96,6 +97,71 @@ def save_settings(cfg):
         if p.get("tg_token") and safe.secret_set("tg_token:" + p["id"], p["tg_token"]):
             p["tg_token"] = ""
     safe.write_json(SETTINGS, out)
+
+
+def find_clip(f):
+    """Клип из текущей нарезки по полному пути или имени. Чужие файлы не принимаются."""
+    key = os.path.basename(str(f))
+    for c in job["clips"]:
+        if c.get("file") and os.path.basename(c["file"]) == key:
+            return c
+    raise ValueError("Клип не из текущей нарезки")
+
+
+def meta_path(c):
+    m = c.get("meta") or ""
+    mp = Path(m).resolve() if m else None
+    if not mp or not mp.is_file() or not mp.is_relative_to(OUT_DIR().resolve()):
+        raise ValueError("У этого клипа нет данных для правки: пересоберите нарезку")
+    return mp
+
+
+def clip_meta(f):
+    c = find_clip(f)
+    d = json.loads(meta_path(c).read_text("utf8"))
+    src = d.get("source", "")
+    try:
+        dur = core.duration(src) if src and os.path.isfile(src) else 0
+    except Exception:
+        dur = 0
+    return {"source": src, "start": d.get("start", c.get("start")), "end": d.get("end", c.get("end")),
+            "words": d.get("words", []), "dur": dur}
+
+
+def exclusive(fn):
+    """Тяжёлая операция вне основной нарезки: пока идёт нарезка, отказываем, чтобы не делить процессор и данные."""
+    with lock:
+        if job["running"]:
+            raise RuntimeError("Идёт нарезка, дождись конца")
+        job["running"] = True
+    try:
+        return fn()
+    finally:
+        job["running"] = False
+
+
+def rerender_clip(body):
+    c = find_clip(body["file"])
+    mp = meta_path(c)
+    cfg = merge_settings(body.get("settings", {}))
+    edits = body.get("edits") or {}
+    if not isinstance(edits, dict):
+        raise ValueError("Неверные правки")
+    new = exclusive(lambda: core.rerender(str(mp), float(body["start"]), float(body["end"]), edits, cfg))
+    job["clips"] = [new if x is c else x for x in job["clips"]]
+    return {"clip": new}
+
+
+def discard_clip(f):
+    c = find_clip(f)
+    d = OUT_DIR() / "_discarded"
+    d.mkdir(parents=True, exist_ok=True)
+    for k in ("file", "thumb", "srt", "meta"):
+        p = Path(c.get(k) or "")
+        if p.is_file() and p.resolve().is_relative_to(OUT_DIR().resolve()):
+            shutil.move(str(p), str(d / p.name))  # не удаляем насовсем, можно достать
+    job["clips"] = [x for x in job["clips"] if x is not c]
+    return {"ok": True}
 
 
 def start_job(body):
@@ -405,8 +471,14 @@ class H(BaseHTTPRequestHandler):
         if path.startswith("/clip/"):
             name = os.path.basename(urllib.parse.unquote(path[6:]))
             p = Path(load_settings().get("out_dir") or OUT) / name
-            if p.is_file():
+            if p.is_file() and p.suffix.lower() in (".mp4", ".jpg", ".srt"):
                 return self.send_file(p)
+        if path == "/api/clipmeta":
+            try:
+                f = urllib.parse.unquote(self.path.split("file=", 1)[1].split("&")[0])
+                return self.send_json(clip_meta(f))
+            except (IndexError, ValueError, OSError) as e:
+                return self.send_json({"error": str(e) or "Клип не найден"}, 404)
         self.send_error(404)
 
     def do_POST(self):
@@ -532,6 +604,20 @@ class H(BaseHTTPRequestHandler):
             f = filler.generate(body["style"], str(out / f"{body['style']}_{int(time.time())}.mp4"),
                                 int(body.get("seconds", 45)))
             return self.send_json({"file": f})
+        if self.path == "/api/rerender":
+            return self.send_json(rerender_clip(body))
+        if self.path == "/api/clip/discard":
+            return self.send_json(discard_clip(body["file"]))
+        if self.path == "/api/signals":
+            cfg = merge_settings(body.get("settings", {}))
+            return self.send_json(exclusive(lambda: core.signals(str(body["source"]).strip().strip('"'), cfg)))
+        if self.path == "/api/search":
+            cfg = merge_settings(body.get("settings", {}))
+            q = str(body.get("query", "")).strip()[:200]
+            if not q:
+                raise ValueError("Введите фразу для поиска")
+            m = exclusive(lambda: core.search_phrases(str(body["source"]).strip().strip('"'), q, cfg))
+            return self.send_json({"matches": m})
         if self.path == "/api/settings":
             save_settings(merge_settings(body.get("settings", {})))
             return self.send_json({"ok": True})
