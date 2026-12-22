@@ -54,6 +54,8 @@ kbd{font:11px var(--mono);background:var(--bg);border:1px solid var(--line);bord
 .ad{margin-top:var(--s3);padding:var(--s3);border:1px dashed var(--line);border-radius:var(--r1);font-size:14px}.ad .adf{color:var(--mut);overflow-wrap:anywhere;margin:var(--s1) 0;flex:1}
 .adi{padding:var(--s2) 0;border-top:1px solid var(--line);margin-top:var(--s2)}.adi label{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--mut);margin:0}.adi input[type=number]{width:96px}.adi select{max-width:100%}
 .ad .row{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center}.ad select{width:auto}.ad button{margin:0}
+.lprog{margin-top:var(--s3);padding:var(--s3);border-radius:var(--r1);background:#6D7CFF14;border:1px solid #6D7CFF55}.lprog .pbar{height:8px;border-radius:4px;background:var(--line);margin:var(--s2) 0;overflow:hidden}.lprog .pbar i{display:block;height:100%;width:0;background:var(--ac);transition:width .6s}#lpst{font-weight:600}
+.rec{display:flex;gap:var(--s2);align-items:flex-start;padding:var(--s2) 0;border-bottom:1px solid var(--line);margin:0;color:var(--tx);cursor:pointer}.rec input{width:auto;margin-top:4px}#rec_l{max-height:300px;overflow:auto}
 .lcl{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:var(--s3);margin-top:var(--s3)}.lcl .clip .ti{white-space:normal;max-height:2.6em}
 .link-c{padding:var(--s4) var(--s5)}.lh{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--s3)}
 .lt{font-size:18px;font-weight:700;overflow-wrap:anywhere}.ls{color:var(--mut);font-size:13px;overflow-wrap:anywhere}
@@ -459,11 +461,13 @@ function resHtml(s,id){const L=(s.plan||[]).filter(p=>p.profile==id).sort((a,b)=
  return L.map(p=>p.error?`<div class="bad">Ошибка: ${esc(p.error)} · ${esc(bn(p.file))}</div>`:p.done?`<div class="ok">Опубликовано · ${fdate(p.when)} · ${esc(bn(p.file))}</div>`:`<div>В плане · ${fdate(p.when)} · ${esc(bn(p.file))}</div>`).join('')||'<div>Пока ничего не выходило</div>'}
 let selLink='';
 const AD_POS={bottom:'Снизу',top:'Сверху',center:'По центру','top-right':'Справа сверху','bottom-right':'Справа снизу'};
+const AD_BG={'':'Фон не убирать',green:'Убрать зелёный фон',black:'Убрать чёрный фон',white:'Убрать белый фон',auto:'Убрать фон по цвету в углу'};
 const AD_MODE={over:'Поверх видео, один раз',stop:'Остановить видео, показать баннер, продолжить'};
 const opts=(o,v)=>Object.entries(o).map(([k,t])=>`<option value="${k}"${v==k?' selected':''}>${t}</option>`).join('');
 function adHtml(p){const L=p.ads||[];
  return `<div class="ad"><b>Баннеры рекламы</b>`+(L.length?L.map((a,i)=>`<div class="adi" data-i="${i}"><div class="row"><span class="adf">${esc(bn(a.file))}</span><button class="link" data-m="adoff" data-i="${i}">Убрать</button></div>
-  <div class="row"><select class="adk" data-k="mode" aria-label="Как показывать баннер">${opts(AD_MODE,a.mode)}</select></div>
+  <div class="row"><select class="adk" data-k="mode" aria-label="Как показывать баннер">${opts(AD_MODE,a.mode)}</select>
+  <select class="adk" data-k="bg" aria-label="Убрать фон баннера">${opts(AD_BG,a.bg||'')}</select></div>
   <div class="row"><label>Занимает, % ширины<input class="adk" data-k="size" type="number" min="10" max="100" value="${+a.size||50}"></label>
   ${a.mode=='stop'?`<label>Остановить на секунде<input class="adk" data-k="at" type="number" min="0" step="0.5" value="${+a.at||0}"></label>`
   :`<label>Где<select class="adk" data-k="pos">${opts(AD_POS,a.pos||'bottom')}</select></label>
@@ -476,8 +480,9 @@ function linkHtml(p,s){const ok=ytOk(p),nm=ytName(p),pl=PLN[platOf((p.sources||[
   <div class="ls">${esc(pl)}${pl?' · ':''}${esc((p.sources||[]).join(', '))}</div></div>
   <details class="mn"><summary aria-label="Меню связки">⋯</summary><div class="pop"><button data-m="rename">Переименовать</button>${ok?'<button data-m="ytoff">Отключить YouTube</button>':''}<button data-m="tg">Добавить Telegram</button><button class="danger" data-m="del">Удалить</button></div></details></div>
   ${ok?'':`<div style="margin-top:var(--s2)"><span class="pill warn">YouTube не подключён</span> <button class="sm" data-m="ytc">Подключить YouTube</button></div>`}
-  <div class="acts"><button data-m="make"${run?' disabled':''}>${run?'Идёт нарезка…':'Сделать клип'}</button></div>
-  <div class="hint">Берёт свежую запись стримера и режет клипы для этого канала.</div>
+  <div class="acts"><button data-m="make"${run?' disabled':''}>${run?'Идёт нарезка…':'Сделать клип'}</button><button class="sec" data-m="pick"${run?' disabled':''}>Выбрать запись…</button><button class="link" data-m="folder">Открыть папку</button></div>
+  <div class="hint">«Сделать клип» берёт последний стрим. «Выбрать запись» — любой из недавних или по ссылке.</div>
+  ${run&&s.link==p.id?'<div class="lprog" role="status"><div id="lpst"></div><div class="pbar"><i id="lpbar"></i></div><div class="hint" id="lpeta" style="margin:0"></div></div>':''}
   ${adHtml(p)}
   <label class="sw"><input type="checkbox" class="pubsw"${p.yt_privacy=='public'?' checked':''}><i></i><span>Публиковать для всех</span></label>
   <div class="hint">${p.yt_privacy=='public'?'Клипы сразу видны всем.':'Выключено: клипы грузятся приватными, ты проверяешь их сам.'}</div>
@@ -486,7 +491,7 @@ function linkHtml(p,s){const ok=ytOk(p),nm=ytName(p),pl=PLN[platOf((p.sources||[
 async function loadLinkClips(pid){const box=document.querySelector('.lcl[data-id="'+pid+'"]');if(!box)return;
  try{const r=await post('/api/linkclips',{profile:pid});if(!box.isConnected)return;
   box.innerHTML=(r.clips||[]).map(c=>{const rt=Math.max(0,Math.min(10,+c.rating||0));
-   return `<div class="clip"><div class="th"><video src="${esc('/clip/'+encodeURIComponent(bn(c.file)))}" controls muted playsinline preload="metadata"></video><span class="badge ${rt>=8?'':rt>=5?'w':'l'}">${rt}/10</span></div>
+   return `<div class="clip"><div class="th"><video src="${esc('/clip/'+(c.rel||bn(c.file)).split('/').map(encodeURIComponent).join('/'))}" controls muted playsinline preload="metadata"></video><span class="badge ${rt>=8?'':rt>=5?'w':'l'}">${rt}/10</span></div>
    <div class="ti">${esc(c.title||bn(c.file))}</div><div class="m">${fdate(c.when)}</div></div>`}).join('')||'<div class="hint">Пока клипов нет. Нажми «Сделать клип».</div>'}catch(e){}}
 let apKey='';
 function apRender(s,force){s=s||window._s||{plan:[]};const L=PL().filter(p=>p.id!=wizPid),showW=!L.length||wizOpen;
@@ -494,7 +499,7 @@ function apRender(s,force){s=s||window._s||{plan:[]};const L=PL().filter(p=>p.id
  $('wiz').style.display=showW?'':'none';$('wz_x').style.display=L.length?'':'none';$('addlink').style.display=L.length&&!showW?'':'none';
  $('wz_go').textContent=watching?'Добавить связку':'Включить автопилот';
  if(!L.some(p=>p.id==selLink))selLink=(L[0]||{}).id||'';
- const k=JSON.stringify([L,(s.plan||[]).filter(p=>p.profile),Y,watching,wizPid,wizOpen,selLink,!!s.running]);if(!force&&(k==apKey||document.querySelector('#links .mn[open]')))return;apKey=k;
+ const k=JSON.stringify([L,(s.plan||[]).filter(p=>p.profile),Y,watching,wizPid,wizOpen,selLink,!!s.running,s.link||'']);if(!force&&(k==apKey||document.querySelector('#links .mn[open]')))return;apKey=k;
  $('ltabs').innerHTML=showW?'':L.map(p=>`<b class="chip${p.id==selLink?' on':''}" role="tab" aria-selected="${p.id==selLink}" tabindex="0" data-id="${esc(p.id)}">${esc(p.name||'Стример')}</b>`).join('');
  const cur=L.find(p=>p.id==selLink);$('links').innerHTML=cur&&!showW?linkHtml(cur,s):'';if(cur&&!showW)loadLinkClips(cur.id);
  $('wz_ytst').innerHTML='';
@@ -516,6 +521,12 @@ $('links').addEventListener('click',async e=>{const b=e.target.closest('button[d
  if(m=='ytc'){await saveAll();ytStart(p.id)}
  else if(m=='make'){const src=(p.sources||[])[0];if(!src){fail('У связки нет канала стримера');return}
   await saveAll();const r=await post('/api/start',{source:src,profile:p.id,latest:true,settings:read()});if(r.error)fail(r.error);else toast('Режу свежую запись, это займёт несколько минут','info')}
+ else if(m=='folder'){const r=await post('/api/open',{profile:p.id});if(r&&r.error)fail(r.error)}
+ else if(m=='pick'){const go=async src=>{await saveAll();const r=await post('/api/start',{source:src,profile:p.id,settings:read()});if(r.error)fail(r.error);else toast('Режу выбранную запись','info')};
+  mini('Какую запись резать?','<div id="rec_l" class="hint">Ищу записи…</div><label>Или вставь ссылку на запись</label><input id="rec_u" placeholder="https://…" autocomplete="off">','Резать',async()=>{
+   const u=$('rec_u').value.trim(),c=document.querySelector('input[name=rec]:checked'),src=u||(c&&c.value);if(!src){fail('Выбери запись или вставь ссылку');return false}await go(src)});
+  post('/api/records',{profile:p.id}).then(r=>{const l=$('rec_l');if(!l)return;if(r.error){l.textContent=r.error;return}
+   l.className='';l.innerHTML=r.records.map((x,i)=>`<label class="rec"><input type="radio" name="rec" value="${esc(x.url)}"${i?'':' checked'}><span><b>${esc(x.title||'Без названия')}</b><br><span class="hint" style="margin:0">${esc(x.date)}${x.duration?' · '+Math.round(x.duration/60)+' мин':''}</span></span></label>`).join('')})}
  else if(m=='ad'){const set=async v=>{if(!v)return;(P().ads=P().ads||[]).push({file:v,mode:'over',at:0,until:0,size:50,pos:'bottom',dur:5});await saveAll();apRender(window._s,true);toast('Баннер добавлен')};
   if(!noWin()){try{await set(await window.pywebview.api.pick_media('banner'))}catch(x){fail('Не удалось открыть выбор')}}
   else mini('Баннер рекламы',`<label>Путь к видео или картинке</label><input id="mn_ad" placeholder="C:\\Видео\\banner.mp4">`,'Сохранить',async()=>{const v=$('mn_ad').value.trim().replace(/^"|"$/g,'');if(!v)return false;await set(v)})}
@@ -621,7 +632,7 @@ async function tick(){try{const s=await (await api('/api/state')).json();window.
  {const k=JSON.stringify(PL().map(p=>[p.id,p.name]));if(k!==profKey){profKey=k;profSel()}}
  {const ks=Object.keys(pr).join('\n');if(ks!==window._pks){window._pks=ks;const v=$('pset').value;$('pset').innerHTML=Object.keys(pr).map(k=>`<option>${esc(k)}</option>`).join('');if(v)$('pset').value=v}};
  const fs=$('fstyle');if(fs&&!fs.options.length)fs.innerHTML=Object.entries(s.styles||{}).map(([k,v])=>`<option value="${esc(k)}">${esc(v)}</option>`).join('');
- modelUi(s.model);syncSimple();stageUi(s);RUN=s.running;apRender(s);
+ modelUi(s.model);syncSimple();stageUi(s);RUN=s.running;apRender(s);linkProg(s);
  $('go').disabled=s.running;$('stop').style.display=s.running?'block':'none';
  $('prog').style.display=(s.running||s.error)?'':'none';
  $('pb').style.width=(s.progress*100)+'%';$('log').textContent=s.log.join('\n');$('log').scrollTop=1e9;
@@ -672,7 +683,10 @@ function stageIdx(s){for(let i=s.log.length-1;i>=0;i--){const l=s.log[i];
   if(/Клип \d+\/\d+|Режу клипы|Рендер/.test(l))return 3;if(/Ищу яркие/.test(l))return 2;if(/Ищу слова|Whisper|распозн/i.test(l))return 1;if(/Скачиваю/.test(l))return 0}
  return /https?:/.test($('source').value)&&s.progress<.2?0:2}
 function stageText(s){const l=(s.log[s.log.length-1]||''),m=l.match(/Клип (\d+)\/(\d+)/);
- if(m)return `Рендер ${m[1]} из ${m[2]}`;if(/Файл \d+\/\d+/.test(l))return l;return ['Скачиваю видео…','Распознаю речь…','Ищу яркие моменты…','Рендер…'][stageIdx(s)]}
+ if(m)return `Рендер ${m[1]} из ${m[2]}`;if(/Файл \d+\/\d+/.test(l))return l;return ['Скачиваю запись стрима…','Слушаю голос и читаю чат…','Ищу яркие моменты…','Монтирую клипы…'][stageIdx(s)]}
+function etaText(s){const p=s.progress||0,e=Date.now()/1000-(s.t0||Date.now()/1000);if(p<.04||e<8)return 'Оцениваю время…';
+ if(p>.98)return 'Почти готово';const m=Math.max(1,Math.round(e*(1-p)/p/60));return 'До конца осталось примерно '+(m>=60?Math.floor(m/60)+' ч '+m%60+' мин':m+' мин')}
+function linkProg(s){const a=$('lpst');if(!a)return;a.textContent=stageText(s);$('lpbar').style.width=Math.round((s.progress||0)*100)+'%';$('lpeta').textContent=etaText(s)+' · готово '+Math.round((s.progress||0)*100)+'%'}
 function stageUi(s){const li=$('stages').children,fin=!s.running&&!s.error&&s.clips.length>0,ix=s.running?stageIdx(s):-1;
  [...li].forEach((e,i)=>{e.classList.toggle('done',fin||i<ix);e.classList.toggle('active',i==ix);if(i==ix)e.setAttribute('aria-current','step');else e.removeAttribute('aria-current')});
  if(s.running){if(!t0)t0=Date.now();const p=s.progress,e=(Date.now()-t0)/1000;

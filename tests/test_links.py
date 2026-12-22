@@ -22,7 +22,7 @@ def test_clean_profiles_ads():
     p = safe.clean_profiles([{**PROF, "ads": [{"file": "/a.mp4", "mode": "x", "size": "9999", "pos": "evil", "at": "zz"},
                                               {"file": ""}] + [{"file": "/b.mp4"}] * 9}])[0]
     assert len(p["ads"]) == 5 and p["ads"][0] == {"file": "/a.mp4", "mode": "over", "at": 0, "until": 0, "size": 100,
-                                                    "pos": "bottom", "dur": 5}
+                                                    "pos": "bottom", "dur": 5, "bg": ""}
 
 
 def test_old_single_banner_migrates():
@@ -36,6 +36,19 @@ def test_with_ad_by_source_and_id():
     assert publish.with_ad(cfg, pid="a1")["banners"][0]["mode"] == "stop"
     assert "banners" not in publish.with_ad(cfg, "twitch.tv/beta")  # у другой связки баннеров нет
     assert "banners" not in publish.with_ad(cfg, "twitch.tv/zzz")
+    assert publish.with_ad(cfg, pid="b2")["out_sub"] == "B"  # у каждого стримера своя папка
+    assert publish.with_ad(cfg, "twitch.tv/zzz") is cfg
+
+
+def test_records_list(monkeypatch):
+    ent = [{"url": "https://twitch.tv/videos/1", "title": "Стрим 1", "duration": 3600, "timestamp": 1700000000},
+           {"url": "https://twitch.tv/videos/2", "title": "Стрим 2", "upload_date": "20231105"}, {"title": "без ссылки"}]
+    monkeypatch.setattr(watcher, "_ydl", lambda url, flat=True, n=5: {"entries": ent})
+    r = watcher.records("twitch.tv/alpha")
+    assert [x["url"] for x in r] == ["https://twitch.tv/videos/1", "https://twitch.tv/videos/2"]
+    assert r[1]["date"] == "2023-11-05" and r[0]["duration"] == 3600
+    with pytest.raises(ValueError):
+        watcher.records("kick.com/x")
 
 
 def test_lib_add_dedup_and_cap():
@@ -61,6 +74,7 @@ def test_make_clip_uses_latest_record_banner_and_remembers(env, monkeypatch):
             break
         time.sleep(.1)
     assert seen == {"src": "https://twitch.tv/videos/1", "ad": "/ads/b.mp4", "mode": "stop"}
+    assert server.job["link"] == "a1" and server.job["t0"] > 0
     r = call(url, "api/linkclips", {"profile": "a1"})
     assert [c["title"] for c in r["clips"]] == ["Клип"]
     assert call(url, "api/linkclips", {"profile": "zz"})["clips"] == []
@@ -76,3 +90,17 @@ def test_make_clip_unknown_profile(env):
 def test_latest_url_kick_refused():
     with pytest.raises(ValueError):
         watcher.latest_url("kick.com/foo")
+
+
+def test_records_endpoint_and_folder(env, monkeypatch):
+    url, out = env
+    monkeypatch.setattr(watcher, "records", lambda s: [{"title": "t", "url": "u", "duration": 1, "date": "d"}])
+    assert call(url, "api/records", {"profile": "a1"})["records"][0]["url"] == "u"
+    assert "error" in call(url, "api/records", {"profile": "zz"})
+    f = out / "Alpha" / "c.mp4"; f.parent.mkdir(); f.write_bytes(b"x")
+    import urllib.request
+    h = {"X-Klipper-Token": server.TOKEN}
+    assert urllib.request.urlopen(urllib.request.Request(url + "clip/Alpha/c.mp4", headers=h)).read() == b"x"
+    assert urllib.request.urlopen(urllib.request.Request(url + "clip/c.mp4", headers=h)).read() == b"x"  # по одному имени тоже находит
+    with pytest.raises(Exception):
+        urllib.request.urlopen(urllib.request.Request(url + "clip/..%2Fsettings.json", headers=h))

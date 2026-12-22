@@ -1,6 +1,7 @@
 """Публикация клипов: Telegram (свой бот) и YouTube Shorts (свои ключи Google) + план по слотам."""
 import datetime as dt
 import os
+import re
 import requests
 
 from .safe import redact
@@ -193,7 +194,13 @@ def publish_one(cfg, item):
 
 
 def with_ad(cfg, source="", pid=""):
-    """Копия настроек с баннерами связки (по id или источнику): их накладывает нарезка на каждый клип."""
+    """Копия настроек для нарезки связки: её баннеры, номер связки и своя папка стримера (клипы разных стримеров не смешиваются)."""
     profs = [p for p in cfg.get("profiles") or [] if (p.get("id") == pid if pid else p in profiles_for(cfg, source))]
+    if not profs:
+        return cfg
+    name = re.sub(r"[^\w\- ]", "", str(profs[0].get("name") or "")).strip()[:40] or profs[0]["id"]
+    extra = {"link": profs[0]["id"], "out_sub": name}
     ads = [b for p in profs for b in p.get("ads") or []]
-    return dict(cfg, banners=ads) if ads else cfg
+    if ads:
+        extra["banners"] = ads
+    return dict(cfg, **extra)

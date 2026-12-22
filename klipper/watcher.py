@@ -46,9 +46,9 @@ def kind(ch):
     return "tw", f"https://www.twitch.tv/{name}"
 
 
-def _ydl(url, flat=True):
+def _ydl(url, flat=True, n=5):
     from yt_dlp import YoutubeDL
-    with YoutubeDL({"quiet": True, "extract_flat": flat, "playlistend": 5, "skip_download": True}) as y:
+    with YoutubeDL({"quiet": True, "extract_flat": flat, "playlistend": n, "skip_download": True}) as y:
         return y.extract_info(url, download=False)
 
 
@@ -77,6 +77,25 @@ def lib_add(st, pids, clips):
                 L.append({"file": c["file"], "title": c.get("title") or "", "rating": c.get("rating") or 0,
                           "start": c.get("start") or 0, "end": c.get("end") or 0, "when": now})
         del L[:-100]
+
+
+def records(source, n=10):
+    """Свежие записи канала для выбора: [{title, url, duration, date}]."""
+    k, url = kind(source)
+    if k == "kick":
+        raise ValueError("Kick не поддерживается: вставь ссылку на запись")
+    out = []
+    for tab in (["videos?filter=archives&sort=time"] if k == "tw" else ["streams", "videos"]):
+        for e in _ydl(f"{url}/{tab}", True, n).get("entries", []):
+            u = e.get("url") or e.get("webpage_url")
+            if not u or any(x["url"] == u for x in out):
+                continue
+            ts, ud = e.get("timestamp"), str(e.get("upload_date") or "")
+            date = time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)) if ts else (f"{ud[:4]}-{ud[4:6]}-{ud[6:8]}" if len(ud) == 8 else "")
+            out.append({"title": str(e.get("title") or "")[:120], "url": u, "duration": e.get("duration") or 0, "date": date})
+    if not out:
+        raise ValueError("Не нашёл записей у этого канала")
+    return out[:n]
 
 
 def latest_url(source):

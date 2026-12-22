@@ -570,6 +570,7 @@ def hook_strength(rms, words=None):
 IMG_EXT = (".png", ".jpg", ".jpeg", ".webp")
 BANNER_POS = {"top": "(W-w)/2:80", "bottom": "(W-w)/2:H-h-160", "center": "(W-w)/2:(H-h)/2",
               "top-right": "W-w-40:80", "bottom-right": "W-w-40:H-h-160"}
+BG_KEY = {"green": ("0x00FF00", 0.35), "black": ("0x000000", 0.25), "white": ("0xFFFFFF", 0.25)}
 _AFMT = "aformat=sample_rates=44100:channel_layouts=stereo"
 _ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
         "-movflags", "+faststart", "-y"]
@@ -591,8 +592,26 @@ def clean_banners(v):
                 return d
         out.append({"file": str(b["file"]).strip()[:500], "mode": "stop" if b.get("mode") == "stop" else "over",
                     "at": num("at", 0, 3600, 0), "until": num("until", 0, 3600, 0), "size": int(num("size", 10, 100, 50)),
-                    "pos": b.get("pos") if b.get("pos") in BANNER_POS else "bottom", "dur": num("dur", 1, 30, 5)})
+                    "pos": b.get("pos") if b.get("pos") in BANNER_POS else "bottom", "dur": num("dur", 1, 30, 5),
+                    "bg": b.get("bg") if b.get("bg") in BG_KEY or b.get("bg") == "auto" else ""})
     return out
+
+
+def _bg(b):
+    """Фильтр «убрать фон баннера»: хромакей по цвету. auto — цвет левого верхнего пикселя первого кадра."""
+    from . import core
+    k = b.get("bg")
+    if k in BG_KEY:
+        c, sim = BG_KEY[k]
+    elif k == "auto":
+        r = subprocess.run([core.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-i", b["file"], "-frames:v", "1",
+                            "-vf", "format=rgb24,crop=1:1:0:0", "-f", "rawvideo", "-"], capture_output=True, **core.NO_WINDOW)
+        if len(r.stdout) < 3:
+            return ""
+        c, sim = "0x%02X%02X%02X" % tuple(r.stdout[:3]), 0.25
+    else:
+        return ""
+    return f",colorkey={c}:{sim}:0.1"
 
 
 def _banner_src(b):
@@ -620,7 +639,7 @@ def _banner_over(clip, b, total):
     if d <= 0.05:
         return
     w = int(round(1080 * b["size"] / 100 / 2)) * 2
-    g = (f"[1:v]scale={w}:-2,format=rgba,setpts=PTS-STARTPTS+{at:.3f}/TB[b];"
+    g = (f"[1:v]scale={w}:-2,format=rgba{_bg(b)},setpts=PTS-STARTPTS+{at:.3f}/TB[b];"
          f"[0:v][b]overlay={BANNER_POS[b['pos']]}:enable='between(t,{at:.3f},{at + d:.3f})':eof_action=pass[vo]")
     maps = ["-map", "[vo]"]
     if has_audio(clip):
@@ -649,7 +668,7 @@ def _banner_stop(clip, b, total):
          f"[0:v]trim=start={t:.3f},setpts=PTS-STARTPTS,{norm}[v3];"
          f"[0:v]trim=start={t:.3f},setpts=PTS-STARTPTS,select=eq(n\\,0),loop=loop=-1:size=1,trim=duration={d:.3f},"
          f"setpts=PTS-STARTPTS,fps=30,eq=brightness=-0.35,format=yuv420p[fz];"
-         f"[1:v]scale={w}:-2,format=rgba,setpts=PTS-STARTPTS[bv];[fz][bv]overlay=(W-w)/2:(H-h)/2:eof_action=pass,"
+         f"[1:v]scale={w}:-2,format=rgba{_bg(b)},setpts=PTS-STARTPTS[bv];[fz][bv]overlay=(W-w)/2:(H-h)/2:eof_action=pass,"
          f"setsar=1,format=yuv420p[v2];")
     clip_a = has_audio(clip)
     ca = "[0:a]" if clip_a else "[2:a]"

@@ -143,7 +143,7 @@ def test_autopilot_switch_and_status(ui):
     # идёт нарезка: статус показывает этап
     pg.over["running"] = True
     pg.over["log"] = ["Whisper: распознаю"]
-    pg.wait_for_function("document.getElementById('apstat').textContent.includes('Распознаю')", timeout=5000)
+    pg.wait_for_function("document.getElementById('apstat').textContent.includes('Слушаю голос')", timeout=5000)
 
 
 def test_link_card_privacy_menu_results(ui):
@@ -270,7 +270,7 @@ def test_stages_and_completion(ui, monkeypatch):
     pg.wait_for_selector("#stages li.active")
     cls = pg.evaluate("[...document.querySelectorAll('#stages li')].map(l=>l.className)")
     assert cls == ["done", "active", "", ""], cls
-    assert "Распознаю" in pg.inner_text("#status") and not pg.is_visible("#log")
+    assert "Слушаю голос" in pg.inner_text("#status") and not pg.is_visible("#log")
     pg.click("#prog summary")
     assert "Whisper" in pg.inner_text("#log")
     monkeypatch.setitem(server.job, "running", False)

@@ -58,3 +58,15 @@ def test_missing_banner_file_is_clear_error(src, tmp_path):
     c = tmp_path / "c.mp4"; shutil.copy(src / "clip.mp4", c)
     with pytest.raises(FileNotFoundError):
         extras.apply_banners(str(c), [{"file": "/nope.mp4"}])
+
+
+def test_background_removed(src, tmp_path):
+    ban = tmp_path / "green.mp4"
+    mk(["-f", "lavfi", "-i", "color=c=0x00FF00:s=640x360:r=30:d=3,drawbox=x=220:y=110:w=200:h=140:color=red:t=fill",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p"], ban)
+    for bg, hidden in (("", False), ("green", True), ("auto", True)):
+        c = tmp_path / f"c{bg or 'n'}.mp4"; shutil.copy(src / "clip.mp4", c)
+        extras.apply_banners(str(c), [{"file": str(ban), "mode": "over", "at": 1, "size": 100, "pos": "center", "bg": bg}])
+        corner = px(c, 2, 30, 700)                       # угол баннера, на нём зелёный фон
+        assert (corner[2] > 200) == hidden and (corner[1] > 200) == (not hidden), (bg, corner)
+        assert px(c, 2, 540, 960)[0] > 200               # красный квадрат остался

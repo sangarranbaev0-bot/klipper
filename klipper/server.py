@@ -176,12 +176,12 @@ def start_job(body):
         if pid and not publish.find_profile(cfg, pid):
             return {"error": "Такой связки нет"}
         cfg = publish.with_ad(cfg, pid=pid) if pid else cfg  # баннер связки ложится поверх клипов
-        job.update(running=True, log=[], progress=0.0, clips=[], error=None)
+        job.update(running=True, log=[], progress=0.0, clips=[], error=None, link=cfg.get("link", ""), t0=time.time())
         cancel.clear()
 
     def work():
         try:
-            out = Path(cfg.get("out_dir") or OUT)
+            out = Path(cfg.get("out_dir") or OUT) / cfg.get("out_sub", "")
             src = str(body.get("source", "")).strip().strip('"')
             if body.get("latest"):  # «Сделать клип» на связке: берём свежую запись канала
                 log_line("Ищу свежую запись канала…")
@@ -217,12 +217,12 @@ def run_blocking(url, cfg):
     while True:
         with lock:
             if not job["running"]:
-                job.update(running=True, log=[], progress=0.0, clips=[], error=None)
+                job.update(running=True, log=[], progress=0.0, clips=[], error=None, link=cfg.get("link", ""), t0=time.time())
                 break
         time.sleep(5)
     cancel.clear()
     try:
-        job["clips"] = core.run(url, str(OUT_DIR()), cfg, log_line,
+        job["clips"] = core.run(url, str(OUT_DIR() / cfg.get("out_sub", "")), cfg, log_line,
                                 lambda f: job.update(progress=f), cancel)
         return job["clips"]
     except Exception as e:
@@ -484,9 +484,14 @@ class H(BaseHTTPRequestHandler):
         if path.startswith("/test/"):
             return self.send_file(Path.home() / ".klipper_test.mp4")
         if path.startswith("/clip/"):
-            name = os.path.basename(urllib.parse.unquote(path[6:]))
-            p = Path(load_settings().get("out_dir") or OUT) / name
-            if p.is_file() and p.suffix.lower() in (".mp4", ".jpg", ".srt"):
+            rel = urllib.parse.unquote(path[6:])
+            base = (Path(load_settings().get("out_dir") or OUT)).resolve()
+            p = (base / rel).resolve()
+            if not (p.is_file() and p.is_relative_to(base)):  # старая ссылка по одному имени: ищем в папках стримеров
+                name = os.path.basename(rel)
+                subs = [d / name for d in base.iterdir() if d.is_dir()] if base.is_dir() else []
+                p = max((x for x in subs if x.is_file()), key=lambda x: x.stat().st_mtime, default=p)
+            if p.is_file() and p.is_relative_to(base) and p.suffix.lower() in (".mp4", ".jpg", ".srt"):
                 return self.send_file(p)
         if path == "/api/clipmeta":
             try:
@@ -691,12 +696,20 @@ class H(BaseHTTPRequestHandler):
             with watcher.PLAN_LOCK:
                 L = watcher.load().get("lib", {}).get(str(body.get("profile") or ""), [])
             root = OUT_DIR().resolve()
-            ok = [c for c in L if Path(c["file"]).is_file() and Path(c["file"]).resolve().is_relative_to(root)]
+            ok = [dict(c, rel=Path(c["file"]).resolve().relative_to(root).as_posix()) for c in L
+                  if Path(c["file"]).is_file() and Path(c["file"]).resolve().is_relative_to(root)]
             return self.send_json({"clips": ok[::-1]})
+        if self.path == "/api/records":
+            p = publish.find_profile(load_settings(), str(body.get("profile") or ""))
+            if not p.get("sources"):
+                raise ValueError("У связки нет канала стримера")
+            return self.send_json({"records": watcher.records(p["sources"][0])})
         if self.path == "/api/open":
             d = Path(load_settings().get("out_dir") or OUT)
+            if body.get("profile"):  # папка конкретного стримера
+                d = d / publish.with_ad(load_settings(), pid=str(body["profile"])).get("out_sub", "")
             if not d.is_dir():
-                raise ValueError("Папка с клипами не найдена")
+                raise ValueError("Папка с клипами не найдена: клипов ещё не было")
             open_folder(d)
             return self.send_json({"ok": True})
         self.send_error(404)
