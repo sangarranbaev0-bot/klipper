@@ -61,6 +61,7 @@ button.full{width:100%}button.sec{background:#262b36}button.sm{padding:5px 10px;
  <div class="hint">Протяни мышью прямоугольник: для вебки один, для размытия сколько нужно (реклама, ники, баннеры).</div></dialog>
 <script>
 const $=id=>document.getElementById(id);
+const esc=x=>String(x==null?'':x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // тип: n число, t текст, b флажок, s список, a текст в несколько строк, c вебка (4 числа), l через запятую, r строки
 const TABS={
 'Нарезка':[
@@ -93,7 +94,7 @@ const TABS={
 'Автонарезка':[
  ['channels','Каналы, по одному в строке: twitch.tv/имя, kick.com/имя, youtube.com/@канал','r'],
  ['publish_times','Время публикаций (через запятую)','l']],
-'Сервис':[['update_repo','Где искать обновления: владелец/репозиторий на GitHub','t']],
+'Сервис':[],
 'Публикация':[
  ['caption','Подпись к клипу','t'],
  ['tg_token','Telegram: токен своего бота (от @BotFather)','t'],['tg_chat','Telegram: id чата','t'],
@@ -155,7 +156,7 @@ function bind(){bindPick();
   if(r.error){$('fhint').textContent=r.error;return}$('f_filler_video').value=r.file;$('f_layout').value='filler';$('fhint').textContent='Готово: '+r.file});
  on('tr',async()=>{const src=$('source').value.trim();if(!src){$('err').textContent='Укажи видеофайл сверху';return}$('err').textContent='Рендерю тест…';const r=await post('/api/test_render',{source:src,settings:read(),t:30});if(r.error){$('err').textContent=r.error;return}$('err').textContent='';const v=$('trv');v.style.display='block';v.src=r.file;v.play()});
  on('qadd',async()=>{const src=$('source').value.trim();if(!src)return;const r=await post('/api/queue',{source:src,settings:read()});$('qhint').textContent='В очереди: '+r.queued});
- on('upd',async()=>{const r=await post('/api/update',{repo:$('f_update_repo').value.trim()});$('uhint').textContent=r.error||(r.new?'Есть новая версия '+r.latest+': '+r.url:'У тебя последняя версия '+r.current)});
+ on('upd',async()=>{const r=await post('/api/update',{});$('uhint').textContent=r.error||(r.new?'Есть новая версия '+r.latest+': '+r.url:'У тебя последняя версия '+r.current)});
  on('rep',async()=>{const r=await post('/api/report',{});$('rhint').textContent=r.error||'Готово: '+r.file});
  on('hclr',()=>post('/api/history/clear'));
  if($('auto'))$('auto').onchange=async e=>{const r=await post('/api/autostart',{on:e.target.checked});if(r.error){$('err').textContent=r.error;e.target.checked=!e.target.checked}};
@@ -188,7 +189,7 @@ function updUi(u){const b=$('updb');if(!b)return;const i=u.info;
 async function tick(){try{const s=await (await fetch('/api/state')).json();updUi(s.update);
  pr=s.presets;watching=s.watching;
  if(!inited){mk();fill(s.settings);bind();inited=true}
- $('pset').innerHTML=Object.keys(pr).map(k=>`<option>${k}</option>`).join('');
+ {const ks=Object.keys(pr).join('\n');if(ks!==window._pks){window._pks=ks;const v=$('pset').value;$('pset').innerHTML=Object.keys(pr).map(k=>`<option>${esc(k)}</option>`).join('');if(v)$('pset').value=v}};
  const fs=$('fstyle');if(fs&&!fs.options.length)fs.innerHTML=Object.entries(s.styles).map(([k,v])=>`<option value="${k}">${v}</option>`).join('');
  const w=$('watch');if(w){w.textContent=watching?'Выключить автонарезку':'Включить автонарезку';w.className='full '+(watching?'sec':'')}
  $('go').disabled=s.running;$('stop').style.display=s.running?'block':'none';
@@ -198,11 +199,11 @@ async function tick(){try{const s=await (await fetch('/api/state')).json();updUi
  const key=JSON.stringify(s.clips.map(c=>c.file));
  if(!s.running&&s.clips.length&&shown!=key){shown=key;$('clips').innerHTML=s.clips.map(card).join('');
   document.querySelectorAll('.clip button').forEach(b=>b.onclick=()=>send(decodeURIComponent(b.dataset.f),b.dataset.t))}
- const pl=s.plan.map((p,i)=>`<div>${p.when.replace('T',' ').slice(0,16)} · ${p.target} · ${p.file.split(/[\\/]/).pop()} ${p.error?'⚠ '+p.error:p.done?'✓':''}
-  ${p.done?'':`<button class="sm sec" data-o="up" data-i="${i}">↑</button><button class="sm sec" data-o="down" data-i="${i}">↓</button><button class="sm" data-o="now" data-i="${i}">Сейчас</button>`}<button class="sm sec" data-o="remove" data-i="${i}">✕</button></div>`).join('');
+ const pl=s.plan.map((p,i)=>`<div>${p.when.replace('T',' ').slice(0,16)} · ${esc(p.target)} · ${esc(p.file.split(/[\\/]/).pop())} ${p.error?'⚠ '+esc(p.error):p.done?'✓':''}
+  ${p.done?'':`<button class="sm sec" data-o="up" data-i="${p.id}">↑</button><button class="sm sec" data-o="down" data-i="${p.id}">↓</button><button class="sm" data-o="now" data-i="${p.id}">Сейчас</button>`}<button class="sm sec" data-o="remove" data-i="${p.id}">✕</button></div>`).join('');
  const pk=JSON.stringify(s.plan)+s.queue;if(pk!==window._pk){window._pk=pk;$('plan').innerHTML=(pl||'Пока пусто')+(s.plan.some(p=>p.done)?'<button class="sm sec" id="pcd">Убрать выложенные</button>':'')+(s.queue?`<div>В очереди нарезки: ${s.queue}</div>`:'');
-  $('plan').querySelectorAll('button[data-o]').forEach(b=>b.onclick=()=>post('/api/plan/'+b.dataset.o,{i:+b.dataset.i}));if($('pcd'))$('pcd').onclick=()=>post('/api/plan/clear_done',{})}
- if($('hist'))$('hist').innerHTML=(s.history||[]).slice(0,15).map(h=>`<div>${h.when} · ${h.source.slice(0,40)} · ${h.error?'⚠ '+h.error:h.clips+' клипов'}</div>`).join('')||'Пока пусто';
+  $('plan').querySelectorAll('button[data-o]').forEach(b=>b.onclick=()=>post('/api/plan/'+b.dataset.o,{id:b.dataset.i}));if($('pcd'))$('pcd').onclick=()=>post('/api/plan/clear_done',{})}
+ if($('hist'))$('hist').innerHTML=(s.history||[]).slice(0,15).map(h=>`<div>${h.when} · ${esc(h.source.slice(0,40))} · ${h.error?'⚠ '+esc(h.error):h.clips+' клипов'}</div>`).join('')||'Пока пусто';
 }catch(e){}setTimeout(tick,1500)}
 tick();
 </script></body></html>

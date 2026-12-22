@@ -4,7 +4,7 @@ import re, mimetypes, os, subprocess, sys, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import core, filler, publish, watcher
+from . import core, filler, publish, safe, watcher
 
 UI = Path(__file__).parent / "ui"
 OUT = Path.home() / "Videos" / "Klipper" if sys.platform == "win32" else Path.home() / "Movies" / "Klipper"
@@ -19,15 +19,23 @@ PREVIEW_LOCK = threading.Lock()
 queue = []  # [{"source","settings"}] очередь на нарезку, идёт по одному
 
 
+def read_history():
+    try:
+        return json.loads(HISTORY.read_text("utf8"))
+    except Exception:
+        return []
+
+
 def hist_add(rec):
     try:
         h = json.loads(HISTORY.read_text("utf8"))
     except Exception:
         h = []
-    HISTORY.write_text(json.dumps(([rec] + h)[:100], ensure_ascii=False), "utf8")
+    safe.write_json(HISTORY, ([rec] + h)[:100])
 
 
 def log_line(s):
+    s = safe.redact(s)
     job["log"].append(s)
     with open(LOG, "a", encoding="utf8") as f:
         f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + s + "\n")
@@ -35,6 +43,18 @@ def log_line(s):
 job = {"running": False, "log": [], "progress": 0.0, "clips": [], "error": None}
 cancel = threading.Event()
 lock = threading.Lock()
+
+
+SECRETS = ("tg_token", "yt_secrets")
+
+
+def merge_settings(new):
+    """Настройки из запроса: чужие ключи отбрасываются, «***» вместо секрета означает «не менять»."""
+    new = safe.clean_settings(new, core.DEFAULTS)
+    for k in SECRETS:
+        if new.get(k) == "***":
+            del new[k]
+    return {**load_settings(), **new}
 
 
 def load_settings():
@@ -48,30 +68,31 @@ def start_job(body):
     with lock:
         if job["running"]:
             return {"error": "Уже идёт нарезка"}
-        cfg = {**load_settings(), **body.get("settings", {})}
-        SETTINGS.write_text(json.dumps(cfg, ensure_ascii=False), "utf8")
+        cfg = merge_settings(body.get("settings", {}))
+        safe.write_json(SETTINGS, cfg)
         job.update(running=True, log=[], progress=0.0, clips=[], error=None)
         cancel.clear()
 
     def work():
         try:
             out = Path(cfg.get("out_dir") or OUT)
-            job["clips"] = core.run(body["source"].strip().strip('"'), str(out), cfg,
+            job["clips"] = core.run(str(body.get("source", "")).strip().strip('"'), str(out), cfg,
                                     log_line, lambda f: job.update(progress=f), cancel)
             job["progress"] = 1.0
-            hist_add({"when": time.strftime("%Y-%m-%d %H:%M"), "source": body["source"], "clips": len(job["clips"]),
+            hist_add({"when": time.strftime("%Y-%m-%d %H:%M"), "source": body.get("source", ""), "clips": len(job["clips"]),
                       "error": None})
         except InterruptedError:
             log_line("Остановлено")
         except Exception as e:
-            job["error"] = str(e)
+            job["error"] = safe.redact(e)
             log_line("Ошибка: " + str(e))
-            hist_add({"when": time.strftime("%Y-%m-%d %H:%M"), "source": body["source"], "clips": 0, "error": str(e)})
+            hist_add({"when": time.strftime("%Y-%m-%d %H:%M"), "source": body.get("source", ""), "clips": 0, "error": safe.redact(e)})
         finally:
             job["running"] = False
             if queue and not cancel.is_set():  # следующая в очереди
                 nxt = queue.pop(0)
-                start_job(nxt)
+                if "error" in start_job(nxt):  # слот успела занять автонарезка: возвращаем задачу в начало очереди
+                    queue.insert(0, nxt)
 
     threading.Thread(target=work, daemon=True).start()
     return {"ok": True}
@@ -91,8 +112,10 @@ def run_blocking(url, cfg):
                                 lambda f: job.update(progress=f), cancel)
         return job["clips"]
     except Exception as e:
-        job["error"] = str(e)
-        return []
+        job["error"] = safe.redact(e)
+        log_line("Ошибка: " + safe.redact(e))
+        hist_add({"when": time.strftime("%Y-%m-%d %H:%M"), "source": url, "clips": 0, "error": safe.redact(e)})
+        raise
     finally:
         job["running"] = False
 
@@ -122,12 +145,14 @@ LOOK = ["layout", "facecam", "subtitles", "sub_font", "sub_size", "top_text", "m
 def set_autostart(on):
     """Запуск вместе с системой. Windows — ключ Run в реестре, macOS — LaunchAgent."""
     main = str(Path(__file__).resolve().parent.parent / "main.py")
+    cmd = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, main]
     if sys.platform == "win32":
         import winreg
         k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE)
         if on:
             py = Path(sys.executable).with_name("pythonw.exe")
-            winreg.SetValueEx(k, "Klipper", 0, winreg.REG_SZ, f'"{py if py.exists() else sys.executable}" "{main}"')
+            exe = [str(py if py.exists() else sys.executable)] if not getattr(sys, "frozen", False) else cmd
+            winreg.SetValueEx(k, "Klipper", 0, winreg.REG_SZ, " ".join(f'"{c}"' for c in exe + ([main] if len(cmd) > 1 else [])))
         else:
             try:
                 winreg.DeleteValue(k, "Klipper")
@@ -136,9 +161,9 @@ def set_autostart(on):
     elif sys.platform == "darwin":
         pl = Path.home() / "Library/LaunchAgents/local.klipper.plist"
         if on:
-            pl.write_text(f'<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>local.klipper</string>'
-                          f'<key>ProgramArguments</key><array><string>{sys.executable}</string><string>{main}</string></array>'
-                          f'<key>RunAtLoad</key><true/></dict></plist>')
+            import plistlib
+            pl.write_bytes(plistlib.dumps({"Label": "local.klipper", "ProgramArguments": cmd,
+                                           "RunAtLoad": True}))
         elif pl.exists():
             pl.unlink()
     else:
@@ -161,12 +186,13 @@ def check_update(repo, api="https://api.github.com"):
             "assets": [(a["name"], a["browser_download_url"]) for a in j.get("assets", [])]}
 
 
+UPDATE_REPO = "sangarranbaev0-bot/klipper"  # шит в код: подменить источник обновлений через API или настройки нельзя
 UPD = {"info": None, "state": "idle", "pct": 0, "err": ""}  # состояние обновления для интерфейса
 
 
 def bg_check():
     try:
-        UPD["info"] = check_update(load_settings().get("update_repo", ""))
+        UPD["info"] = check_update(UPDATE_REPO)
     except Exception:
         pass  # нет интернета или репозитория: молчим, это не ошибка программы
 
@@ -183,6 +209,9 @@ def install_update():
     url = next((u for n, u in info["assets"] if n == want), None)
     if not url or not url.startswith("https://github.com/"):
         raise ValueError("В релизе нет файла " + want)
+    sha_url = next((u for n, u in info["assets"] if n == want + ".sha256"), None)
+    if not sha_url or not sha_url.startswith("https://github.com/"):
+        raise ValueError("В релизе нет контрольной суммы " + want + ".sha256, установка отменена")
     path = os.path.join(tempfile.mkdtemp(), want)
     UPD.update(state="download", pct=0, err="")
     try:
@@ -194,6 +223,11 @@ def install_update():
                     f.write(ch)
                     got += len(ch)
                     UPD["pct"] = int(got * 100 / total)
+        import hashlib
+        want_sha = requests.get(sha_url, timeout=30).text.split()[0].lower()
+        if hashlib.sha256(open(path, "rb").read()).hexdigest() != want_sha:
+            os.unlink(path)
+            raise ValueError("Контрольная сумма не совпала, файл повреждён или подменён. Установка отменена")
         UPD["state"] = "ready"
         if sys.platform == "win32":
             os.startfile(path)  # установщик сам заменит файлы; программе нужно закрыться
@@ -212,9 +246,9 @@ def make_report():
     cfg = {k: v for k, v in load_settings().items() if not any(x in k for x in ("token", "secret", "tg_chat"))}
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         if LOG.exists():
-            z.write(LOG, "log.txt")
+            z.writestr("log.txt", safe.redact(LOG.read_text("utf8", "replace")))
         if HISTORY.exists():
-            z.write(HISTORY, "history.json")
+            z.writestr("history.json", safe.redact(HISTORY.read_text("utf8", "replace")))
         z.writestr("settings.json", json.dumps(cfg, ensure_ascii=False, indent=1))
         z.writestr("system.txt", f"{sys.platform} python {sys.version}")
     return str(out)
@@ -243,13 +277,25 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def send_file(self, p):
+        if not p.is_file():
+            return self.send_error(404)
         size = p.stat().st_size
         a, b = 0, size - 1
         rng = self.headers.get("Range")
-        if rng and rng.startswith("bytes="):
-            s, _, e = rng[6:].partition("-")
-            a = int(s or 0)
-            b = int(e) if e else size - 1
+        if rng:
+            try:
+                s_, _, e_ = rng.removeprefix("bytes=").partition("-")
+                if s_:
+                    a, b = int(s_), min(int(e_) if e_ else size - 1, size - 1)
+                else:  # «bytes=-500»: последние 500 байт
+                    a = max(0, size - int(e_))
+                if not 0 <= a <= b:
+                    raise ValueError
+            except ValueError:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.end_headers()
+                return
         self.send_response(206 if rng else 200)
         self.send_header("Content-Type", mimetypes.guess_type(p.name)[0] or "application/octet-stream")
         self.send_header("Accept-Ranges", "bytes")
@@ -283,13 +329,15 @@ class H(BaseHTTPRequestHandler):
         if path == "/":
             return self.send_file(UI / "index.html")
         if path == "/api/state":
-            return self.send_json({**job, "settings": load_settings(), "out_dir": str(OUT),
+            return self.send_json({**job, "settings": {**load_settings(), **{k: "***" for k in SECRETS if load_settings().get(k)}}, "out_dir": str(OUT),
                                    "watching": bool(watch["w"]), "presets": presets(),
                                    "plan": watcher.load().get("plan", []), "styles": filler.STYLES,
-                                   "queue": len(queue), "update": UPD, "history": json.loads(HISTORY.read_text("utf8"))
-                                   if HISTORY.exists() else []})
+                                   "queue": len(queue), "update": UPD, "history": read_history()})
         if path == "/api/frame":
-            q = dict(x.split("=", 1) for x in self.path.split("?", 1)[1].split("&"))
+            try:
+                q = dict(x.split("=", 1) for x in self.path.split("?", 1)[1].split("&"))
+            except (IndexError, ValueError):
+                return self.send_error(400)
             src = urllib.parse.unquote(q.get("src", ""))
             if not os.path.isfile(src):
                 return self.send_json({"error": "Файл не найден (для выбора области нужен файл на диске, не ссылка)"}, 404)
@@ -308,7 +356,7 @@ class H(BaseHTTPRequestHandler):
         if path.startswith("/test/"):
             return self.send_file(Path.home() / ".klipper_test.mp4")
         if path.startswith("/clip/"):
-            name = os.path.basename(path[6:])
+            name = os.path.basename(urllib.parse.unquote(path[6:]))
             p = Path(load_settings().get("out_dir") or OUT) / name
             if p.is_file():
                 return self.send_file(p)
@@ -318,21 +366,31 @@ class H(BaseHTTPRequestHandler):
         if self.bad_host() or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
             return self.send_error(403)  # чужая страница не может отправить JSON-запрос без разрешения (CORS)
         n = int(self.headers.get("Content-Length") or 0)
-        body = json.loads(self.rfile.read(n) or b"{}")
+        if not 0 <= n <= 5_000_000:
+            return self.send_error(413)
+        try:
+            body = json.loads(self.rfile.read(n) or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError
+        except ValueError:
+            return self.send_json({"error": "Запрос не разобран"})
         if self.path == "/api/start":
-            return self.send_json(start_job(body))
+            try:
+                return self.send_json(start_job(body))
+            except Exception as e:
+                return self.send_json({"error": safe.redact(e)})
         if self.path == "/api/cancel":
             cancel.set()
             return self.send_json({"ok": True})
         try:
             return self.post_api(body)
         except Exception as e:
-            return self.send_json({"error": str(e)})
+            return self.send_json({"error": safe.redact(e)})
 
     def post_api(self, body):
         if self.path == "/api/watch":
-            cfg = {**load_settings(), **body.get("settings", {})}
-            SETTINGS.write_text(json.dumps(cfg, ensure_ascii=False), "utf8")
+            cfg = merge_settings(body.get("settings", {}))
+            safe.write_json(SETTINGS, cfg)
             set_watch(bool(body.get("on")))
             return self.send_json({"ok": True})
         if self.path == "/api/queue":
@@ -342,13 +400,13 @@ class H(BaseHTTPRequestHandler):
             queue.clear()
             return self.send_json({"ok": True})
         if self.path == "/api/history/clear":
-            HISTORY.write_text("[]")
+            safe.write_json(HISTORY, [])
             return self.send_json({"ok": True})
         if self.path == "/api/update/install":
             threading.Thread(target=install_update, daemon=True).start()
             return self.send_json({"ok": True})
         if self.path == "/api/update":
-            UPD["info"] = check_update(body.get("repo", ""))
+            UPD["info"] = check_update(UPDATE_REPO)
             return self.send_json(UPD["info"])
         if self.path == "/api/report":
             return self.send_json({"file": make_report()})
@@ -357,7 +415,7 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"ok": True})
         if self.path == "/api/preview":
             with PREVIEW_LOCK:  # один кадр за раз, чтобы не грузить компьютер
-                core.preview(body.get("source", "").strip().strip('"'), {**load_settings(), **body.get("settings", {})},
+                core.preview(body.get("source", "").strip().strip('"'), merge_settings(body.get("settings", {})),
                              str(Path.home() / ".klipper_preview.jpg"))
             return self.send_json({"file": "/preview/" + str(time.time())})
         if self.path == "/api/test_render":
@@ -365,36 +423,41 @@ class H(BaseHTTPRequestHandler):
             if not os.path.isfile(src):
                 raise ValueError("Для тест-рендера нужен видеофайл на диске")
             out = Path.home() / ".klipper_test.mp4"
-            core.test_render(src, {**load_settings(), **body.get("settings", {})}, body.get("t", 5), str(out))
+            core.test_render(src, merge_settings(body.get("settings", {})), body.get("t", 5), str(out))
             return self.send_json({"file": "/test/" + str(int(time.time()))})
         if self.path.startswith("/api/plan/"):
-            st = watcher.load()
-            plan, i = st.get("plan", []), int(body.get("i", -1))
-            op = self.path.rsplit("/", 1)[1]
-            if op == "clear_done":
-                st["plan"] = [p for p in plan if not p["done"]]
-            elif 0 <= i < len(plan):
-                if op == "remove":
-                    plan.pop(i)
-                elif op == "now":
-                    plan[i].update(when=time.strftime("%Y-%m-%dT%H:%M:%S"), done=False, error=None)
-                    watcher.Watcher(load_settings, run_blocking, log_line).publish_due(load_settings(), st)
-                elif op in ("up", "down"):  # меняем местами времена соседних
-                    j = i - 1 if op == "up" else i + 1
-                    if 0 <= j < len(plan):
-                        plan[i]["when"], plan[j]["when"] = plan[j]["when"], plan[i]["when"]
-                        plan[i], plan[j] = plan[j], plan[i]
-            watcher.save(st)
+            op, now = self.path.rsplit("/", 1)[1], False
+            with watcher.PLAN_LOCK:
+                st = watcher.load()
+                plan = st["plan"]
+                idx = next((k for k, p in enumerate(plan) if p["id"] == body.get("id")), -1)
+                if op == "clear_done":
+                    st["plan"] = [p for p in plan if not p["done"]]
+                elif idx >= 0:
+                    if op == "remove":
+                        plan.pop(idx)
+                    elif op == "now":
+                        plan[idx].update(when=time.strftime("%Y-%m-%dT%H:%M:%S"), done=False, error=None)
+                        now = True
+                    elif op in ("up", "down") and not plan[idx]["done"]:  # меняем местами с соседом, который ещё ждёт
+                        j = idx - 1 if op == "up" else idx + 1
+                        if 0 <= j < len(plan) and not plan[j]["done"]:
+                            plan[idx]["when"], plan[j]["when"] = plan[j]["when"], plan[idx]["when"]
+                            plan[idx], plan[j] = plan[j], plan[idx]
+                watcher.save(st)
+            if now:  # публикуем в отдельном потоке, чтобы запрос не висел до конца загрузки
+                threading.Thread(target=watcher.Watcher(load_settings, run_blocking, log_line).publish_due,
+                                 args=(load_settings(),), daemon=True).start()
             return self.send_json({"ok": True})
         if self.path == "/api/preset":
             p = presets()
             p[body["name"]] = {k: body["settings"][k] for k in LOOK if k in body["settings"]}
-            PRESETS.write_text(json.dumps(p, ensure_ascii=False), "utf8")
+            safe.write_json(PRESETS, p)
             return self.send_json({"ok": True})
         if self.path == "/api/preset/delete":
             p = presets()
             p.pop(body["name"], None)
-            PRESETS.write_text(json.dumps(p, ensure_ascii=False), "utf8")
+            safe.write_json(PRESETS, p)
             return self.send_json({"ok": True})
         if self.path == "/api/filler":
             out = Path.home() / ".klipper_fillers"
@@ -403,15 +466,23 @@ class H(BaseHTTPRequestHandler):
                                 int(body.get("seconds", 45)))
             return self.send_json({"file": f})
         if self.path == "/api/tg/connect":
-            return self.send_json({"chat": publish.tg_connect(body["token"])})
+            tok = body.get("token", "")
+            if tok in ("", "***"):  # поле показывает звёздочки: берём сохранённый токен
+                tok = load_settings().get("tg_token", "")
+            return self.send_json({"chat": publish.tg_connect(tok)})
         if self.path == "/api/publish":
-            if not Path(body["file"]).resolve().is_relative_to(OUT_DIR().resolve()):
-                raise ValueError("Можно отправлять только клипы из папки с клипами")
+            f = Path(body["file"]).resolve()
+            known = {str(Path(c["file"]).resolve()) for c in job["clips"] if c.get("file")}
+            if f.suffix.lower() != ".mp4" or str(f) not in known or not f.is_relative_to(OUT_DIR().resolve()):
+                raise ValueError("Можно отправлять только клипы из текущей нарезки")
             publish.publish_one(load_settings(), {"target": body["target"], "file": body["file"],
                                                    "caption": body.get("caption", "")})
             return self.send_json({"ok": True})
         if self.path == "/api/open":
-            open_folder(Path(load_settings().get("out_dir") or OUT))
+            d = Path(load_settings().get("out_dir") or OUT)
+            if not d.is_dir():
+                raise ValueError("Папка с клипами не найдена")
+            open_folder(d)
             return self.send_json({"ok": True})
         self.send_error(404)
 

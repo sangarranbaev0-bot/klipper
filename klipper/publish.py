@@ -3,6 +3,8 @@ import datetime as dt
 import os
 import requests
 
+from .safe import redact
+
 API = "https://api.telegram.org"
 
 
@@ -45,7 +47,9 @@ def yt_upload(secrets_file, path, title, desc="", tags=(), privacy="private"):
             cred.refresh(Request())
         else:
             cred = InstalledAppFlow.from_client_secrets_file(secrets_file, scopes).run_local_server(port=0)
-        open(tok, "w").write(cred.to_json())
+        fd = os.open(tok, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(cred.to_json())
     yt = build("youtube", "v3", credentials=cred)
     body = {"snippet": {"title": title[:100], "description": desc + "\n#Shorts", "tags": list(tags)},
             "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False}}

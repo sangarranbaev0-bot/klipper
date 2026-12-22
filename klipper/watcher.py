@@ -4,27 +4,35 @@ Twitch: стрим закончился → через `delay` сек берём
 Первый обход только запоминает уже вышедшее, старьё не режем.
 """
 import datetime as dt
+from .safe import redact
 import json
 import os
 import re
 import threading
+import uuid
 import time
 from pathlib import Path
 
-from . import publish
+from . import publish, safe
 
 STATE = Path.home() / ".klipper_state.json"
 
 
+PLAN_LOCK = threading.RLock()  # любое «прочитал план, поменял, записал» идёт под этим замком
+
+
 def load():
     try:
-        return json.loads(STATE.read_text("utf8"))
+        st = json.loads(STATE.read_text("utf8"))
     except Exception:
-        return {"seen": {}, "live": {}, "plan": []}
+        st = {"seen": {}, "live": {}, "plan": []}
+    for p in st.setdefault("plan", []):
+        p.setdefault("id", uuid.uuid4().hex[:10])  # стабильный номер: индекс в списке меняется, когда список правят
+    return st
 
 
 def save(st):
-    STATE.write_text(json.dumps(st, ensure_ascii=False), "utf8")
+    safe.write_json(STATE, st)
 
 
 def kind(ch):
@@ -99,19 +107,35 @@ class Watcher(threading.Thread):
             try:
                 self.tick()
             except Exception as e:
-                self.log(f"Автонарезка: {e}")
+                self.log(f"Автонарезка: {redact(e)}")
             self.stop.wait(self.every)
 
     def tick(self):
         cfg = self.get_cfg()
-        st = load()
+        with PLAN_LOCK:
+            st = load()
+        found = []
         for ch, url, vid in poll(cfg.get("channels", []), st):
             self.log(f"Автонарезка: новая запись {ch}")
-            clips = self.run_job(url, cfg)  # блокирует, пока режет
+            try:
+                clips = self.run_job(url, cfg)  # блокирует, пока режет
+            except Exception as e:  # не отмечаем запись просмотренной: попробуем в следующий раз, но не бесконечно
+                n = st.setdefault("fails", {}).get(vid, 0) + 1
+                st["fails"][vid] = n
+                self.log(f"Автонарезка: {ch}: {redact(e)} (попытка {n} из 3)")
+                if n < 3:
+                    st["seen"][ch] = [v for v in st["seen"][ch] if v != vid]
+                    continue
+                clips = []
             st["seen"][ch].append(vid)
-            self.enqueue(cfg, st, clips)
-        self.publish_due(cfg, st)
-        save(st)
+            found.append(clips)
+        with PLAN_LOCK:  # свежий план, чтобы не затереть то, что пользователь поправил, пока шла нарезка
+            fresh = load()
+            fresh["seen"], fresh["live"], fresh["fails"] = st["seen"], st["live"], st.get("fails", {})
+            for clips in found:
+                self.enqueue(cfg, fresh, clips)
+            save(fresh)
+        self.publish_due(cfg)
 
     def enqueue(self, cfg, st, clips):
         targets = [t for t, on in (("telegram", cfg.get("tg_auto")), ("youtube", cfg.get("yt_auto"))) if on]
@@ -122,17 +146,26 @@ class Watcher(threading.Thread):
         slots = publish.plan_slots(len(clips), times, taken) if times else [dt.datetime.now().isoformat()] * len(clips)
         for c, when in zip(clips, slots):  # лучшие клипы первыми, в ближайшие слоты
             for t in targets:
-                st["plan"].append({"file": c["file"], "target": t, "when": when, "done": False,
+                st["plan"].append({"file": c["file"], "target": t, "when": when, "done": False, "id": uuid.uuid4().hex[:10],
                                    "caption": cfg.get("caption", "")})
 
-    def publish_due(self, cfg, st):
-        for p in st["plan"]:
-            if not p["done"] and p["when"] <= dt.datetime.now().isoformat():
-                try:
-                    publish.publish_one(cfg, p)
-                    p["done"] = True
-                    self.log(f"Опубликовано: {os.path.basename(p['file'])} → {p['target']}")
-                except Exception as e:
-                    p["error"] = str(e)
-                    p["done"] = True  # не повторяем бесконечно, ошибка видна в плане
-                    self.log(f"Не вышло опубликовать {os.path.basename(p['file'])}: {e}")
+    def publish_due(self, cfg):
+        """Публикует созданное по расписанию. Сеть работает без замка, результат записывается по id."""
+        with PLAN_LOCK:
+            due = [dict(p) for p in load()["plan"] if not p["done"] and p["when"] <= dt.datetime.now().isoformat()]
+        for p in due:
+            err = None
+            try:
+                publish.publish_one(cfg, p)
+                self.log(f"Опубликовано: {os.path.basename(p['file'])} → {p['target']}")
+            except Exception as e:
+                err = redact(e)  # не повторяем бесконечно, ошибка видна в плане
+                self.log(f"Не вышло опубликовать {os.path.basename(p['file'])}: {err}")
+            with PLAN_LOCK:
+                st = load()
+                for q in st["plan"]:
+                    if q["id"] == p["id"]:
+                        q["done"] = True
+                        if err:
+                            q["error"] = err
+                save(st)

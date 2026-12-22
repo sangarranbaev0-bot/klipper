@@ -1,3 +1,4 @@
+import os
 import numpy as np
 from conftest import make_video
 from klipper import core, chat, publish
@@ -64,3 +65,46 @@ def test_preview_frame_without_source(tmp_path):
     core.preview("", {**core.DEFAULTS, "top_text": "ТЕСТ", "layout": "blur"}, out)
     from PIL import Image
     assert Image.open(out).size == (1080, 1920)
+
+
+def test_ass_text_strips_tags():
+    ass = core.make_ass([("ПРИВЕТ", 0, 1)], {**core.DEFAULTS, "top_text": "a\nDialogue: x{\\an5}"}, "")
+    assert "\nDialogue: x" not in ass and "{" not in ass.split("[Events]")[1]
+
+
+def test_free_name_does_not_overwrite(tmp_path):
+    (tmp_path / "v_01.mp4").write_bytes(b"1")
+    assert core.free_name(str(tmp_path), "v", 1).endswith("v_02.mp4")
+
+
+def test_part_label_ignores_format_tricks():
+    assert core.part_label({"part_text": "{n.__class__} {n}/{total}"}, 2, 5) == "{n.__class__} 2/5"
+
+
+def test_relative_source_and_no_audio_parts(tmp_path, monkeypatch):
+    import subprocess
+    monkeypatch.chdir(tmp_path)
+    subprocess.run([core.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                    "color=c=blue:s=320x180:r=10:d=40", "-c:v", "libx264", "-preset", "ultrafast", "Громкое видео.mp4"], check=True)
+    cfg = {**core.DEFAULTS, "mode": "parts", "part_len": 15, "subtitles": False, "crf": 36, "skip_casino": False}
+    res = core.run("Громкое видео.mp4", "out", cfg, lambda s: None, lambda p: None, None)
+    assert len(res) >= 2 and all(os.path.isfile(c["file"]) for c in res)
+
+
+def test_small_blur_area_and_ad_on_silent_clip(tmp_path):
+    from conftest import make_video
+    import subprocess
+    src = str(tmp_path / "s.mp4")
+    subprocess.run([core.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                    "color=c=green:s=1920x1080:r=10:d=12", "-c:v", "libx264", "-preset", "ultrafast", src], check=True)
+    ad = make_video(tmp_path / "ad.mp4", np.full(2, 0.3))
+    out = str(tmp_path / "o.mp4")
+    core.cut_clip(src, {"start": 1, "end": 7}, out, {**core.DEFAULTS, "subtitles": False, "crf": 36, "layout": "blur",
+                  "blur_areas": [[0.1, 0.1, 0.2, 0.04]], "ad_file": ad}, None)
+    assert core.duration(out) > 7
+
+
+def test_words_use_absolute_time():
+    sc = np.zeros(100)
+    got = core.pick_moments(sc, {**core.DEFAULTS, "start": 600, "clips": 1, "word_boost": 5, "skip_start": 0, "min_gap": 10}, extra_hits=[650])
+    assert got and got[0]["peak"] in range(648, 653)

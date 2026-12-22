@@ -26,7 +26,7 @@ jobs:
           pyinstaller --noconfirm --windowed --name Klipper --icon "$ICON" \
             --add-data "klipper/ui${SEP}klipper/ui" \
             --collect-all faster_whisper --collect-all ctranslate2 --collect-all imageio_ffmpeg \
-            --collect-all yt_dlp --collect-data cv2 --collect-all webview \
+            --collect-all yt_dlp --collect-all googleapiclient --collect-all google_auth_oauthlib --collect-data cv2 --collect-all webview \
             main.py
       - name: Windows installer
         if: runner.os == 'Windows'
@@ -56,6 +56,8 @@ jobs:
       - name: Version
         id: v
         run: echo "tag=v$(python3 -c 'import re;print(re.search(r"[0-9.]+",open("klipper/__init__.py").read()).group())')" >> "$GITHUB_OUTPUT"
+      - name: Checksums
+        run: cd files && for f in Klipper-Setup.exe Klipper.dmg; do sha256sum "$f" > "$f.sha256"; done
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.v.outputs.tag }}

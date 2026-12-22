@@ -3,6 +3,7 @@
 Всё работает через ffmpeg (его даёт imageio-ffmpeg, отдельная установка не нужна),
 поэтому одинаково на Windows и macOS.
 """
+import hashlib
 import json, math, os, random, re, shutil, subprocess, sys, tempfile, threading
 import numpy as np
 from . import chat
@@ -177,8 +178,11 @@ def score_energy(rms):
     z = (smooth - base) / (db.std() + 1e-6)
     jump = np.maximum(0, smooth - np.roll(smooth, 3))
     sc = z + jump / (db.std() + 1e-6)
-    sc[:30] = 0  # края: свёртка там врёт
-    sc[-30:] = 0
+    e = min(30, sc.size // 6)  # у коротких видео края поменьше
+    if e:
+        sc[:e] = 0  # края: свёртка там врёт
+    if e:
+        sc[-e:] = 0
     return sc
 
 
@@ -192,30 +196,33 @@ def phrase_boost(path, words, model, start, end, cancel=None, progress=None):
     if not stems:
         return []
     hits = []
-    segs, _ = _whisper(model).transcribe(_wav(path, start, end - start if end else 0),
-                                         vad_filter=True, word_timestamps=True)
-    for s in segs:
-        if cancel and cancel.is_set():
-            raise InterruptedError
-        for w in s.words or []:
-            t = w.word.lower().strip(" .,!?…")
-            if any(t.startswith(st) for st in stems):
-                hits.append(start + w.start)
-        if s.text and any(st in s.text.lower() for st in stems if " " in st):
-            hits.append(start + s.start)
-        if progress:
-            progress(s.end / max((end - start) or 1, 1))
+    wav = _wav(path, start, end - start if end else 0)
+    try:
+        segs, _ = _whisper(model).transcribe(wav, vad_filter=True, word_timestamps=True)
+        for s in segs:
+            if cancel and cancel.is_set():
+                raise InterruptedError
+            for w in s.words or []:
+                t = w.word.lower().strip(" .,!?…")
+                if any(t.startswith(st) for st in stems):
+                    hits.append(start + w.start)
+            if s.text and any(st in s.text.lower() for st in stems if " " in st):
+                hits.append(start + s.start)
+            if progress:
+                progress(s.end / max((end - start) or 1, 1))
+    finally:
+        os.unlink(wav)
     return hits
 
 
 def pick_moments(score, cfg, extra_hits=(), avoid=()):
     """Лучшие пики с учётом отступов и минимальной дистанции."""
     s = score.copy()
-    for t in extra_hits:
-        i = int(t)
+    off = int(cfg["start"])
+    for t in extra_hits:  # время слов абсолютное, а score отсчитывается от «Только отрезок: с»
+        i = int(t) - off
         if 0 <= i < s.size:
             s[max(0, i - 3): i + 4] += cfg["word_boost"]
-    off = int(cfg["start"])
     n = s.size
     s[: max(0, cfg["skip_start"] - off)] = -1e9
     if cfg["skip_end"]:
@@ -313,7 +320,7 @@ def blur_prefix(cfg):
         return "", "[0:v]"
     g, cur = "", "[0:v]"
     for i, (x, y, w, h) in enumerate(areas):
-        g += (f"{cur}split[a{i}][b{i}];[b{i}]crop=iw*{w}:ih*{h}:iw*{x}:ih*{y},boxblur=25:4[z{i}];"
+        g += (f"{cur}split[a{i}][b{i}];[b{i}]crop=iw*{w}:ih*{h}:iw*{x}:ih*{y},boxblur=lr=floor(min(25\\,min(w\\,h)/4)):lp=2:cr=floor(min(12\\,min(cw\\,ch)/3)):cp=2[z{i}];"
               f"[a{i}][z{i}]overlay=W*{x}:H*{y}[v{i}];")
         cur = f"[v{i}]"
     return g, cur
@@ -358,10 +365,26 @@ def _whisper(name):
         if name not in _models:
             from faster_whisper import WhisperModel
             try:
-                _models[name] = WhisperModel(name, device="cuda", compute_type="float16")
+                m = WhisperModel(name, device="cuda", compute_type="float16")
+                import numpy as _np  # без нужных библиотек CUDA модель создаётся, но падает при первом распознавании
+                list(m.transcribe(_np.zeros(16000, dtype="float32"))[0])
+                _models[name] = m
             except Exception:
                 _models[name] = WhisperModel(name, device="cpu", compute_type="int8")
         return _models[name]
+
+
+def free_name(folder, name, k):
+    """Следующее свободное имя клипа, чтобы повторная нарезка не затирала прошлую."""
+    while True:
+        p = os.path.join(folder, f"{name}_{k:02d}.mp4")
+        if not os.path.exists(p):
+            return p
+        k += 1
+
+
+def part_label(cfg, n, total):
+    return cfg["part_text"].replace("{n}", str(n)).replace("{total}", str(total)) if cfg["part_text"] else ""
 
 
 def _wav(path, start, dur):
@@ -384,14 +407,16 @@ def make_ass(words, cfg, label=""):
     st = ("Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,"
           "Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,"
           "MarginR,MarginV,Encoding\n")
-    f, n = cfg["sub_font"], cfg["sub_size"]
+    from .safe import ass_text
+    f, n = ass_text(cfg["sub_font"]).replace(",", " "), int(cfg["sub_size"])
+    label = ass_text(label)
     head = ("[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n\n[V4+ Styles]\n" + st +
             f"Style: Default,{f},{n},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,6,2,2,60,60,420,1\n"
             f"Style: Top,{f},{int(n * .8)},&H0000E5FF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,6,2,8,60,60,160,1\n\n"
             "[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n")
     lines = []
     if cfg["top_text"].strip():
-        lines.append(f"Dialogue: 0,0:00:00.00,9:00:00.00,Top,,0,0,0,,{cfg['top_text'].strip()}")
+        lines.append(f"Dialogue: 0,0:00:00.00,9:00:00.00,Top,,0,0,0,,{ass_text(cfg['top_text'])}")
     if label:
         lines.append(f"Dialogue: 0,0:00:00.00,9:00:00.00,Top,,0,0,330,,{label.upper()}")
     for i in range(0, len(words), 3):
@@ -399,7 +424,7 @@ def make_ass(words, cfg, label=""):
         end = g[-1][2]
         if i + 3 < len(words):
             end = max(end, min(words[i + 3][1], end + 0.3))
-        text = " ".join(w[0] for w in g).upper().replace("\n", " ")
+        text = ass_text(" ".join(w[0] for w in g)).upper()
         lines.append(f"Dialogue: 0,{_ts(g[0][1])},{_ts(end)},Default,,0,0,0,,{text}")
     return head + "\n".join(lines) + "\n"
 
@@ -416,6 +441,13 @@ def transcribe_clip(src, a, b, cfg):
 def cut_clip(src, m, out, cfg, words=None):
     """Один клип. words — слова клипа (если уже распознаны). Субтитры не вышли — клип всё равно сохраняется."""
     work = tempfile.mkdtemp()
+    try:
+        return _cut_clip(src, m, out, cfg, words, work)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)  # и при ошибке тоже, чтобы не копились временные папки
+
+
+def _cut_clip(src, m, out, cfg, words, work):
     warn = None
     face = None
     if cfg["layout"] == "face":
@@ -427,6 +459,10 @@ def cut_clip(src, m, out, cfg, words=None):
         graph = pre + graph.replace("[0:v]", cur, 1)
     fx, prog = fx_chain(cfg, random.Random(out), dur)
     graph += fx + prog
+    src = os.path.abspath(src)
+    for k_ in ("filler_video", "overlay_image", "ad_file"):
+        if cfg[k_]:
+            cfg = {**cfg, k_: os.path.abspath(cfg[k_])}
     inputs = ["-ss", str(m["start"]), "-i", src]
     n = 1  # номер следующего входа ffmpeg
     if cfg["layout"] == "filler":
@@ -492,7 +528,12 @@ def insert_ad(clip, ad, when="middle"):
         seq += "[v3][a3]"
         cnt = 3
     tmp = clip + ".ad.mp4"
-    r = _run(["-i", clip, "-i", ad, "-filter_complex", g + f"{seq}concat=n={cnt}:v=1:a=1[vo][ao]", "-map", "[vo]",
+    clip_a = "Audio:" in subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", clip], capture_output=True, text=True,
+                                        **NO_WINDOW).stderr
+    sil = [] if clip_a else ["-f", "lavfi", "-t", f"{total:.2f}", "-i", "anullsrc=r=44100:cl=stereo"]
+    if not clip_a:
+        g = g.replace("[0:a]", "[2:a]")
+    r = _run(["-i", clip, "-i", ad, *sil, "-filter_complex", g + f"{seq}concat=n={cnt}:v=1:a=1[vo][ao]", "-map", "[vo]",
               "-map", "[ao]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
               "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-y", tmp])
     if r.returncode:
@@ -503,8 +544,9 @@ def insert_ad(clip, ad, when="middle"):
 def test_render(src, cfg, t, out, seconds=6):
     """Быстрый пробный клип с текущими настройками, чтобы посмотреть оформление."""
     cfg = {**DEFAULTS, **cfg, "crf": 30}
-    m = {"start": float(t), "end": min(float(t) + seconds, duration(src)), "part_label": cfg["part_text"].format(n=1, total=1)
-         if cfg["part_text"] else ""}
+    d_ = duration(src)
+    t = max(0.0, min(float(t), d_ - seconds))  # у короткого видео начинаем с начала
+    m = {"start": t, "end": min(t + seconds, d_), "part_label": part_label(cfg, 1, 1)}
     words = None
     if cfg["subtitles"] or cfg["mask_profanity"]:
         try:
@@ -535,12 +577,16 @@ def preview(src, cfg, out_jpg):
         src = sample_video()
     d = duration(src)
     t = 0.0 if d < 5 else min(30.0, d * 0.3)
-    m = {"start": t, "end": min(t + 2.4, d), "part_label": cfg["part_text"].format(n=1, total=3) if cfg["part_text"] else ""}
+    m = {"start": t, "end": min(t + 2.4, d), "part_label": part_label(cfg, 1, 3)}
     tmp = out_jpg + ".mp4"
-    cut_clip(src, m, tmp, {**cfg, "ad_file": ""}, SAMPLE_WORDS if cfg["subtitles"] else None)
-    subprocess.run([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-ss", "0.9", "-i", tmp, "-frames:v", "1",
-                    "-q:v", "4", out_jpg], check=True)
-    os.unlink(tmp)
+    try:
+        cut_clip(src, m, tmp, {**cfg, "ad_file": ""}, SAMPLE_WORDS if cfg["subtitles"] else None)
+        at = max(0.0, min(0.9, duration(tmp) - 0.2))  # у очень короткого видео кадр берём раньше
+        subprocess.run([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-ss", str(at), "-i", tmp,
+                        "-frames:v", "1", "-q:v", "4", out_jpg], check=True)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
     return out_jpg
 
 
@@ -559,7 +605,8 @@ def download(url, folder, progress=None):
 
     opts = {"format": "bv*[height<=1080]+ba/b[height<=1080]/b", "merge_output_format": "mp4",
             "outtmpl": os.path.join(folder, "%(id)s.%(ext)s"), "ffmpeg_location": ffmpeg_exe(),
-            "progress_hooks": [hook], "quiet": True, "noprogress": True}
+            "progress_hooks": [hook], "quiet": True, "noprogress": True,
+            "noplaylist": True, "max_filesize": 30 * 1024 ** 3}
     with YoutubeDL(opts) as y:
         info = y.extract_info(url, download=True)
         return y.prepare_filename(info) if os.path.exists(y.prepare_filename(info)) else \
@@ -583,26 +630,10 @@ def _chat_times(url, dur, cfg, log, cancel, progress):
     return []
 
 
-def _chat_times(url, dur, cfg, log, cancel, progress):
-    """Времена сообщений чата или [] (тогда ищем только по звуку)."""
-    try:
-        if cfg["chat_file"]:
-            return chat.load_json(cfg["chat_file"])
-        vid = chat.vod_id(url)
-        if cfg["use_chat"] and vid:
-            log("Качаю чат стрима…")
-            return chat.fetch(vid, dur, cancel, lambda f: progress(0.2 + f * 0.1),
-                              cfg.get("twitch_client") or None, cfg.get("twitch_hash") or None)
-    except InterruptedError:
-        raise
-    except Exception as e:
-        log(f"Чат недоступен ({e}), ищу только по звуку")
-    return []
-
-
 # ---------- весь процесс ----------
 
 def split_parts(total, cfg):
+    cfg = {**cfg, "part_len": max(10, cfg["part_len"]), "parts_n": max(1, cfg["parts_n"])}
     n = cfg["parts_n"] if cfg["part_by"] == "count" else int(total // cfg["part_len"]) + 1
     L = total / cfg["parts_n"] if cfg["part_by"] == "count" else cfg["part_len"]
     parts = [(i * L, min((i + 1) * L, total)) for i in range(min(n, 200))]
@@ -655,18 +686,22 @@ def run(source, out_dir, cfg, log, progress, cancel):
     if re.match(r"https?://", source):
         log("Скачиваю видео…")
         source = download(source, out_dir, lambda f: progress(f * 0.2))
+    source = os.path.abspath(source)
     if not os.path.isfile(source):
         raise FileNotFoundError("Файл не найден: " + source)
     dur = duration(source)
     cfg["start"] = max(0, int(cfg["start"]))
     end = int(cfg["end"]) if cfg["end"] and cfg["end"] < dur else 0
-    name = re.sub(r"[^\w\-]+", "_", os.path.splitext(os.path.basename(source))[0])[:40]
+    name = re.sub(r"[^\w\-]+", "_", os.path.splitext(os.path.basename(source))[0])[:32]
+    name += "_" + hashlib.md5(os.path.abspath(source).encode("utf8", "replace")).hexdigest()[:4]
     log(f"Видео {int(dur // 60)} мин. Ищу яркие моменты по звуку…")
     rms = audio_energy(source, cfg["start"], end, cancel, lambda f: progress(0.2 + f * 0.3))
     hits = []
     if cfg["words"].strip():
         log("Ищу слова в речи (долго на длинных видео)…")
         hits = phrase_boost(source, cfg["words"], cfg["whisper_model"], cfg["start"], end, cancel)
+    if rms.size == 0 and cfg["mode"] != "parts":
+        raise RuntimeError("В видео нет звука, по громкости искать нечего. Выбери режим «по частям»")
     score = score_energy(rms)
     for a_, b_ in cfg["skip_ranges"]:  # заставки и повторы из режима папки
         score[max(0, int(a_ - cfg["start"])): max(0, int(b_ - cfg["start"]))] = 0
@@ -681,7 +716,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
         log(f"Чат: {len(times)} сообщений учтено вместе со звуком")
     used = []
     if cfg["mode"] == "parts":
-        total = cfg["start"] + rms.size
+        total = end or dur
         cand = []
         for a, b in split_parts(total - cfg["start"], cfg):
             a, b = a + cfg["start"], b + cfg["start"]
@@ -691,7 +726,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
         want = len(cand)
         if cfg["part_text"]:
             for i, m in enumerate(cand, 1):
-                m["part_label"] = cfg["part_text"].format(n=i, total=len(cand))
+                m["part_label"] = part_label(cfg, i, len(cand))
     else:
         want = cfg["clips"]
         if cfg["no_repeat"] and os.path.exists(_used_path(out_dir, name)):
@@ -717,7 +752,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
         if cfg["skip_casino"] and words and is_casino(words):
             log(f"Пропущен момент {int(m['peak'])} с: казино/ставки")
             continue
-        out = os.path.join(out_dir, f"{name}_{len(done) + 1:02d}.mp4")
+        out = free_name(out_dir, name, len(done) + 1)
         warn = cut_clip(source, m, out, cfg, words) or warn
         done.append({**m, "file": out, "warn": warn})
         used.append(m["peak"])
@@ -725,7 +760,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
         progress(0.5 + 0.5 * len(done) / want)
     if not done:
         raise RuntimeError("Все найденные моменты оказались с казино/ставками.")
-    rate(done, score.max())
+    rate(done, score.max() if score.size else 0)
     done.sort(key=lambda c: -c["rating"])
     if cfg["mode"] == "best":
         json.dump(used, open(_used_path(out_dir, name), "w"))

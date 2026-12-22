@@ -116,6 +116,8 @@ def generate(style, out, seconds=45, seed=None):
 
 
 def particles_file(kind):
+    if kind not in ("snow", "sparks"):
+        raise ValueError("Частицы: snow или sparks")
     """Зацикленный ролик 1080×1920 на чёрном фоне: снег или искры. Кладётся поверх экраном (чёрное не видно)."""
     out = os.path.join(os.path.expanduser("~"), f".klipper_particles_{kind}.mp4")
     if os.path.exists(out):
