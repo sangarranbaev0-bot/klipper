@@ -254,7 +254,8 @@ def test_youtube_token_file_is_per_profile(monkeypatch, tmp_path):
     assert seen == ["a", "b"]
 
 
-def test_profiles_are_cleaned_and_secrets_hidden(monkeypatch):
+def test_profiles_are_cleaned_and_secrets_hidden(monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "SETTINGS", tmp_path / "settings.json")
     store = {}
     monkeypatch.setattr(server.safe, "secret_set", lambda k, v: store.__setitem__(k, v) or True)
     monkeypatch.setattr(server.safe, "secret_get", lambda k: store.get(k, ""))

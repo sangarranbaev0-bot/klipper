@@ -36,6 +36,7 @@ def test_ui_modes_and_simple_run(tmp_path):
 
 
 def test_ui_profiles(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "SETTINGS", tmp_path / "settings.json")
     store = {}
     monkeypatch.setattr(server.safe, "secret_set", lambda k, v: store.__setitem__(k, v) or True)
     monkeypatch.setattr(server.safe, "secret_get", lambda k: store.get(k, ""))
