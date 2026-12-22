@@ -43,7 +43,7 @@ def _rect(v):
     return r
 
 
-PSTR = ("name", "tg_token", "tg_chat", "yt_secrets", "yt_title", "yt_desc", "yt_tags", "caption")
+PSTR = ("name", "tg_token", "tg_chat", "yt_secrets", "yt_title", "yt_desc", "yt_tags", "caption", "ad_image")
 TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
 
@@ -63,6 +63,11 @@ def clean_profiles(v):
         q["yt_privacy"] = p.get("yt_privacy") if p.get("yt_privacy") in ("private", "unlisted", "public") else "private"
         for k in ("tg_auto", "yt_auto", "tg_as_file"):
             q[k] = bool(p.get(k))
+        q["ad_pos"] = p.get("ad_pos") if p.get("ad_pos") in ("bottom", "top", "center", "top-right", "bottom-right") else "bottom"
+        try:
+            q["ad_size"] = max(10, min(100, int(p.get("ad_size", 60))))
+        except (TypeError, ValueError):
+            q["ad_size"] = 60
         for k, ok in (("sources", lambda x: True), ("publish_times", TIME.fullmatch)):
             lst = p.get(k) if isinstance(p.get(k), list) else []
             q[k] = [str(x).strip()[:300] for x in lst if str(x).strip() and ok(str(x).strip())][:50]

@@ -172,14 +172,26 @@ def start_job(body):
             return {"error": "Уже идёт нарезка"}
         cfg = merge_settings(body.get("settings", {}))
         save_settings(cfg)
+        pid = str(body.get("profile") or "")
+        if pid and not publish.find_profile(cfg, pid):
+            return {"error": "Такой связки нет"}
+        cfg = publish.with_ad(cfg, pid=pid) if pid else cfg  # баннер связки ложится поверх клипов
         job.update(running=True, log=[], progress=0.0, clips=[], error=None)
         cancel.clear()
 
     def work():
         try:
             out = Path(cfg.get("out_dir") or OUT)
-            job["clips"] = core.run(str(body.get("source", "")).strip().strip('"'), str(out), cfg,
-                                    log_line, lambda f: job.update(progress=f), cancel)
+            src = str(body.get("source", "")).strip().strip('"')
+            if body.get("latest"):  # «Сделать клип» на связке: берём свежую запись канала
+                log_line("Ищу свежую запись канала…")
+                src = watcher.latest_url(src)
+            job["clips"] = core.run(src, str(out), cfg, log_line, lambda f: job.update(progress=f), cancel)
+            if pid:
+                with watcher.PLAN_LOCK:
+                    st = watcher.load()
+                    watcher.lib_add(st, [pid], job["clips"])
+                    watcher.save(st)
             job["progress"] = 1.0
             hist_add({"when": time.strftime("%Y-%m-%d %H:%M"), "source": body.get("source", ""), "clips": len(job["clips"]),
                       "error": None})
@@ -675,6 +687,12 @@ class H(BaseHTTPRequestHandler):
             publish.publish_one(load_settings(), {"target": body["target"], "file": body["file"],
                                                    "caption": body.get("caption", ""), "profile": body.get("profile", "")})
             return self.send_json({"ok": True})
+        if self.path == "/api/linkclips":
+            with watcher.PLAN_LOCK:
+                L = watcher.load().get("lib", {}).get(str(body.get("profile") or ""), [])
+            root = OUT_DIR().resolve()
+            ok = [c for c in L if Path(c["file"]).is_file() and Path(c["file"]).resolve().is_relative_to(root)]
+            return self.send_json({"clips": ok[::-1]})
         if self.path == "/api/open":
             d = Path(load_settings().get("out_dir") or OUT)
             if not d.is_dir():

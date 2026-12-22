@@ -31,7 +31,8 @@ class Api:
     def pick_media(self, kind="video"):
         """Файл для музыки (audio) или вступления/концовки (video)."""
         import webview
-        t = {"audio": "Аудио (*.mp3;*.wav;*.m4a;*.aac;*.ogg;*.flac)", "video": "Видео (*.mp4;*.mkv;*.mov;*.avi;*.webm)"}
+        t = {"audio": "Аудио (*.mp3;*.wav;*.m4a;*.aac;*.ogg;*.flac)", "video": "Видео (*.mp4;*.mkv;*.mov;*.avi;*.webm)",
+             "image": "Картинка (*.png;*.jpg;*.jpeg;*.webp)"}
         r = webview.windows[0].create_file_dialog(webview.OPEN_DIALOG, file_types=(t.get(kind, t["video"]),))
         return r[0] if r else ""
 

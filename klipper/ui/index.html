@@ -49,6 +49,11 @@ kbd{font:11px var(--mono);background:var(--bg);border:1px solid var(--line);bord
 .chip.on{border-color:var(--ac);color:var(--tx);background:#6D7CFF22}
 .pill{display:inline-flex;align-items:center;min-height:36px;padding:0 var(--s3);border-radius:18px;font-weight:600;background:#3DD68C22;color:var(--ok)}
 .pill.warn{background:#F5B84B22;color:var(--warn)}
+#ltabs{display:flex;gap:var(--s2);flex-wrap:wrap;margin-bottom:var(--s3)}#ltabs:empty{display:none}
+.acts{display:flex;gap:var(--s2);flex-wrap:wrap;margin-top:var(--s3)}.acts button{margin:0}
+.ad{margin-top:var(--s3);padding:var(--s3);border:1px dashed var(--line);border-radius:var(--r1);font-size:14px}.ad .adf{color:var(--mut);overflow-wrap:anywhere;margin:var(--s1) 0}
+.ad .row{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center}.ad select{width:auto}.ad button{margin:0}
+.lcl{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:var(--s3);margin-top:var(--s3)}.lcl .clip .ti{white-space:normal;max-height:2.6em}
 .link-c{padding:var(--s4) var(--s5)}.lh{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--s3)}
 .lt{font-size:18px;font-weight:700;overflow-wrap:anywhere}.ls{color:var(--mut);font-size:13px;overflow-wrap:anywhere}
 .sw{position:relative;display:flex;align-items:center;gap:var(--s3);min-height:44px;color:var(--tx);font-size:14px;margin:var(--s3) 0 0;cursor:pointer}
@@ -135,7 +140,7 @@ dialog::backdrop{background:#000a}
 </style></head><body>
 <header class="bar0"><span class="logo">Клиппер</span>
  <nav id="nav" aria-label="Разделы"><b data-v="auto" class="on" tabindex="0" role="button">Автопилот</b><b data-v="manual" tabindex="0" role="button">Вручную</b><b data-v="clips" tabindex="0" role="button">Клипы</b></nav>
- <span class="sp"></span><button id="updb" class="sm" style="display:none;margin:0"></button>
+ <span class="sp"></span><button id="updb" class="sm sec" style="margin:0">Обновить</button>
  <button id="gear" aria-label="Настройки" title="Настройки (Ctrl+,)">⚙</button></header>
 <main>
 <section class="view on" id="v_auto">
@@ -159,6 +164,7 @@ dialog::backdrop{background:#000a}
   <div class="hint" id="wz_hint">Готово? Включи автопилот</div>
   <div style="text-align:center"><button id="wz_x" class="link" style="display:none">Отмена</button></div>
  </section>
+ <div id="ltabs" role="tablist" aria-label="Связки"></div>
  <div id="links"></div>
  <button id="addlink" class="sec full" style="display:none">+ Добавить ещё связку</button>
 </section>
@@ -387,7 +393,11 @@ function bind(){bindPick();
  on('quit',async()=>{try{await post('/api/quit',{})}catch(e){}document.body.innerHTML='<p style="padding:30px">Программа закрыта. Можно закрыть вкладку.</p>'});
  if($('auto'))$('auto').onchange=async e=>{const r=await post('/api/autostart',{on:e.target.checked});if(r.error){fail(r.error);e.target.checked=!e.target.checked}};
  $('snd').checked=snd();$('snd').onchange=e=>setSnd(e.target.checked);
- $('updb').onclick=async()=>{if(confirm('Скачать новую версию и установить? Программа закроется на время установки.'))await post('/api/update/install',{})};
+ $('updb').onclick=async()=>{const b=$('updb');if(b.disabled)return;b.disabled=true;b.textContent='Проверяю…';
+ try{const r=await post('/api/update',{});if(r.error){fail(r.error);return}
+  if(!r.new){toast('У тебя последняя версия '+r.current,'info');return}
+  if(confirm('Есть версия '+r.latest+'. Скачать и установить? Программа закроется на время установки.')){const i=await post('/api/update/install',{});if(i&&i.error)fail(i.error)}}
+ catch(e){fail('Не удалось проверить обновление')}finally{b.disabled=false;updUi(window._s?window._s.update:{})}};
  $('panes').addEventListener('input',()=>{if(PV.has(cur)&&setOpen()){clearTimeout(pvT);pvT=setTimeout(pvGo,800)}});
  $('panes').addEventListener('change',()=>{if(PV.has(cur)&&setOpen()){clearTimeout(pvT);pvT=setTimeout(pvGo,300)}});
  showQuit()}
@@ -446,21 +456,36 @@ function apStatus(s){if(s&&s.running)return 'Сейчас: '+stageText(s);
 const fdate=w=>esc(String(w||'').replace('T',' ').slice(0,16));
 function resHtml(s,id){const L=(s.plan||[]).filter(p=>p.profile==id).sort((a,b)=>String(b.when).localeCompare(String(a.when))).slice(0,3);
  return L.map(p=>p.error?`<div class="bad">Ошибка: ${esc(p.error)} · ${esc(bn(p.file))}</div>`:p.done?`<div class="ok">Опубликовано · ${fdate(p.when)} · ${esc(bn(p.file))}</div>`:`<div>В плане · ${fdate(p.when)} · ${esc(bn(p.file))}</div>`).join('')||'<div>Пока ничего не выходило</div>'}
-function linkHtml(p,s){const ok=ytOk(p),nm=ytName(p),pl=PLN[platOf((p.sources||[])[0]||'')]||'';
- return `<div class="card link-c" data-id="${esc(p.id)}"><div class="lh"><div><div class="lt">${esc(p.name||'Стример')} → ${esc(ok&&nm?nm:'Мой канал')}</div>
+let selLink='';
+const AD_POS={bottom:'Снизу',top:'Сверху',center:'По центру','top-right':'Справа сверху','bottom-right':'Справа снизу'};
+function linkHtml(p,s){const ok=ytOk(p),nm=ytName(p),pl=PLN[platOf((p.sources||[])[0]||'')]||'',run=!!(s&&s.running);
+ return `<div class="card link-c" data-id="${esc(p.id)}" role="tabpanel"><div class="lh"><div><div class="lt">${esc(p.name||'Стример')} → ${esc(ok&&nm?nm:'Мой канал')}</div>
   <div class="ls">${esc(pl)}${pl?' · ':''}${esc((p.sources||[]).join(', '))}</div></div>
   <details class="mn"><summary aria-label="Меню связки">⋯</summary><div class="pop"><button data-m="rename">Переименовать</button>${ok?'<button data-m="ytoff">Отключить YouTube</button>':''}<button data-m="tg">Добавить Telegram</button><button class="danger" data-m="del">Удалить</button></div></details></div>
   ${ok?'':`<div style="margin-top:var(--s2)"><span class="pill warn">YouTube не подключён</span> <button class="sm" data-m="ytc">Подключить YouTube</button></div>`}
+  <div class="acts"><button data-m="make"${run?' disabled':''}>${run?'Идёт нарезка…':'Сделать клип'}</button></div>
+  <div class="hint">Берёт свежую запись стримера и режет клипы для этого канала.</div>
+  <div class="ad"><b>Баннер рекламы</b>
+   ${p.ad_image?`<div class="adf">${esc(bn(p.ad_image))}</div><div class="row"><select class="adpos" aria-label="Где показывать баннер">${Object.entries(AD_POS).map(([k,v])=>`<option value="${k}"${(p.ad_pos||'bottom')==k?' selected':''}>${v}</option>`).join('')}</select><button class="sec sm" data-m="ad">Заменить</button><button class="link" data-m="adoff">Убрать</button></div>`
+   :`<div class="hint" style="margin:var(--s1) 0">Картинка ляжет поверх каждого клипа этой связки.</div><button class="sec sm" data-m="ad">Вставить баннер</button>`}</div>
   <label class="sw"><input type="checkbox" class="pubsw"${p.yt_privacy=='public'?' checked':''}><i></i><span>Публиковать для всех</span></label>
   <div class="hint">${p.yt_privacy=='public'?'Клипы сразу видны всем.':'Выключено: клипы грузятся приватными, ты проверяешь их сам.'}</div>
-  <div class="res">${resHtml(s,p.id)}</div></div>`}
+  <div class="res">${resHtml(s,p.id)}</div>
+  <h3 style="margin-top:var(--s4)">Клипы связки</h3><div class="lcl" data-id="${esc(p.id)}"></div></div>`}
+async function loadLinkClips(pid){const box=document.querySelector('.lcl[data-id="'+pid+'"]');if(!box)return;
+ try{const r=await post('/api/linkclips',{profile:pid});if(!box.isConnected)return;
+  box.innerHTML=(r.clips||[]).map(c=>{const rt=Math.max(0,Math.min(10,+c.rating||0));
+   return `<div class="clip"><div class="th"><video src="${esc('/clip/'+encodeURIComponent(bn(c.file)))}" controls muted playsinline preload="metadata"></video><span class="badge ${rt>=8?'':rt>=5?'w':'l'}">${rt}/10</span></div>
+   <div class="ti">${esc(c.title||bn(c.file))}</div><div class="m">${fdate(c.when)}</div></div>`}).join('')||'<div class="hint">Пока клипов нет. Нажми «Сделать клип».</div>'}catch(e){}}
 let apKey='';
 function apRender(s,force){s=s||window._s||{plan:[]};const L=PL().filter(p=>p.id!=wizPid),showW=!L.length||wizOpen;
  const sw=$('apsw');sw.setAttribute('aria-checked',watching);$('apt').textContent=watching?'Автопилот включён':'Автопилот выключен';$('apstat').textContent=apStatus(s);
  $('wiz').style.display=showW?'':'none';$('wz_x').style.display=L.length?'':'none';$('addlink').style.display=L.length&&!showW?'':'none';
  $('wz_go').textContent=watching?'Добавить связку':'Включить автопилот';
- const k=JSON.stringify([L,(s.plan||[]).filter(p=>p.profile),Y,watching,wizPid,wizOpen]);if(!force&&(k==apKey||document.querySelector('#links .mn[open]')))return;apKey=k;
- $('links').innerHTML=L.map(p=>linkHtml(p,s)).join('');
+ if(!L.some(p=>p.id==selLink))selLink=(L[0]||{}).id||'';
+ const k=JSON.stringify([L,(s.plan||[]).filter(p=>p.profile),Y,watching,wizPid,wizOpen,selLink,!!s.running]);if(!force&&(k==apKey||document.querySelector('#links .mn[open]')))return;apKey=k;
+ $('ltabs').innerHTML=showW?'':L.map(p=>`<b class="chip${p.id==selLink?' on':''}" role="tab" aria-selected="${p.id==selLink}" tabindex="0" data-id="${esc(p.id)}">${esc(p.name||'Стример')}</b>`).join('');
+ const cur=L.find(p=>p.id==selLink);$('links').innerHTML=cur&&!showW?linkHtml(cur,s):'';if(cur&&!showW)loadLinkClips(cur.id);
  $('wz_ytst').innerHTML='';
  const p=wizPid&&PL().find(x=>x.id==wizPid),b=$('wz_yt');
  if(p){if(ytOk(p)){$('wz_ytst').innerHTML=`<span class="pill">Подключён: ${esc(ytName(p)||'канал YouTube')}</span>`;b.textContent='Сменить канал'}
@@ -469,11 +494,20 @@ function apRender(s,force){s=s||window._s||{plan:[]};const L=PL().filter(p=>p.id
   else b.textContent='Подключить YouTube'}else b.textContent='Подключить YouTube'}
 function mini(title,html,okText,onOk){$('mini_t').textContent=title;$('mini_b').innerHTML=html;$('mini_ok').textContent=okText;$('mini_ok').className=okText=='Удалить'?'danger':'';window._miniOk=onOk;$('mini').showModal()}
 $('mini_ok').onclick=async()=>{if(window._miniOk&&(await window._miniOk())===false)return;$('mini').close()};$('mini_x').onclick=()=>$('mini').close();
-$('links').addEventListener('change',async e=>{if(!e.target.classList.contains('pubsw'))return;const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id);if(!p)return;
+$('ltabs').addEventListener('click',e=>{const t=e.target.closest('.chip');if(t){selLink=t.dataset.id;apRender(window._s,true)}});
+$('ltabs').addEventListener('keydown',e=>{if(e.key=='Enter'||e.key==' '){const t=e.target.closest('.chip');if(t){e.preventDefault();t.click()}}});
+$('links').addEventListener('change',async e=>{if(e.target.classList.contains('adpos')){const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id);if(p){p.ad_pos=e.target.value;await saveAll();toast('Место баннера сохранено','info')}return}
+ if(!e.target.classList.contains('pubsw'))return;const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id);if(!p)return;
  p.yt_privacy=e.target.checked?'public':'private';apKey='';await saveAll();toast(e.target.checked?'Клипы будут публиковаться для всех':'Клипы будут грузиться приватными','info');apRender(window._s,true)});
 $('links').addEventListener('click',async e=>{const b=e.target.closest('button[data-m]');if(!b)return;const card=b.closest('.link-c'),pid=card.dataset.id,P=()=>PL().find(x=>x.id==pid)||{},p=P(),m=b.dataset.m;if(!p.id)return;
  const mn=card.querySelector('.mn');if(mn)mn.open=false;
  if(m=='ytc'){await saveAll();ytStart(p.id)}
+ else if(m=='make'){const src=(p.sources||[])[0];if(!src){fail('У связки нет канала стримера');return}
+  await saveAll();const r=await post('/api/start',{source:src,profile:p.id,latest:true,settings:read()});if(r.error)fail(r.error);else toast('Режу свежую запись, это займёт несколько минут','info')}
+ else if(m=='ad'){const set=async v=>{if(!v)return;P().ad_image=v;P().ad_pos=P().ad_pos||'bottom';await saveAll();apRender(window._s,true);toast('Баннер добавлен')};
+  if(!noWin()){try{await set(await window.pywebview.api.pick_media('image'))}catch(x){fail('Не удалось открыть выбор')}}
+  else mini('Баннер рекламы',`<label>Путь к картинке (png, jpg)</label><input id="mn_ad" placeholder="C:\\Картинки\\banner.png">`,'Сохранить',async()=>{const v=$('mn_ad').value.trim().replace(/^"|"$/g,'');if(!v)return false;await set(v)})}
+ else if(m=='adoff'){P().ad_image='';await saveAll();apRender(window._s,true);toast('Баннер убран','info')}
  else if(m=='rename')mini('Переименовать связку',`<label>Название (стример)</label><input id="mn_name" value="${esc(p.name||'')}">`,'Сохранить',async()=>{const v=$('mn_name').value.trim();if(!v)return false;P().name=v;await saveAll();apRender(window._s,true)});
  else if(m=='ytoff'){const r=await post('/api/yt/disconnect',{profile:p.id});if(r.error){fail(r.error);return}P().yt_ok=false;P().yt_channel='';toast('YouTube отключён','info');apRender(window._s,true)}
  else if(m=='tg')mini('Telegram для связки',`<label>Токен бота (от @BotFather)</label><input id="mn_tok" value="${p.tg_token?'***':''}" autocomplete="off"><label>Id чата</label><input id="mn_chat" value="${esc(p.tg_chat||'')}">
@@ -561,12 +595,12 @@ document.addEventListener('click',async e=>{const b=e.target.closest('.fqb');if(
 document.addEventListener('keydown',e=>{if(e.key=='Enter'&&e.target.classList.contains('fq'))e.target.parentElement.querySelector('.fqb').click()});
 
 // --- состояние ---
-function updUi(u){const b=$('updb');if(!b)return;const i=u.info;
- if(u.state=='download'){b.style.display='';b.disabled=true;b.textContent='Скачиваю '+u.pct+'%…'}
- else if(u.state=='ready'){b.style.display='';b.disabled=true;b.textContent='Запускаю установку…'}
- else if(u.state=='error'){b.style.display='';b.disabled=false;b.textContent='Ошибка, повторить';b.title=u.err}
- else if(i&&i.new){b.style.display='';b.disabled=false;b.textContent='Обновить до '+i.latest}
- else b.style.display='none'}
+function updUi(u){const b=$('updb');if(!b||!u)return;const i=u.info;b.title='';
+ if(u.state=='download'){b.disabled=true;b.textContent='Скачиваю '+u.pct+'%…'}
+ else if(u.state=='ready'){b.disabled=true;b.textContent='Запускаю установку…'}
+ else if(u.state=='error'){b.disabled=false;b.textContent='Ошибка, повторить';b.title=u.err}
+ else if(i&&i.new){b.disabled=false;b.classList.remove('sec');b.textContent='Обновить до '+i.latest}
+ else{b.disabled=false;b.classList.add('sec');b.textContent='Обновить'}}
 let wasRun=false,lastErr='',profKey='';
 async function tick(){try{const s=await (await api('/api/state')).json();window._s=s;updUi(s.update);
  pr=s.presets;watching=!!s.watching;G=s.google||{ready:true,bundled:false};Y=s.yt||{};
@@ -651,7 +685,7 @@ const acts=()=>[{t:'Автопилот',k:'1',f:()=>go('auto')},{t:'Вручну
  {t:'Сделать клипы',k:'Enter',f:()=>{go('manual');$('go').click()}},{t:'Открыть папку с клипами',f:()=>$('open').click()},{t:'Выбрать файл',k:'Ctrl+O',f:()=>pickWith('pick_file')},
  {t:'Настройки',k:'Ctrl+,',f:()=>openSet()},
  ...Object.keys(TABS).map(k=>({t:'Настройки: '+LBL[k],f:()=>openSet(k)})),
- {t:'Обновить программу',f:()=>{if($('updb').style.display!='none')$('updb').click();else{openSet('Сервис');$('upd').click()}}},
+ {t:'Обновить программу',f:()=>$('updb').click()},
  {t:snd()?'Выключить звук и уведомления':'Включить звук и уведомления',f:()=>setSnd(!snd())},{t:'Горячие клавиши',k:'?',f:()=>$('cheat').showModal()}];
 let CA=[],ci=0;
 function cmdDraw(){const q=$('cmdq').value.trim().toLowerCase();CA=acts().filter(a=>a.t.toLowerCase().includes(q));ci=Math.min(ci,Math.max(0,CA.length-1));

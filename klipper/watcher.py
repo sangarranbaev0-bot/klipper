@@ -66,6 +66,32 @@ def latest(url, tab):
             for e in info.get("entries", []) if e.get("id")]
 
 
+def lib_add(st, pids, clips):
+    """Запоминает сделанные клипы за связками: вкладка связки показывает их и после перезапуска."""
+    now = time.strftime("%Y-%m-%d %H:%M")
+    for pid in pids:
+        L = st.setdefault("lib", {}).setdefault(pid, [])
+        have = {x["file"] for x in L}
+        for c in clips:
+            if c.get("file") and c["file"] not in have:
+                L.append({"file": c["file"], "title": c.get("title") or "", "rating": c.get("rating") or 0,
+                          "start": c.get("start") or 0, "end": c.get("end") or 0, "when": now})
+        del L[:-100]
+
+
+def latest_url(source):
+    """Адрес самой свежей записи канала для ручной кнопки «Сделать клип»."""
+    k, url = kind(source)
+    if k == "kick":
+        raise ValueError("Kick не поддерживается: вставь ссылку на запись во вкладке «Вручную»")
+    tabs = ["videos?filter=archives&sort=time"] if k == "tw" else ["streams", "videos"]
+    for tab in tabs:
+        for _, u, _ in latest(url, tab)[:1]:
+            if u:
+                return u
+    raise ValueError("Не нашёл записей у этого канала")
+
+
 def watch_list(cfg):
     """Каналы для слежки: общий список и источники всех связок «стример → мой канал»."""
     own = [c for c in cfg.get("channels") or [] if str(c).strip()]
@@ -129,7 +155,7 @@ class Watcher(threading.Thread):
         for ch, url, vid in poll(watch_list(cfg), st):
             self.log(f"Автонарезка: новая запись {ch}")
             try:
-                clips = self.run_job(url, cfg)  # блокирует, пока режет
+                clips = self.run_job(url, publish.with_ad(cfg, ch))  # блокирует, пока режет; баннер связки уже в настройках
             except Exception as e:  # не отмечаем запись просмотренной: попробуем в следующий раз, но не бесконечно
                 n = st.setdefault("fails", {}).get(vid, 0) + 1
                 st["fails"][vid] = n
@@ -144,6 +170,7 @@ class Watcher(threading.Thread):
             fresh = load()
             fresh["seen"], fresh["live"], fresh["fails"] = st["seen"], st["live"], st.get("fails", {})
             for ch, clips in found:
+                lib_add(fresh, [p["id"] for p in publish.profiles_for(cfg, ch)], clips)
                 self.enqueue(cfg, fresh, clips, ch)
             save(fresh)
         self.publish_due(cfg)
