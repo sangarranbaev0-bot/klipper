@@ -1,5 +1,6 @@
 """Публикация клипов: Telegram (свой бот) и YouTube Shorts (свои ключи Google) + план по слотам."""
 import datetime as dt
+import json
 import os
 import re
 import requests
@@ -33,7 +34,8 @@ def tg_send(token, chat_id, path, caption="", as_file=False):
         raise RuntimeError(r.get("description", "Telegram отказал"))
 
 
-SCOPES = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"]
+STATS_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly"
+SCOPES = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly", STATS_SCOPE]
 TOKENS = os.path.join(os.path.expanduser("~"), ".klipper_yt")
 USER_CLIENT = os.path.join(os.path.expanduser("~"), ".klipper_google_client.json")
 
@@ -75,25 +77,28 @@ def yt_disconnect(name=""):
             pass
 
 
-def _creds(secrets_file="", name=""):
+def _creds(secrets_file="", name="", login=True):
     """Вход в YouTube. У каждого профиля свой токен в папке пользователя, а не рядом с программой (она может быть только для чтения)."""
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
     from google_auth_oauthlib.flow import InstalledAppFlow
-    secrets_file = google_client_path(secrets_file)
-    if not secrets_file:
-        raise RuntimeError("Нет файла доступа Google (client_secret.json)")
     tok = _tok(name)
+    if login:
+        secrets_file = google_client_path(secrets_file)
+        if not secrets_file:
+            raise RuntimeError("Нет файла доступа Google (client_secret.json)")
     cred = None
     if os.path.exists(tok):
         try:
-            cred = Credentials.from_authorized_user_file(tok, SCOPES)
+            cred = Credentials.from_authorized_user_file(tok)  # права берём из самого токена: старый токен без статистики продолжает грузить видео
             if not cred.valid:
                 if not cred.refresh_token:
                     raise ValueError
                 cred.refresh(Request())
         except Exception:
             cred = None  # токен старый, отозван или без нужных прав: входим заново
+    if cred is None and not login:
+        raise RuntimeError("Нужно заново подключить YouTube")
     if cred is None:
         cred = InstalledAppFlow.from_client_secrets_file(secrets_file, SCOPES).run_local_server(port=0)
     os.makedirs(TOKENS, exist_ok=True)
@@ -101,6 +106,34 @@ def _creds(secrets_file="", name=""):
     with os.fdopen(fd, "w") as f:
         f.write(cred.to_json())
     return cred
+
+
+def yt_stats_ok(name=""):
+    """Есть ли у сохранённого входа право читать статистику (токены до версии 1.1.4 его не имеют)."""
+    try:
+        with open(_tok(name), encoding="utf8") as f:
+            return STATS_SCOPE in (json.load(f).get("scopes") or [])
+    except (OSError, ValueError):
+        return False
+
+
+def yt_stats(name="", days=28, build=None):
+    """Статистика канала: всего (подписчики, просмотры, видео) и за days дней (0 — за всё время)."""
+    if build is None:
+        from googleapiclient.discovery import build
+    if not yt_stats_ok(name):
+        raise PermissionError("Подключи YouTube заново: в программе появилось разрешение на статистику")
+    cred = _creds("", name, login=False)
+    st = build("youtube", "v3", credentials=cred).channels().list(part="statistics", mine=True).execute()["items"][0]["statistics"]
+    end = dt.date.today()
+    start = end - dt.timedelta(days=days) if days else dt.date(2005, 4, 23)
+    r = build("youtubeAnalytics", "v2", credentials=cred).reports().query(
+        ids="channel==MINE", startDate=start.isoformat(), endDate=end.isoformat(),
+        metrics="views,estimatedMinutesWatched,likes,comments,subscribersGained,subscribersLost").execute()
+    v, m, lk, cm, g, lost = [float(x or 0) for x in ((r.get("rows") or [[0] * 6])[0] + [0] * 6)[:6]]
+    return {"days": days, "subs": None if st.get("hiddenSubscriberCount") else int(st.get("subscriberCount", 0)),
+            "total_views": int(st.get("viewCount", 0)), "videos": int(st.get("videoCount", 0)),
+            "views": int(v), "hours": round(m / 60, 1), "likes": int(lk), "comments": int(cm), "subs_gain": int(g - lost)}
 
 
 def yt_connect(secrets_file="", name=""):

@@ -104,3 +104,55 @@ def test_records_endpoint_and_folder(env, monkeypatch):
     assert urllib.request.urlopen(urllib.request.Request(url + "clip/c.mp4", headers=h)).read() == b"x"  # по одному имени тоже находит
     with pytest.raises(Exception):
         urllib.request.urlopen(urllib.request.Request(url + "clip/..%2Fsettings.json", headers=h))
+
+
+class _Q:
+    def __init__(self, r): self.r = r
+    def execute(self): return self.r
+
+
+class _FakeYT:
+    def channels(self): return self
+    def list(self, **k): return _Q({"items": [{"statistics": {"subscriberCount": "1200", "viewCount": "50000", "videoCount": "40"}}]})
+    def reports(self): return self
+    def query(self, **k):
+        self.q = k
+        return _Q({"rows": [[900, 1800, 55, 12, 30, 5]]})
+
+
+def _tok(tmp_path, monkeypatch, scopes):
+    monkeypatch.setattr(publish, "TOKENS", str(tmp_path))
+    (tmp_path / "token_a1.json").write_text(json.dumps({"scopes": scopes}))
+
+
+def test_yt_stats_numbers_and_period(tmp_path, monkeypatch):
+    _tok(tmp_path, monkeypatch, [publish.STATS_SCOPE])
+    monkeypatch.setattr(publish, "_creds", lambda *a, **k: object())
+    fake = _FakeYT()
+    r = publish.yt_stats("a1", 28, build=lambda *a, **k: fake)
+    assert r == {"days": 28, "subs": 1200, "total_views": 50000, "videos": 40, "views": 900, "hours": 30.0,
+                 "likes": 55, "comments": 12, "subs_gain": 25}
+    assert "channel==MINE" == fake.q["ids"] and fake.q["startDate"] < fake.q["endDate"]
+    assert publish.yt_stats("a1", 0, build=lambda *a, **k: fake) and fake.q["startDate"] == "2005-04-23"
+
+
+def test_yt_stats_old_token_asks_to_reconnect(tmp_path, monkeypatch):
+    _tok(tmp_path, monkeypatch, ["https://www.googleapis.com/auth/youtube.upload"])
+    assert not publish.yt_stats_ok("a1")
+    with pytest.raises(PermissionError):
+        publish.yt_stats("a1", 28, build=lambda *a, **k: _FakeYT())
+
+
+def test_stats_endpoint_cache_and_period(env, monkeypatch):
+    url, _ = env
+    n = []
+    monkeypatch.setattr(publish, "yt_stats", lambda pid, days: n.append(days) or {"views": 1})
+    assert call(url, "api/yt/stats", {"profile": "a1", "days": 7}) == {"views": 1}
+    call(url, "api/yt/stats", {"profile": "a1", "days": 7})
+    assert n == [7]                                      # второй раз из кэша
+    call(url, "api/yt/stats", {"profile": "a1", "days": 7, "fresh": True})
+    assert n == [7, 7]
+    assert "error" in call(url, "api/yt/stats", {"profile": "a1", "days": 5})
+    assert "error" in call(url, "api/yt/stats", {"profile": "zz", "days": 7})
+    monkeypatch.setattr(publish, "yt_stats", lambda pid, days: (_ for _ in ()).throw(PermissionError("Подключи YouTube заново")))
+    assert "заново" in call(url, "api/yt/stats", {"profile": "a1", "days": 28})["error"]

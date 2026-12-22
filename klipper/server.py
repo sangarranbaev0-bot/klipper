@@ -49,6 +49,7 @@ lock = threading.Lock()
 SECRETS = ("tg_token",)  # хранятся в системном хранилище ключей, если оно есть
 TOKEN = secrets.token_urlsafe(24)  # ключ сессии: без него /api/* не отвечает, чужой локальный процесс не подключится
 MODEL = {"state": "idle", "pct": 0, "err": ""}
+STATS = {}  # (связка, период) -> (время, ответ): YouTube отдаёт статистику с задержкой, чаще раза в 5 минут не спрашиваем
 YT = {"profile": "", "state": "idle", "channel": "", "err": ""}  # вход в YouTube идёт в браузере, страница опрашивает это состояние
 
 
@@ -85,7 +86,7 @@ def public_settings():
     d = load_settings()
     d.update({k: "***" for k in SECRETS if d.get(k)})
     d["profiles"] = [dict(p, tg_token="***" if p.get("tg_token") else "", yt_ok=publish.yt_ok(p["id"]),
-                          yt_channel=publish.yt_channel(p["id"])) for p in d.get("profiles", [])]
+                          yt_channel=publish.yt_channel(p["id"]), yt_stats=publish.yt_stats_ok(p["id"])) for p in d.get("profiles", [])]
     return d
 
 
@@ -668,6 +669,26 @@ class H(BaseHTTPRequestHandler):
                     log_line("YouTube не подключён: " + safe.redact(e))
             threading.Thread(target=auth, daemon=True).start()
             return self.send_json({"ok": True})
+        if self.path == "/api/yt/stats":
+            p = publish.find_profile(load_settings(), str(body.get("profile") or ""))
+            days = int(body.get("days") or 0)
+            if days not in (0, 7, 28, 90, 365):
+                raise ValueError("Неверный период")
+            key = (p["id"], days)
+            hit = STATS.get(key)
+            if hit and time.time() - hit[0] < 300 and not body.get("fresh"):
+                return self.send_json(hit[1])
+            try:
+                res = publish.yt_stats(p["id"], days)
+            except PermissionError as e:
+                raise ValueError(str(e))
+            except Exception as e:
+                msg = str(e)
+                if "accessNotConfigured" in msg or "has not been used" in msg:
+                    msg = "В проекте Google Cloud не включён YouTube Analytics API"
+                raise ValueError(safe.redact(msg)[:300])
+            STATS[key] = (time.time(), res)
+            return self.send_json(res)
         if self.path == "/api/yt/disconnect":
             publish.find_profile(load_settings(), body["profile"]) if body.get("profile") else None
             publish.yt_disconnect(body.get("profile", ""))

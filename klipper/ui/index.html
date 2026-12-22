@@ -56,6 +56,9 @@ kbd{font:11px var(--mono);background:var(--bg);border:1px solid var(--line);bord
 .ad .row{display:flex;gap:var(--s2);flex-wrap:wrap;align-items:center}.ad select{width:auto}.ad button{margin:0}
 .lprog{margin-top:var(--s3);padding:var(--s3);border-radius:var(--r1);background:#6D7CFF14;border:1px solid #6D7CFF55}.lprog .pbar{height:8px;border-radius:4px;background:var(--line);margin:var(--s2) 0;overflow:hidden}.lprog .pbar i{display:block;height:100%;width:0;background:var(--ac);transition:width .6s}#lpst{font-weight:600}
 .rec{display:flex;gap:var(--s2);align-items:flex-start;padding:var(--s2) 0;border-bottom:1px solid var(--line);margin:0;color:var(--tx);cursor:pointer}.rec input{width:auto;margin-top:4px}#rec_l{max-height:300px;overflow:auto}
+.stat{margin-top:var(--s3)}.stat .sh2{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap}.stat select{width:auto}.stat button{margin:0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:var(--s2);margin-top:var(--s2)}.tile{background:var(--panel);border:1px solid var(--line);border-radius:var(--r1);padding:var(--s3)}
+.tile b{display:block;font-size:20px}.tile span{font-size:12px;color:var(--mut)}.tile i{font-style:normal;font-size:12px;color:var(--ok)}
 .lcl{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:var(--s3);margin-top:var(--s3)}.lcl .clip .ti{white-space:normal;max-height:2.6em}
 .link-c{padding:var(--s4) var(--s5)}.lh{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--s3)}
 .lt{font-size:18px;font-weight:700;overflow-wrap:anywhere}.ls{color:var(--mut);font-size:13px;overflow-wrap:anywhere}
@@ -475,6 +478,19 @@ function adHtml(p){const L=p.ads||[];
    <label>По секунду (0 — пока не кончится)<input class="adk" data-k="until" type="number" min="0" step="0.5" value="${+a.until||0}"></label>`}</div></div>`).join('')
   :`<div class="hint" style="margin:var(--s1) 0">Видео или картинка. Ляжет на каждый клип этой связки: поверх один раз или с паузой основного видео.</div>`)
   +(L.length<5?`<button class="sec sm" data-m="ad" style="margin-top:var(--s2)">${L.length?'Ещё баннер':'Вставить баннер'}</button>`:'')+`</div>`}
+const STAT_D={7:'7 дней',28:'28 дней',90:'90 дней',365:'год',0:'всё время'};
+function statHtml(p,ok){if(!ok)return '';
+ return `<div class="stat"><div class="sh2"><h3 style="margin:0">Статистика канала</h3><select id="stdays" aria-label="За какой период">${opts(STAT_D,ls('klipper-stdays')||28)}</select><button class="link" data-m="stref">Обновить</button></div>
+ <div id="stbox" data-id="${esc(p.id)}" class="hint">Загружаю…</div></div>`}
+const nf=n=>n==null?'скрыто':Number(n).toLocaleString('ru-RU');
+async function loadStats(pid,fresh){const box=$('stbox');if(!box||box.dataset.id!=pid)return;const days=+($('stdays').value||28),p=PL().find(x=>x.id==pid)||{};
+ if(p.yt_stats===false){box.textContent='Чтобы видеть статистику, подключи YouTube заново: добавилось разрешение на неё.';return}
+ box.textContent='Загружаю…';
+ try{const r=await post('/api/yt/stats',{profile:pid,days,fresh:!!fresh});if(!box.isConnected)return;
+  if(r.error){box.textContent=r.error;return}
+  const t=(v,l,sub)=>`<div class="tile"><b>${v}</b><span>${l}</span>${sub?`<br><i>${sub}</i>`:''}</div>`,per=days?'за '+STAT_D[days]:'за всё время',g=r.subs_gain;
+  box.className='';box.innerHTML=`<div class="tiles">${t(nf(r.subs),'Подписчики',(g>=0?'+':'')+nf(g)+' '+per)}${t(nf(r.views),'Просмотры '+per,'всего '+nf(r.total_views))}${t(nf(r.hours),'Часы просмотра '+per)}${t(nf(r.likes),'Лайки '+per)}${t(nf(r.comments),'Комментарии '+per)}${t(nf(r.videos),'Видео на канале')}</div><div class="hint">YouTube присылает статистику с задержкой в 1–2 дня.</div>`}
+ catch(e){if(box.isConnected)box.textContent='Не удалось загрузить статистику'}}
 function linkHtml(p,s){const ok=ytOk(p),nm=ytName(p),pl=PLN[platOf((p.sources||[])[0]||'')]||'',run=!!(s&&s.running);
  return `<div class="card link-c" data-id="${esc(p.id)}" role="tabpanel"><div class="lh"><div><div class="lt">${esc(p.name||'Стример')} → ${esc(ok&&nm?nm:'Мой канал')}</div>
   <div class="ls">${esc(pl)}${pl?' · ':''}${esc((p.sources||[]).join(', '))}</div></div>
@@ -483,6 +499,7 @@ function linkHtml(p,s){const ok=ytOk(p),nm=ytName(p),pl=PLN[platOf((p.sources||[
   <div class="acts"><button data-m="make"${run?' disabled':''}>${run?'Идёт нарезка…':'Сделать клип'}</button><button class="sec" data-m="pick"${run?' disabled':''}>Выбрать запись…</button><button class="link" data-m="folder">Открыть папку</button></div>
   <div class="hint">«Сделать клип» берёт последний стрим. «Выбрать запись» — любой из недавних или по ссылке.</div>
   ${run&&s.link==p.id?'<div class="lprog" role="status"><div id="lpst"></div><div class="pbar"><i id="lpbar"></i></div><div class="hint" id="lpeta" style="margin:0"></div></div>':''}
+  ${statHtml(p,ok)}
   ${adHtml(p)}
   <label class="sw"><input type="checkbox" class="pubsw"${p.yt_privacy=='public'?' checked':''}><i></i><span>Публиковать для всех</span></label>
   <div class="hint">${p.yt_privacy=='public'?'Клипы сразу видны всем.':'Выключено: клипы грузятся приватными, ты проверяешь их сам.'}</div>
@@ -501,7 +518,7 @@ function apRender(s,force){s=s||window._s||{plan:[]};const L=PL().filter(p=>p.id
  if(!L.some(p=>p.id==selLink))selLink=(L[0]||{}).id||'';
  const k=JSON.stringify([L,(s.plan||[]).filter(p=>p.profile),Y,watching,wizPid,wizOpen,selLink,!!s.running,s.link||'']);if(!force&&(k==apKey||document.querySelector('#links .mn[open]')))return;apKey=k;
  $('ltabs').innerHTML=showW?'':L.map(p=>`<b class="chip${p.id==selLink?' on':''}" role="tab" aria-selected="${p.id==selLink}" tabindex="0" data-id="${esc(p.id)}">${esc(p.name||'Стример')}</b>`).join('');
- const cur=L.find(p=>p.id==selLink);$('links').innerHTML=cur&&!showW?linkHtml(cur,s):'';if(cur&&!showW)loadLinkClips(cur.id);
+ const cur=L.find(p=>p.id==selLink);$('links').innerHTML=cur&&!showW?linkHtml(cur,s):'';if(cur&&!showW){loadLinkClips(cur.id);loadStats(cur.id)}
  $('wz_ytst').innerHTML='';
  const p=wizPid&&PL().find(x=>x.id==wizPid),b=$('wz_yt');
  if(p){if(ytOk(p)){$('wz_ytst').innerHTML=`<span class="pill">Подключён: ${esc(ytName(p)||'канал YouTube')}</span>`;b.textContent='Сменить канал'}
@@ -512,7 +529,8 @@ function mini(title,html,okText,onOk){$('mini_t').textContent=title;$('mini_b').
 $('mini_ok').onclick=async()=>{if(window._miniOk&&(await window._miniOk())===false)return;$('mini').close()};$('mini_x').onclick=()=>$('mini').close();
 $('ltabs').addEventListener('click',e=>{const t=e.target.closest('.chip');if(t){selLink=t.dataset.id;apRender(window._s,true)}});
 $('ltabs').addEventListener('keydown',e=>{if(e.key=='Enter'||e.key==' '){const t=e.target.closest('.chip');if(t){e.preventDefault();t.click()}}});
-$('links').addEventListener('change',async e=>{if(e.target.classList.contains('adk')){const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id),a=p&&(p.ads||[])[+e.target.closest('.adi').dataset.i];
+$('links').addEventListener('change',async e=>{if(e.target.id=='stdays'){ls('klipper-stdays',e.target.value);loadStats(e.target.closest('.link-c').dataset.id);return}
+ if(e.target.classList.contains('adk')){const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id),a=p&&(p.ads||[])[+e.target.closest('.adi').dataset.i];
   if(a){const k=e.target.dataset.k;a[k]=e.target.type=='number'?Math.max(0,+e.target.value||0):e.target.value;await saveAll();if(k=='mode')apRender(window._s,true);else toast('Сохранено','info')}return}
  if(!e.target.classList.contains('pubsw'))return;const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id);if(!p)return;
  p.yt_privacy=e.target.checked?'public':'private';apKey='';await saveAll();toast(e.target.checked?'Клипы будут публиковаться для всех':'Клипы будут грузиться приватными','info');apRender(window._s,true)});
@@ -521,6 +539,7 @@ $('links').addEventListener('click',async e=>{const b=e.target.closest('button[d
  if(m=='ytc'){await saveAll();ytStart(p.id)}
  else if(m=='make'){const src=(p.sources||[])[0];if(!src){fail('У связки нет канала стримера');return}
   await saveAll();const r=await post('/api/start',{source:src,profile:p.id,latest:true,settings:read()});if(r.error)fail(r.error);else toast('Режу свежую запись, это займёт несколько минут','info')}
+ else if(m=='stref')loadStats(p.id,true)
  else if(m=='folder'){const r=await post('/api/open',{profile:p.id});if(r&&r.error)fail(r.error)}
  else if(m=='pick'){const go=async src=>{await saveAll();const r=await post('/api/start',{source:src,profile:p.id,settings:read()});if(r.error)fail(r.error);else toast('Режу выбранную запись','info')};
   mini('Какую запись резать?','<div id="rec_l" class="hint">Ищу записи…</div><label>Или вставь ссылку на запись</label><input id="rec_u" placeholder="https://…" autocomplete="off">','Резать',async()=>{
