@@ -1,3 +1,4 @@
+import sys
 """Новые функции клиппера: автозумы, стили субтитров, паузы, хук, звук, вставки, поиск, метаданные, rerender, сигналы."""
 import json
 import os
@@ -283,7 +284,7 @@ def test_search_phrases_cache_and_perm(tmp_path, monkeypatch):
     assert core.phrase_boost(v, "деньги", "small", 0, 0) == [40.0]  # phrase_boost тоже берёт кэш
     assert FakeWhisper.calls == 1
     files = os.listdir(tmp_path / ".klipper_cache")
-    assert len(files) == 1 and oct(os.stat(tmp_path / ".klipper_cache" / files[0]).st_mode & 0o777) == "0o600"
+    assert len(files) == 1 and (sys.platform == "win32" or oct(os.stat(tmp_path / ".klipper_cache" / files[0]).st_mode & 0o777) == "0o600")
     core.search_phrases(v, "деньги", {**core.DEFAULTS, "whisper_model": "tiny"})   # другая модель — новый кэш
     assert FakeWhisper.calls == 2
     assert core.search_phrases(v, "   ", core.DEFAULTS) == []
@@ -350,7 +351,7 @@ def test_run_gives_metadata_and_sidecar(tmp_path, monkeypatch):
     assert c["title"] and 5 <= len(c["tags"]) <= 8 and 2 <= len(c["description"].splitlines()) <= 3
     assert Image.open(c["thumb"]).size == (1080, 1920) and c["thumb"].endswith(".jpg")
     assert c["srt"].endswith(".srt") and "-->" in open(c["srt"], encoding="utf8").read()
-    assert c["meta"].endswith(".klipper.json") and oct(os.stat(c["meta"]).st_mode & 0o777) == "0o600"
+    assert c["meta"].endswith(".klipper.json") and (sys.platform == "win32" or oct(os.stat(c["meta"]).st_mode & 0o777) == "0o600")
     d = json.load(open(c["meta"], encoding="utf8"))
     assert d["source"] == os.path.abspath(v) and d["layout"] == "center" and d["rating"] == c["rating"]
     assert d["start"] == c["start"] and d["words"][0]["w"] == "Ты" and d["words"][0]["s"] > c["start"] - 1
@@ -389,7 +390,7 @@ def test_rerender_new_bounds_and_edits(tmp_path, monkeypatch):
     srt = open(new["srt"], encoding="utf8").read()
     first = srt.split("\n\n")[0]
     assert "ТАЙНА" in first and "видел" not in first and "секрет" not in first
-    assert json.load(open(new["meta"]))["start"] == c["start"] + 1
+    assert json.load(open(new["meta"], encoding="utf8"))["start"] == c["start"] + 1
 
 
 def test_rerender_errors(tmp_path, monkeypatch):
