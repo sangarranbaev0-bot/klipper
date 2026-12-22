@@ -34,7 +34,7 @@ button.full{width:100%}button.sec{background:#262b36}button.sm{padding:5px 10px;
 .right h3{margin:18px 0 0;font-size:13px;color:var(--mut)}
 </style></head><body><div class="wrap">
 <div class="card">
-  <h1>Клиппер</h1><div class="sub">Длинное видео → вертикальные клипы 9:16</div>
+  <h1>Клиппер <button id="updb" class="sm" style="display:none;vertical-align:middle;margin-left:8px"></button></h1><div class="sub">Длинное видео → вертикальные клипы 9:16</div>
   <label>Ссылка (YouTube, Twitch, VK…) или путь к файлу</label>
   <input id="source" placeholder="https://… или C:\Видео\stream.mp4" autofocus>
   <button id="go" class="full">Сделать клипы</button>
@@ -159,6 +159,7 @@ function bind(){bindPick();
  on('rep',async()=>{const r=await post('/api/report',{});$('rhint').textContent=r.error||'Готово: '+r.file});
  on('hclr',()=>post('/api/history/clear'));
  if($('auto'))$('auto').onchange=async e=>{const r=await post('/api/autostart',{on:e.target.checked});if(r.error){$('err').textContent=r.error;e.target.checked=!e.target.checked}};
+ $('updb').onclick=async()=>{if(confirm('Скачать новую версию и установить? Программа закроется на время установки.'))await post('/api/update/install',{})};
  let pvT=0,pvN=0;
  const PV=new Set(['Оформление','Уникализация']);
  async function pvGo(){const n=++pvN;$('pvs').textContent='· обновляю…';const r=await post('/api/preview',{source:$('source').value.trim(),settings:read()});if(n!==pvN)return;
@@ -178,7 +179,13 @@ async function send(file,target){const r=await post('/api/publish',{file,target,
 function card(c){const n=c.file.split(/[\\/]/).pop(),cl=c.rating>=8?'':c.rating>=5?'w':'l';
  return `<div class="clip"><video src="/clip/${encodeURIComponent(n)}" controls preload="metadata"></video><span class="badge ${cl}">${c.rating}/10 · ${c.label}</span>
  <div class="m">${fmt(c.start)}–${fmt(c.end)}</div><div class="b"><button class="sm" data-t="telegram" data-f="${encodeURIComponent(c.file)}">Telegram</button><button class="sm sec" data-t="youtube" data-f="${encodeURIComponent(c.file)}">YouTube</button></div></div>`}
-async function tick(){try{const s=await (await fetch('/api/state')).json();
+function updUi(u){const b=$('updb');if(!b)return;const i=u.info;
+ if(u.state=='download'){b.style.display='';b.disabled=true;b.textContent='Скачиваю '+u.pct+'%…'}
+ else if(u.state=='ready'){b.style.display='';b.disabled=true;b.textContent='Запускаю установку…'}
+ else if(u.state=='error'){b.style.display='';b.disabled=false;b.textContent='Ошибка, повторить';b.title=u.err}
+ else if(i&&i.new){b.style.display='';b.disabled=false;b.textContent='Обновить до '+i.latest}
+ else b.style.display='none'}
+async function tick(){try{const s=await (await fetch('/api/state')).json();updUi(s.update);
  pr=s.presets;watching=s.watching;
  if(!inited){mk();fill(s.settings);bind();inited=true}
  $('pset').innerHTML=Object.keys(pr).map(k=>`<option>${k}</option>`).join('');

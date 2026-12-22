@@ -157,7 +157,51 @@ def check_update(repo, api="https://api.github.com"):
     r.raise_for_status()
     j = r.json()
     key = lambda v: [int(x) for x in re.findall(r"\d+", v)]
-    return {"current": VERSION, "latest": j["tag_name"], "new": key(j["tag_name"]) > key(VERSION), "url": j["html_url"]}
+    return {"current": VERSION, "latest": j["tag_name"], "new": key(j["tag_name"]) > key(VERSION), "url": j["html_url"],
+            "assets": [(a["name"], a["browser_download_url"]) for a in j.get("assets", [])]}
+
+
+UPD = {"info": None, "state": "idle", "pct": 0, "err": ""}  # состояние обновления для интерфейса
+
+
+def bg_check():
+    try:
+        UPD["info"] = check_update(load_settings().get("update_repo", ""))
+    except Exception:
+        pass  # нет интернета или репозитория: молчим, это не ошибка программы
+
+
+def install_update():
+    """Скачивает установщик последней версии и запускает его. Windows — Klipper-Setup.exe, Mac — Klipper.dmg."""
+    import requests, tempfile
+    info = UPD["info"]
+    if not info or not info["new"]:
+        raise ValueError("Новой версии нет")
+    want = "Klipper-Setup.exe" if sys.platform == "win32" else "Klipper.dmg" if sys.platform == "darwin" else None
+    if not want:
+        raise ValueError("Автоустановка есть только для Windows и Mac, скачай релиз вручную: " + info["url"])
+    url = next((u for n, u in info["assets"] if n == want), None)
+    if not url or not url.startswith("https://github.com/"):
+        raise ValueError("В релизе нет файла " + want)
+    path = os.path.join(tempfile.mkdtemp(), want)
+    UPD.update(state="download", pct=0, err="")
+    try:
+        with requests.get(url, stream=True, timeout=30) as r:
+            r.raise_for_status()
+            total, got = int(r.headers.get("Content-Length", 0)) or 1, 0
+            with open(path, "wb") as f:
+                for ch in r.iter_content(1 << 20):
+                    f.write(ch)
+                    got += len(ch)
+                    UPD["pct"] = int(got * 100 / total)
+        UPD["state"] = "ready"
+        if sys.platform == "win32":
+            os.startfile(path)  # установщик сам заменит файлы; программе нужно закрыться
+            threading.Timer(3, lambda: os._exit(0)).start()
+        else:
+            subprocess.Popen(["open", path])
+    except Exception as e:
+        UPD.update(state="error", err=str(e))
 
 
 def make_report():
@@ -242,7 +286,7 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({**job, "settings": load_settings(), "out_dir": str(OUT),
                                    "watching": bool(watch["w"]), "presets": presets(),
                                    "plan": watcher.load().get("plan", []), "styles": filler.STYLES,
-                                   "queue": len(queue), "history": json.loads(HISTORY.read_text("utf8"))
+                                   "queue": len(queue), "update": UPD, "history": json.loads(HISTORY.read_text("utf8"))
                                    if HISTORY.exists() else []})
         if path == "/api/frame":
             q = dict(x.split("=", 1) for x in self.path.split("?", 1)[1].split("&"))
@@ -300,8 +344,12 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/api/history/clear":
             HISTORY.write_text("[]")
             return self.send_json({"ok": True})
+        if self.path == "/api/update/install":
+            threading.Thread(target=install_update, daemon=True).start()
+            return self.send_json({"ok": True})
         if self.path == "/api/update":
-            return self.send_json(check_update(body.get("repo", "")))
+            UPD["info"] = check_update(body.get("repo", ""))
+            return self.send_json(UPD["info"])
         if self.path == "/api/report":
             return self.send_json({"file": make_report()})
         if self.path == "/api/autostart":
@@ -370,5 +418,6 @@ class H(BaseHTTPRequestHandler):
 
 def serve(port=0):
     srv = ThreadingHTTPServer(("127.0.0.1", port), H)
+    threading.Thread(target=bg_check, daemon=True).start()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, f"http://127.0.0.1:{srv.server_address[1]}/"

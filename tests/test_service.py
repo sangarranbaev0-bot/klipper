@@ -61,3 +61,30 @@ def test_report_has_no_tokens(tmp_path, monkeypatch):
     server.SETTINGS.write_text(json.dumps({"tg_token": "SECRET123", "caption": "hi"}), "utf8")
     z = zipfile.ZipFile(server.make_report())
     assert b"SECRET123" not in b"".join(z.read(n) for n in z.namelist())
+
+
+def test_install_update_downloads_and_launches(monkeypatch, tmp_path):
+    import requests
+    class R:
+        headers = {"Content-Length": "6"}
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def raise_for_status(self): pass
+        def iter_content(self, n): yield b"abc"; yield b"def"
+    monkeypatch.setattr(requests, "get", lambda *a, **k: R())
+    started = []
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(server.subprocess, "Popen", lambda cmd: started.append(cmd))
+    server.UPD.update(info={"new": True, "url": "u", "latest": "v9",
+                            "assets": [("Klipper.dmg", "https://github.com/x/y/releases/download/v9/Klipper.dmg")]},
+                      state="idle", pct=0, err="")
+    server.install_update()
+    assert server.UPD["state"] == "ready" and server.UPD["pct"] == 100
+    assert started[0][0] == "open" and open(started[0][1], "rb").read() == b"abcdef"
+
+
+def test_install_update_rejects_foreign_url(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    server.UPD["info"] = {"new": True, "url": "u", "latest": "v9", "assets": [("Klipper.dmg", "https://evil.example/Klipper.dmg")]}
+    with pytest.raises(ValueError):
+        server.install_update()

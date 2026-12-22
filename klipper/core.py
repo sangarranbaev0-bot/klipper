@@ -56,7 +56,7 @@ DEFAULTS = {
     "particles": "",        # snow | sparks | "" — частицы поверх клипа
     "ad_file": "", "ad_when": "middle",   # свой рекламный ролик: middle | end | секунда
     "part_text": "",        # подпись у частей, например «Часть {n} из {total}»
-    "update_repo": "",      # «владелец/репозиторий» на GitHub, где лежат релизы
+    "update_repo": "sangarranbaev0-bot/klipper",      # «владелец/репозиторий» на GitHub, где лежат релизы
     "twitch_client": "",    # свой Client-ID, если встроенный перестал работать
     "twitch_hash": "",      # свой хеш запроса чата (меняется у Twitch)
     "skip_ranges": [],      # [[с, по], …] секунды, где не искать моменты (ставит режим папки)
