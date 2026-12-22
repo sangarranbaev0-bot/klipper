@@ -79,6 +79,13 @@ def lib_add(st, pids, clips):
         del L[:-100]
 
 
+def lib_set_vid(st, pid, file, vid):
+    """Запоминает номер ролика на YouTube у клипа: по нему считается статистика клипа."""
+    for c in st.get("lib", {}).get(pid, []):
+        if c["file"] == file:
+            c["yt"] = vid
+
+
 def records(source, n=10):
     """Свежие записи канала для выбора: [{title, url, duration, date}]."""
     k, url = kind(source)
@@ -204,12 +211,14 @@ class Watcher(threading.Thread):
             profs = [dict(cfg, id=None)]  # профилей нет: общие настройки, как раньше
         for p in profs:
             targets = [t for t, on in (("telegram", p.get("tg_auto")), ("youtube", p.get("yt_auto"))) if on]
-            if not targets or not clips:
+            mx = int(p.get("max_clips") or 0)
+            send = clips[:mx] if mx else clips  # лучшие клипы первыми; остальные остаются в папке, но не публикуются
+            if not targets or not send:
                 continue
             taken = {q["when"] for q in st["plan"] if q.get("profile") == p["id"]}
             times = p.get("publish_times") or []
-            slots = publish.plan_slots(len(clips), times, taken) if times else [dt.datetime.now().isoformat()] * len(clips)
-            for c, when in zip(clips, slots):  # лучшие клипы первыми, в ближайшие слоты
+            slots = publish.plan_slots(len(send), times, taken) if times else [dt.datetime.now().isoformat()] * len(send)
+            for c, when in zip(send, slots):  # лучшие клипы первыми, в ближайшие слоты
                 for t in targets:
                     item = {"file": c["file"], "target": t, "when": when, "done": False, "id": uuid.uuid4().hex[:10],
                             "caption": p.get("caption", "")}
@@ -222,15 +231,17 @@ class Watcher(threading.Thread):
         with PLAN_LOCK:
             due = [dict(p) for p in load()["plan"] if not p["done"] and p["when"] <= dt.datetime.now().isoformat()]
         for p in due:
-            err = None
+            err = vid = None
             try:
-                publish.publish_one(cfg, p)
+                vid = publish.publish_one(cfg, p)
                 self.log(f"Опубликовано: {os.path.basename(p['file'])} → {p['target']}")
             except Exception as e:
                 err = redact(e)  # не повторяем бесконечно, ошибка видна в плане
                 self.log(f"Не вышло опубликовать {os.path.basename(p['file'])}: {err}")
             with PLAN_LOCK:
                 st = load()
+                if vid and p.get("profile"):
+                    lib_set_vid(st, p["profile"], p["file"], vid)
                 for q in st["plan"]:
                     if q["id"] == p["id"]:
                         q["done"] = True

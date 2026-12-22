@@ -689,6 +689,32 @@ class H(BaseHTTPRequestHandler):
                 raise ValueError(safe.redact(msg)[:300])
             STATS[key] = (time.time(), res)
             return self.send_json(res)
+        if self.path == "/api/yt/clipstats":
+            pid = str(body.get("profile") or "")
+            p = publish.find_profile(load_settings(), pid)
+            days = int(body.get("days") or 0)
+            if days not in (0, 7, 28, 90, 365):
+                raise ValueError("Неверный период")
+            root = OUT_DIR().resolve()
+            with watcher.PLAN_LOCK:
+                L = watcher.load().get("lib", {}).get(pid, [])
+            rel = str(body.get("rel") or "")
+            vid = next((c.get("yt") for c in L if Path(c["file"]).resolve().is_relative_to(root)
+                        and Path(c["file"]).resolve().relative_to(root).as_posix() == rel), None)
+            if not vid:
+                raise ValueError("Этот клип не загружен на YouTube из программы")
+            key = (p["id"], vid, days)
+            hit = STATS.get(key)
+            if hit and time.time() - hit[0] < 300 and not body.get("fresh"):
+                return self.send_json(hit[1])
+            try:
+                res = publish.yt_clip_stats(p["id"], vid, days)
+            except (PermissionError, LookupError) as e:
+                raise ValueError(str(e))
+            except Exception as e:
+                raise ValueError(safe.redact(str(e))[:300])
+            STATS[key] = (time.time(), res)
+            return self.send_json(res)
         if self.path == "/api/yt/disconnect":
             publish.find_profile(load_settings(), body["profile"]) if body.get("profile") else None
             publish.yt_disconnect(body.get("profile", ""))
@@ -710,8 +736,13 @@ class H(BaseHTTPRequestHandler):
             known = {str(Path(c["file"]).resolve()) for c in job["clips"] if c.get("file")}
             if f.suffix.lower() != ".mp4" or str(f) not in known or not f.is_relative_to(OUT_DIR().resolve()):
                 raise ValueError("Можно отправлять только клипы из текущей нарезки")
-            publish.publish_one(load_settings(), {"target": body["target"], "file": body["file"],
-                                                   "caption": body.get("caption", ""), "profile": body.get("profile", "")})
+            vid = publish.publish_one(load_settings(), {"target": body["target"], "file": body["file"],
+                                                         "caption": body.get("caption", ""), "profile": body.get("profile", "")})
+            if vid and body.get("profile"):
+                with watcher.PLAN_LOCK:
+                    st = watcher.load()
+                    watcher.lib_set_vid(st, body["profile"], str(f), vid) or watcher.lib_set_vid(st, body["profile"], body["file"], vid)
+                    watcher.save(st)
             return self.send_json({"ok": True})
         if self.path == "/api/linkclips":
             with watcher.PLAN_LOCK:

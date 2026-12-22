@@ -63,6 +63,10 @@ def clean_profiles(v):
         q["yt_privacy"] = p.get("yt_privacy") if p.get("yt_privacy") in ("private", "unlisted", "public") else "private"
         for k in ("tg_auto", "yt_auto", "tg_as_file"):
             q[k] = bool(p.get(k))
+        try:
+            q["max_clips"] = max(0, min(50, int(p.get("max_clips") or 0)))
+        except (TypeError, ValueError):
+            q["max_clips"] = 0
         from .extras import clean_banners
         ads = p.get("ads")
         if ads is None and p.get("ad_image"):  # баннер из версии 1.1.1: одна картинка поверх всего клипа

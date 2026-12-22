@@ -22,7 +22,7 @@ def test_clean_profiles_ads():
     p = safe.clean_profiles([{**PROF, "ads": [{"file": "/a.mp4", "mode": "x", "size": "9999", "pos": "evil", "at": "zz"},
                                               {"file": ""}] + [{"file": "/b.mp4"}] * 9}])[0]
     assert len(p["ads"]) == 5 and p["ads"][0] == {"file": "/a.mp4", "mode": "over", "at": 0, "until": 0, "size": 100,
-                                                    "pos": "bottom", "dur": 5, "bg": ""}
+                                                    "pos": "bottom", "dur": 5, "bg": "", "loop": False}
 
 
 def test_old_single_banner_migrates():
@@ -156,3 +156,47 @@ def test_stats_endpoint_cache_and_period(env, monkeypatch):
     assert "error" in call(url, "api/yt/stats", {"profile": "zz", "days": 7})
     monkeypatch.setattr(publish, "yt_stats", lambda pid, days: (_ for _ in ()).throw(PermissionError("Подключи YouTube заново")))
     assert "заново" in call(url, "api/yt/stats", {"profile": "a1", "days": 28})["error"]
+
+
+class _FakeClipYT(_FakeYT):
+    def videos(self): return self
+    def list(self, **k):
+        return _Q({"items": [{"snippet": {"title": "T", "publishedAt": "2026-12-01T10:00:00Z"},
+                              "statistics": {"viewCount": "500", "likeCount": "40", "commentCount": "3"}}]})
+    def query(self, **k):
+        self.q = k
+        return _Q({"rows": [["2026-12-01", 10, 60, 2, 1, 1], ["2026-12-02", 30, 120, 4, 0, 2]]})
+
+
+def test_clip_stats_numbers(tmp_path, monkeypatch):
+    _tok(tmp_path, monkeypatch, [publish.STATS_SCOPE])
+    monkeypatch.setattr(publish, "_creds", lambda *a, **k: object())
+    fake = _FakeClipYT()
+    r = publish.yt_clip_stats("a1", "VID", 0, build=lambda *a, **k: fake)
+    assert fake.q["filters"] == "video==VID" and fake.q["startDate"] == "2026-12-01"
+    assert (r["views"], r["hours"], r["likes"], r["comments"], r["subs_gain"]) == (40, 3.0, 6, 1, 3)
+    assert r["daily"] == [10, 30] and r["total_views"] == 500 and r["published"] == "2026-12-01"
+
+
+def test_clip_vid_saved_and_stats_endpoint(env, monkeypatch):
+    url, out = env
+    f = out / "a.mp4"; f.write_bytes(b"x")
+    st = watcher.load(); watcher.lib_add(st, ["a1"], [{"file": str(f), "title": "t"}]); watcher.save(st)
+    assert "error" in call(url, "api/yt/clipstats", {"profile": "a1", "rel": "a.mp4"})   # ещё не на YouTube
+    st = watcher.load(); watcher.lib_set_vid(st, "a1", str(f), "VID"); watcher.save(st)
+    assert call(url, "api/linkclips", {"profile": "a1"})["clips"][0]["yt"] == "VID"
+    n = []
+    monkeypatch.setattr(publish, "yt_clip_stats", lambda pid, vid, days: n.append(vid) or {"views": 7})
+    assert call(url, "api/yt/clipstats", {"profile": "a1", "rel": "a.mp4", "days": 28}) == {"views": 7}
+    call(url, "api/yt/clipstats", {"profile": "a1", "rel": "a.mp4", "days": 28})
+    assert n == ["VID"]
+    assert "error" in call(url, "api/yt/clipstats", {"profile": "a1", "rel": "../x.mp4"})
+
+
+def test_max_clips_limits_enqueue():
+    w = watcher.Watcher(lambda: {}, None, lambda m: None)
+    p = safe.clean_profiles([{**PROF, "yt_auto": True, "max_clips": "2", "publish_times": ["09:00", "9:00"]}])[0]
+    assert p["max_clips"] == 2 and p["publish_times"] == ["09:00"]
+    st = {"plan": []}
+    w.enqueue({"profiles": [p]}, st, [{"file": f"{i}.mp4"} for i in range(5)], "twitch.tv/alpha")
+    assert [q["file"] for q in st["plan"]] == ["0.mp4", "1.mp4"]

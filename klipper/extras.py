@@ -593,7 +593,8 @@ def clean_banners(v):
         out.append({"file": str(b["file"]).strip()[:500], "mode": "stop" if b.get("mode") == "stop" else "over",
                     "at": num("at", 0, 3600, 0), "until": num("until", 0, 3600, 0), "size": int(num("size", 10, 100, 50)),
                     "pos": b.get("pos") if b.get("pos") in BANNER_POS else "bottom", "dur": num("dur", 1, 30, 5),
-                    "bg": b.get("bg") if b.get("bg") in BG_KEY or b.get("bg") == "auto" else ""})
+                    "bg": b.get("bg") if b.get("bg") in BG_KEY or b.get("bg") == "auto" else "",
+                    "loop": bool(b.get("loop")) and b.get("mode") != "stop"})
     return out
 
 
@@ -635,6 +636,10 @@ def _banner_over(clip, b, total):
     at = min(float(b["at"]), max(0.0, total - 0.5))
     ins, d, b_audio = _banner_src(b)
     end = min(float(b["until"]) if b["until"] > at else total, total)
+    if b.get("loop"):  # повторять баннер, пока не кончится показ (для рекламы на весь ролик)
+        d, b_audio = end - at, False
+        ins = (["-loop", "1", "-framerate", "30", "-t", f"{d:.2f}", "-i", b["file"]] if b["file"].lower().endswith(IMG_EXT)
+               else ["-stream_loop", "-1", "-t", f"{d:.2f}", "-i", b["file"]])
     d = min(d, end - at)
     if d <= 0.05:
         return

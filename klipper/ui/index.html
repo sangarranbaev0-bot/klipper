@@ -143,6 +143,8 @@ dialog::backdrop{background:#000a}
 .toast.err{border-left-color:var(--err)}.toast.info{border-left-color:var(--ac)}
 @keyframes tin{from{opacity:0;transform:translateY(8px)}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+.cs{margin-top:var(--s2)}.cs summary{cursor:pointer;font-size:13px;color:var(--ac,inherit)}
+.spark{display:flex;align-items:flex-end;gap:2px;height:40px;margin:var(--s2) 0}.spark i{flex:1;background:currentColor;opacity:.55;border-radius:2px 2px 0 0;min-width:2px}
 </style></head><body>
 <header class="bar0"><span class="logo">Клиппер</span>
  <nav id="nav" aria-label="Разделы"><b data-v="auto" class="on" tabindex="0" role="button">Автопилот</b><b data-v="manual" tabindex="0" role="button">Вручную</b><b data-v="clips" tabindex="0" role="button">Клипы</b></nav>
@@ -465,11 +467,11 @@ function resHtml(s,id){const L=(s.plan||[]).filter(p=>p.profile==id).sort((a,b)=
 let selLink='';
 const AD_POS={bottom:'Снизу',top:'Сверху',center:'По центру','top-right':'Справа сверху','bottom-right':'Справа снизу'};
 const AD_BG={'':'Фон не убирать',green:'Убрать зелёный фон',black:'Убрать чёрный фон',white:'Убрать белый фон',auto:'Убрать фон по цвету в углу'};
-const AD_MODE={over:'Поверх видео, один раз',stop:'Остановить видео, показать баннер, продолжить'};
+const AD_MODE={over:'Поверх видео, один раз',loop:'Поверх всего клипа, по кругу',stop:'Остановить видео, показать баннер, продолжить'};
 const opts=(o,v)=>Object.entries(o).map(([k,t])=>`<option value="${k}"${v==k?' selected':''}>${t}</option>`).join('');
 function adHtml(p){const L=p.ads||[];
  return `<div class="ad"><b>Баннеры рекламы</b>`+(L.length?L.map((a,i)=>`<div class="adi" data-i="${i}"><div class="row"><span class="adf">${esc(bn(a.file))}</span><button class="link" data-m="adoff" data-i="${i}">Убрать</button></div>
-  <div class="row"><select class="adk" data-k="mode" aria-label="Как показывать баннер">${opts(AD_MODE,a.mode)}</select>
+  <div class="row"><select class="adk" data-k="mode" aria-label="Как показывать баннер">${opts(AD_MODE,a.mode=='over'&&a.loop?'loop':a.mode)}</select>
   <select class="adk" data-k="bg" aria-label="Убрать фон баннера">${opts(AD_BG,a.bg||'')}</select></div>
   <div class="row"><label>Занимает, % ширины<input class="adk" data-k="size" type="number" min="10" max="100" value="${+a.size||50}"></label>
   ${a.mode=='stop'?`<label>Остановить на секунде<input class="adk" data-k="at" type="number" min="0" step="0.5" value="${+a.at||0}"></label>`
@@ -491,6 +493,11 @@ async function loadStats(pid,fresh){const box=$('stbox');if(!box||box.dataset.id
   const t=(v,l,sub)=>`<div class="tile"><b>${v}</b><span>${l}</span>${sub?`<br><i>${sub}</i>`:''}</div>`,per=days?'за '+STAT_D[days]:'за всё время',g=r.subs_gain;
   box.className='';box.innerHTML=`<div class="tiles">${t(nf(r.subs),'Подписчики',(g>=0?'+':'')+nf(g)+' '+per)}${t(nf(r.views),'Просмотры '+per,'всего '+nf(r.total_views))}${t(nf(r.hours),'Часы просмотра '+per)}${t(nf(r.likes),'Лайки '+per)}${t(nf(r.comments),'Комментарии '+per)}${t(nf(r.videos),'Видео на канале')}</div><div class="hint">YouTube присылает статистику с задержкой в 1–2 дня.</div>`}
  catch(e){if(box.isConnected)box.textContent='Не удалось загрузить статистику'}}
+function schedHtml(p){const t=(p.publish_times||[]).join(', ');
+ return `<div class="ad"><b>Когда и сколько выкладывать</b>
+  <div class="row"><label>Время выкладки (каждый день, через запятую)<input class="sch" data-k="times" value="${esc(t)}" placeholder="12:00, 18:00" autocomplete="off"></label>
+  <label>Клипов с одной записи<input class="sch" data-k="max" type="number" min="0" max="50" value="${+p.max_clips||0}"></label></div>
+  <div class="hint">${t?'Клипы встают в очередь на эти часы по одному.':'Время пустое: клипы выкладываются сразу после нарезки.'} 0 клипов — выкладывать все. Лучшие идут первыми.</div></div>`}
 function linkHtml(p,s){const ok=ytOk(p),nm=ytName(p),pl=PLN[platOf((p.sources||[])[0]||'')]||'',run=!!(s&&s.running);
  return `<div class="card link-c" data-id="${esc(p.id)}" role="tabpanel"><div class="lh"><div><div class="lt">${esc(p.name||'Стример')} → ${esc(ok&&nm?nm:'Мой канал')}</div>
   <div class="ls">${esc(pl)}${pl?' · ':''}${esc((p.sources||[]).join(', '))}</div></div>
@@ -501,6 +508,7 @@ function linkHtml(p,s){const ok=ytOk(p),nm=ytName(p),pl=PLN[platOf((p.sources||[
   ${run&&s.link==p.id?'<div class="lprog" role="status"><div id="lpst"></div><div class="pbar"><i id="lpbar"></i></div><div class="hint" id="lpeta" style="margin:0"></div></div>':''}
   ${statHtml(p,ok)}
   ${adHtml(p)}
+  ${schedHtml(p)}
   <label class="sw"><input type="checkbox" class="pubsw"${p.yt_privacy=='public'?' checked':''}><i></i><span>Публиковать для всех</span></label>
   <div class="hint">${p.yt_privacy=='public'?'Клипы сразу видны всем.':'Выключено: клипы грузятся приватными, ты проверяешь их сам.'}</div>
   <div class="res">${resHtml(s,p.id)}</div>
@@ -509,7 +517,18 @@ async function loadLinkClips(pid){const box=document.querySelector('.lcl[data-id
  try{const r=await post('/api/linkclips',{profile:pid});if(!box.isConnected)return;
   box.innerHTML=(r.clips||[]).map(c=>{const rt=Math.max(0,Math.min(10,+c.rating||0));
    return `<div class="clip"><div class="th"><video src="${esc('/clip/'+(c.rel||bn(c.file)).split('/').map(encodeURIComponent).join('/'))}" controls muted playsinline preload="metadata"></video><span class="badge ${rt>=8?'':rt>=5?'w':'l'}">${rt}/10</span></div>
-   <div class="ti">${esc(c.title||bn(c.file))}</div><div class="m">${fdate(c.when)}</div></div>`}).join('')||'<div class="hint">Пока клипов нет. Нажми «Сделать клип».</div>'}catch(e){}}
+   <div class="ti">${esc(c.title||bn(c.file))}</div><div class="m">${fdate(c.when)}</div>
+   ${c.yt?`<details class="cs" data-rel="${esc(c.rel||'')}"><summary>Статистика клипа</summary><div class="csb hint">Загружаю…</div></details>`:''}</div>`}).join('')||'<div class="hint">Пока клипов нет. Нажми «Сделать клип».</div>'}catch(e){}}
+async function loadClipStats(d,fresh){const box=d.querySelector('.csb'),pid=d.closest('.link-c').dataset.id,days=+(ls('klipper-stdays')||28);
+ box.className='csb hint';box.textContent='Загружаю…';
+ try{const r=await post('/api/yt/clipstats',{profile:pid,rel:d.dataset.rel,days,fresh:!!fresh});if(!box.isConnected)return;
+  if(r.error){box.textContent=r.error;return}
+  const t=(v,l)=>`<div class="tile"><b>${v}</b><span>${l}</span></div>`,per=days?'за '+STAT_D[days]:'за всё время',mx=Math.max(1,...r.daily);
+  box.className='csb';box.innerHTML=`<div class="tiles">${t(nf(r.views),'Просмотры '+per)}${t(nf(r.hours),'Часы просмотра')}${t(nf(r.likes),'Лайки')}${t(nf(r.comments),'Комментарии')}${t((r.subs_gain>=0?'+':'')+nf(r.subs_gain),'Подписчики с клипа')}${t(nf(r.total_views),'Просмотров всего')}</div>
+   ${r.daily.length?`<div class="spark" aria-label="Просмотры по дням">${r.daily.map(v=>`<i style="height:${Math.max(4,Math.round(v/mx*100))}%" title="${v}"></i>`).join('')}</div>`:''}
+   <div class="hint">Вышел ${fdate(r.published)}. Период — тот же, что выбран в статистике канала. <button class="link" data-m="csref">Обновить</button></div>`}
+ catch(e){if(box.isConnected)box.textContent='Не удалось загрузить статистику клипа'}}
+document.addEventListener('toggle',e=>{const d=e.target;if(d.classList&&d.classList.contains('cs')&&d.open)loadClipStats(d)},true);
 let apKey='';
 function apRender(s,force){s=s||window._s||{plan:[]};const L=PL().filter(p=>p.id!=wizPid),showW=!L.length||wizOpen;
  const sw=$('apsw');sw.setAttribute('aria-checked',watching);$('apt').textContent=watching?'Автопилот включён':'Автопилот выключен';$('apstat').textContent=apStatus(s);
@@ -529,12 +548,16 @@ function mini(title,html,okText,onOk){$('mini_t').textContent=title;$('mini_b').
 $('mini_ok').onclick=async()=>{if(window._miniOk&&(await window._miniOk())===false)return;$('mini').close()};$('mini_x').onclick=()=>$('mini').close();
 $('ltabs').addEventListener('click',e=>{const t=e.target.closest('.chip');if(t){selLink=t.dataset.id;apRender(window._s,true)}});
 $('ltabs').addEventListener('keydown',e=>{if(e.key=='Enter'||e.key==' '){const t=e.target.closest('.chip');if(t){e.preventDefault();t.click()}}});
-$('links').addEventListener('change',async e=>{if(e.target.id=='stdays'){ls('klipper-stdays',e.target.value);loadStats(e.target.closest('.link-c').dataset.id);return}
+$('links').addEventListener('change',async e=>{if(e.target.classList.contains('sch')){const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id);if(!p)return;
+  if(e.target.dataset.k=='times')p.publish_times=e.target.value.split(/[,; ]+/).map(x=>x.trim()).filter(x=>/^([01]?\d|2[0-3]):[0-5]\d$/.test(x)).map(x=>x.padStart(5,'0'));else p.max_clips=Math.max(0,Math.min(50,+e.target.value||0));
+  await saveAll();toast('Расписание сохранено','info');apRender(window._s,true);return}
+ if(e.target.id=='stdays'){ls('klipper-stdays',e.target.value);loadStats(e.target.closest('.link-c').dataset.id);return}
  if(e.target.classList.contains('adk')){const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id),a=p&&(p.ads||[])[+e.target.closest('.adi').dataset.i];
-  if(a){const k=e.target.dataset.k;a[k]=e.target.type=='number'?Math.max(0,+e.target.value||0):e.target.value;await saveAll();if(k=='mode')apRender(window._s,true);else toast('Сохранено','info')}return}
+  if(a){const k=e.target.dataset.k,v=e.target.value;if(k=='mode'){a.mode=v=='stop'?'stop':'over';a.loop=v=='loop';if(a.loop){a.at=0;a.until=0}}else a[k]=e.target.type=='number'?Math.max(0,+v||0):v;await saveAll();if(k=='mode')apRender(window._s,true);else toast('Сохранено','info')}return}
  if(!e.target.classList.contains('pubsw'))return;const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id);if(!p)return;
  p.yt_privacy=e.target.checked?'public':'private';apKey='';await saveAll();toast(e.target.checked?'Клипы будут публиковаться для всех':'Клипы будут грузиться приватными','info');apRender(window._s,true)});
-$('links').addEventListener('click',async e=>{const b=e.target.closest('button[data-m]');if(!b)return;const card=b.closest('.link-c'),pid=card.dataset.id,P=()=>PL().find(x=>x.id==pid)||{},p=P(),m=b.dataset.m;if(!p.id)return;
+$('links').addEventListener('click',async e=>{const b=e.target.closest('button[data-m]');if(!b)return;
+ if(b.dataset.m=='csref'){loadClipStats(b.closest('.cs'),true);return}const card=b.closest('.link-c'),pid=card.dataset.id,P=()=>PL().find(x=>x.id==pid)||{},p=P(),m=b.dataset.m;if(!p.id)return;
  const mn=card.querySelector('.mn');if(mn)mn.open=false;
  if(m=='ytc'){await saveAll();ytStart(p.id)}
  else if(m=='make'){const src=(p.sources||[])[0];if(!src){fail('У связки нет канала стримера');return}

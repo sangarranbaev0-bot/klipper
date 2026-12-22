@@ -136,6 +136,33 @@ def yt_stats(name="", days=28, build=None):
             "views": int(v), "hours": round(m / 60, 1), "likes": int(lk), "comments": int(cm), "subs_gain": int(g - lost)}
 
 
+def yt_clip_stats(name, vid, days=0, build=None):
+    """Статистика одного ролика: всего и за days дней (0 — с выхода), плюс просмотры по дням."""
+    if build is None:
+        from googleapiclient.discovery import build
+    if not yt_stats_ok(name):
+        raise PermissionError("Подключи YouTube заново: в программе появилось разрешение на статистику")
+    cred = _creds("", name, login=False)
+    items = build("youtube", "v3", credentials=cred).videos().list(part="statistics,snippet", id=vid).execute().get("items")
+    if not items:
+        raise LookupError("Ролик не найден на YouTube: возможно, он удалён")
+    it = items[0]
+    pub = dt.date.fromisoformat(it["snippet"]["publishedAt"][:10])
+    end = dt.date.today()
+    start = max(pub, end - dt.timedelta(days=days)) if days else pub
+    r = build("youtubeAnalytics", "v2", credentials=cred).reports().query(
+        ids="channel==MINE", startDate=start.isoformat(), endDate=end.isoformat(), dimensions="day", sort="day",
+        filters="video==" + vid, metrics="views,estimatedMinutesWatched,likes,comments,subscribersGained").execute()
+    rows = r.get("rows") or []
+    tot = [sum(float(x[i] or 0) for x in rows) for i in range(1, 6)]
+    st = it.get("statistics", {})
+    return {"days": days, "title": it["snippet"].get("title", ""), "published": pub.isoformat(), "vid": vid,
+            "total_views": int(st.get("viewCount", 0)), "total_likes": int(st.get("likeCount", 0)),
+            "total_comments": int(st.get("commentCount", 0)),
+            "views": int(tot[0]), "hours": round(tot[1] / 60, 1), "likes": int(tot[2]), "comments": int(tot[3]),
+            "subs_gain": int(tot[4]), "daily": [int(float(x[1] or 0)) for x in rows][-60:]}
+
+
 def yt_connect(secrets_file="", name=""):
     """Открывает браузер Google: выбери нужный канал. Возвращает его название, дальше загрузки идут без вопросов."""
     from googleapiclient.discovery import build
@@ -220,8 +247,8 @@ def publish_one(cfg, item):
         if not google_client_path(cfg.get("yt_secrets", "")):
             raise RuntimeError("Нет файла доступа Google для YouTube")
         tags = [t.strip() for t in cfg.get("yt_tags", "").split(",") if t.strip()]
-        yt_upload(cfg.get("yt_secrets", ""), item["file"], item.get("caption") or cfg.get("yt_title", "Клип"),
-                  cfg.get("yt_desc", ""), tags, cfg.get("yt_privacy", "private"), name)
+        return yt_upload(cfg.get("yt_secrets", ""), item["file"], item.get("caption") or cfg.get("yt_title", "Клип"),
+                         cfg.get("yt_desc", ""), tags, cfg.get("yt_privacy", "private"), name)
     else:
         raise ValueError("неизвестная цель: " + item["target"])
 

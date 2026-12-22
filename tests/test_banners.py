@@ -70,3 +70,11 @@ def test_background_removed(src, tmp_path):
         corner = px(c, 2, 30, 700)                       # угол баннера, на нём зелёный фон
         assert (corner[2] > 200) == hidden and (corner[1] > 200) == (not hidden), (bg, corner)
         assert px(c, 2, 540, 960)[0] > 200               # красный квадрат остался
+
+
+def test_loop_banner_repeats_until_end(src, tmp_path):
+    c = tmp_path / "c.mp4"; shutil.copy(src / "clip.mp4", c)
+    extras.apply_banners(str(c), [{"file": str(src / "ban.mp4"), "mode": "over", "loop": True, "size": 50, "pos": "center"}])
+    assert abs(core.duration(str(c)) - 10) < .3
+    for t in (1, 4, 7, 9):                                # баннер (3 с) повторяется на всей длине
+        assert px(c, t, 540, 960)[0] > 200, t
