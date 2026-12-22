@@ -128,26 +128,37 @@ class Watcher(threading.Thread):
                     continue
                 clips = []
             st["seen"][ch].append(vid)
-            found.append(clips)
+            found.append((ch, clips))
         with PLAN_LOCK:  # свежий план, чтобы не затереть то, что пользователь поправил, пока шла нарезка
             fresh = load()
             fresh["seen"], fresh["live"], fresh["fails"] = st["seen"], st["live"], st.get("fails", {})
-            for clips in found:
-                self.enqueue(cfg, fresh, clips)
+            for ch, clips in found:
+                self.enqueue(cfg, fresh, clips, ch)
             save(fresh)
         self.publish_due(cfg)
 
-    def enqueue(self, cfg, st, clips):
-        targets = [t for t, on in (("telegram", cfg.get("tg_auto")), ("youtube", cfg.get("yt_auto"))) if on]
-        if not targets or not clips:
-            return
-        taken = {p["when"] for p in st["plan"]}
-        times = cfg.get("publish_times") or []
-        slots = publish.plan_slots(len(clips), times, taken) if times else [dt.datetime.now().isoformat()] * len(clips)
-        for c, when in zip(clips, slots):  # лучшие клипы первыми, в ближайшие слоты
-            for t in targets:
-                st["plan"].append({"file": c["file"], "target": t, "when": when, "done": False, "id": uuid.uuid4().hex[:10],
-                                   "caption": cfg.get("caption", "")})
+    def enqueue(self, cfg, st, clips, source=""):
+        """Клипы источника идут только в профили, которым он назначен. Если профили заведены, а источник ни к одному не привязан, ничего не публикуется."""
+        if cfg.get("profiles"):
+            profs = publish.profiles_for(cfg, source)
+            if clips and not profs:
+                self.log(f"Автонарезка: источник {source} не привязан к профилю публикации, клипы не опубликованы")
+        else:
+            profs = [dict(cfg, id=None)]  # профилей нет: общие настройки, как раньше
+        for p in profs:
+            targets = [t for t, on in (("telegram", p.get("tg_auto")), ("youtube", p.get("yt_auto"))) if on]
+            if not targets or not clips:
+                continue
+            taken = {q["when"] for q in st["plan"] if q.get("profile") == p["id"]}
+            times = p.get("publish_times") or []
+            slots = publish.plan_slots(len(clips), times, taken) if times else [dt.datetime.now().isoformat()] * len(clips)
+            for c, when in zip(clips, slots):  # лучшие клипы первыми, в ближайшие слоты
+                for t in targets:
+                    item = {"file": c["file"], "target": t, "when": when, "done": False, "id": uuid.uuid4().hex[:10],
+                            "caption": p.get("caption", "")}
+                    if p["id"]:
+                        item["profile"] = p["id"]
+                    st["plan"].append(item)
 
     def publish_due(self, cfg):
         """Публикует созданное по расписанию. Сеть работает без замка, результат записывается по id."""

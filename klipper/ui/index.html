@@ -50,6 +50,7 @@ body.simple #source{font-size:16px;padding:14px}
   <div class="hint" id="pickhint"></div>
   <div id="simple">
    <label>Куда</label><div class="seg" id="seg"><b data-t="shorts" class="on">Shorts / Reels / TikTok</b><b data-t="telegram">Telegram</b></div>
+   <div id="profw" style="display:none"><label>Профиль публикации (канал)</label><select id="prof"></select></div>
    <label>Сколько клипов: <span id="s_cn">5</span></label><input id="s_clips" type="range" min="1" max="10" value="5">
    <label class="chk"><input id="s_subs" type="checkbox"> Субтитры</label>
   </div>
@@ -144,8 +145,32 @@ function extra(k){
   <button id="upd" class="sec full">Проверить обновления</button><div class="hint" id="uhint"></div>
   <button id="rep" class="sec full">Собрать отчёт для поддержки (без токенов)</button><div class="hint" id="rhint"></div>
   <h3>История запусков</h3><div id="hist" class="plan"></div><button class="sec sm" id="hclr" style="margin-top:6px">Очистить историю</button>`;
- if(k=='Публикация')return `<button id="tgc" class="sec full">Найти id чата по токену (сначала нажми «Старт» в своём боте)</button><div class="hint">Токены хранятся только у тебя на компьютере.</div>`;
+ if(k=='Публикация')return `<h3>Профили публикации (по одному на канал)</h3><div class="hint">Клипы источника, записанного в профиле, уходят только в его каналы. Если профили есть, а источник ни в одном не записан, автонарезка ничего не публикует. Общие поля ниже работают, только когда профилей нет.</div>
+  <select id="prsel"></select><div class="row"><button class="sec sm" id="pradd" style="margin-top:6px">Добавить профиль</button><button class="sec sm" id="prdel" style="margin-top:6px">Удалить профиль</button></div><div id="prbox"></div><h3>Общие настройки (без профилей)</h3>`+`<button id="tgc" class="sec full">Найти id чата по токену (сначала нажми «Старт» в своём боте)</button><div class="hint">Токены хранятся только у тебя на компьютере.</div>`;
  return ''}
+
+const PF=[['name','Название профиля (например «Стример А, основной канал»)','t'],['sources','Источники, по одному в строке (twitch.tv/имя, youtube.com/@канал). Клипы только оттуда','r'],
+ ['tg_token','Telegram: токен бота','t'],['tg_chat','Telegram: id чата','t'],['tg_auto','Сами слать в Telegram','b'],['tg_as_file','Слать файлом без сжатия','b'],
+ ['yt_secrets','YouTube: путь к client_secret.json','t'],['yt_auto','Сами выкладывать на YouTube','b'],
+ ['yt_privacy','Кто увидит','s',[['private','Только я'],['unlisted','По ссылке'],['public','Все']]],
+ ['yt_title','Название, если нет подписи','t'],['yt_desc','Описание','t'],['yt_tags','Теги (через запятую)','t'],['caption','Подпись к клипу','t'],
+ ['publish_times','Время публикаций (через запятую, например 12:00, 18:00)','l']];
+const PL=()=>(last.profiles=last.profiles||[]);
+function prSel(keep){const L=PL(),v=keep||$('prsel').value;$('prsel').innerHTML=L.map(p=>`<option value="${esc(p.id)}">${esc(p.name||'Без названия')}</option>`).join('');
+ if(L.some(p=>p.id==v))$('prsel').value=v;prDraw();
+ const w=$('profw');if(w){const o=$('prof').value;w.style.display=L.length?'block':'none';
+  $('prof').innerHTML=L.map(p=>`<option value="${esc(p.id)}">${esc(p.name||'Без названия')}</option>`).join('');if(L.some(p=>p.id==o))$('prof').value=o}}
+function prDraw(){const p=PL().find(x=>x.id==$('prsel').value),b=$('prbox');if(!p){b.innerHTML='<div class="hint">Профилей нет: работают общие настройки ниже.</div>';return}
+ b.innerHTML=PF.map(f=>{const id='pf_'+f[0],t=f[2];
+  if(t=='b')return `<label class="chk"><input id="${id}" type="checkbox"${p[f[0]]?' checked':''}> ${f[1]}</label>`;
+  const v=t=='r'||t=='l'?(p[f[0]]||[]).join(t=='r'?'\n':', '):(p[f[0]]??'');
+  const c=t=='s'?`<select id="${id}">${f[3].map(o=>`<option value="${o[0]}"${p[f[0]]==o[0]?' selected':''}>${o[1]}</option>`).join('')}</select>`:
+   t=='r'?`<textarea id="${id}">${esc(v)}</textarea>`:`<input id="${id}" value="${esc(v)}">`;
+  return `<label>${f[1]}</label>${c}`}).join('')+`<div class="row"><button class="sec sm" id="prtg" style="margin-top:6px">Найти id чата по токену</button><button class="sec sm" id="pryt" style="margin-top:6px">Войти в YouTube этого канала</button></div><div class="hint">Для YouTube откроется браузер Google: выбери нужный канал. У каждого профиля свой вход.</div>`;
+ PF.forEach(f=>{const e=$('pf_'+f[0]),t=f[2];e.oninput=e.onchange=()=>{p[f[0]]=t=='b'?e.checked:t=='r'?e.value.split('\n').map(x=>x.trim()).filter(Boolean):t=='l'?e.value.split(',').map(x=>x.trim()).filter(Boolean):e.value;
+  if(f[0]=='name'){const o=[...$('prsel').options].find(x=>x.value==p.id);if(o)o.textContent=p.name||'Без названия'}}});
+ $('prtg').onclick=async()=>{await post('/api/settings',{settings:read()});const r=await post('/api/tg/connect',{token:$('pf_tg_token').value.trim(),profile:p.id});if(r.error)$('err').textContent=r.error;else{$('pf_tg_chat').value=p.tg_chat=r.chat;$('err').textContent=''}};
+ $('pryt').onclick=async()=>{await post('/api/settings',{settings:read()});const r=await post('/api/yt/connect',{profile:p.id});$('err').textContent=r.error||'Открой браузер Google и выбери канал'};}
 let last={};
 function val(f,v){const e=$('f_'+f[0]),t=f[2];
  if(t=='b')e.checked=!!v;else if(t=='c')e.value=(v||[]).join(', ');else if(t=='r')e.value=(v||[]).join('\n');else if(t=='l')e.value=(v||[]).join(', ');else e.value=v??''}
@@ -192,13 +217,16 @@ function bind(){bindPick();
  $('panes').addEventListener('change',()=>{if(PV.has(cur)){clearTimeout(pvT);pvT=setTimeout(pvGo,300)}});
  document.querySelectorAll('#tabs b').forEach(b=>b.addEventListener('click',pvShow));
  on('watch',async()=>{await post('/api/watch',{on:!watching,settings:read()})});
+ on('pradd',()=>{const id=Math.random().toString(36).slice(2,10);PL().push({id,name:'Новый профиль',sources:[],yt_privacy:'private',publish_times:[]});prSel(id)});
+ on('prdel',()=>{const L=PL(),i=L.findIndex(p=>p.id==$('prsel').value);if(i>=0&&confirm('Удалить профиль «'+(L[i].name||'')+'»?')){L.splice(i,1);prSel()}});
+ $('prsel').onchange=prDraw;
  on('tgc',async()=>{const r=await post('/api/tg/connect',{token:$('f_tg_token').value.trim()});if(r.error)$('err').textContent=r.error;else{$('f_tg_chat').value=r.chat;$('err').textContent=''}})}
 let pr={},watching=false;
 $('go').onclick=async()=>{const src=$('source').value.trim();if(!src){$('err').textContent='Укажи ссылку или файл';return}
  const r=await post('/api/start',{source:src,settings:read()});$('err').textContent=r.error||'';shown='';$('clips').innerHTML=''};
 $('stop').onclick=()=>post('/api/cancel');$('open').onclick=()=>post('/api/open');
 const fmt=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
-async function send(file,target){const r=await post('/api/publish',{file,target,caption:$('f_caption').value});$('err').textContent=r.error||'';if(!r.error)$('log').textContent+='\nОтправлено: '+file.split(/[\\/]/).pop()+' → '+target}
+async function send(file,target){const r=await post('/api/publish',{file,target,caption:$('f_caption').value,profile:$('prof').value});$('err').textContent=r.error||'';if(!r.error)$('log').textContent+='\nОтправлено: '+file.split(/[\\/]/).pop()+' → '+target}
 let dest='shorts';
 function card(c){const n=c.file.split(/[\\/]/).pop(),cl=c.rating>=8?'':c.rating>=5?'w':'l';
  return `<div class="clip"><video src="/clip/${encodeURIComponent(n)}" controls preload="metadata"></video><span class="badge ${cl}">${c.rating}/10 · ${c.label}</span>
@@ -211,7 +239,7 @@ function updUi(u){const b=$('updb');if(!b)return;const i=u.info;
  else b.style.display='none'}
 async function tick(){try{const s=await (await api('/api/state')).json();updUi(s.update);
  pr=s.presets;watching=s.watching;
- if(!inited){mk();fill(s.settings);bind();inited=true}
+ if(!inited){mk();fill(s.settings);bind();prSel();inited=true}
  {const ks=Object.keys(pr).join('\n');if(ks!==window._pks){window._pks=ks;const v=$('pset').value;$('pset').innerHTML=Object.keys(pr).map(k=>`<option>${esc(k)}</option>`).join('');if(v)$('pset').value=v}};
  const fs=$('fstyle');if(fs&&!fs.options.length)fs.innerHTML=Object.entries(s.styles).map(([k,v])=>`<option value="${k}">${v}</option>`).join('');
  const w=$('watch');if(w){w.textContent=watching?'Выключить автонарезку':'Включить автонарезку';w.className='full '+(watching?'sec':'')}

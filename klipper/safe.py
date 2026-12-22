@@ -1,5 +1,6 @@
 """Защитные мелочи: запись файлов настроек, проверка настроек из API, вычистка токенов из текста."""
 import json
+import secrets
 import os
 import re
 import tempfile
@@ -42,6 +43,33 @@ def _rect(v):
     return r
 
 
+PSTR = ("name", "tg_token", "tg_chat", "yt_secrets", "yt_title", "yt_desc", "yt_tags", "caption")
+TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+
+
+def clean_profiles(v):
+    """Профили публикации: известные поля, свой id, не больше 30."""
+    out, seen = [], set()
+    for p in list(v)[:30]:
+        if not isinstance(p, dict):
+            continue
+        pid = re.sub(r"[^a-z0-9]", "", str(p.get("id", "")).lower())[:16] or secrets.token_hex(4)
+        if pid in seen:
+            continue
+        seen.add(pid)
+        q = {"id": pid}
+        for k in PSTR:
+            q[k] = str(p.get(k, ""))[:500]
+        q["yt_privacy"] = p.get("yt_privacy") if p.get("yt_privacy") in ("private", "unlisted", "public") else "private"
+        for k in ("tg_auto", "yt_auto", "tg_as_file"):
+            q[k] = bool(p.get(k))
+        for k, ok in (("sources", lambda x: True), ("publish_times", TIME.fullmatch)):
+            lst = p.get(k) if isinstance(p.get(k), list) else []
+            q[k] = [str(x).strip()[:300] for x in lst if str(x).strip() and ok(str(x).strip())][:50]
+        out.append(q)
+    return out
+
+
 def clean_settings(src, defaults):
     """Оставляет только известные ключи нужного типа. Значения, которые попадут в ffmpeg, проверяются строго."""
     out = {}
@@ -54,6 +82,8 @@ def clean_settings(src, defaults):
                 if not HEX.fullmatch(str(v)):
                     continue
                 v = str(v)
+            elif k == "profiles":
+                v = clean_profiles(v)
             elif k == "facecam":
                 v = _rect(v) if v else v
             elif k == "blur_areas":

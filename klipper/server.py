@@ -56,7 +56,12 @@ def merge_settings(new):
     for k in SECRETS:
         if new.get(k) == "***":
             del new[k]
-    return {**load_settings(), **new}
+    cur = load_settings()
+    old = {p["id"]: p.get("tg_token", "") for p in cur.get("profiles", [])}
+    for p in new.get("profiles", []):
+        if p.get("tg_token") == "***":
+            p["tg_token"] = old.get(p["id"], "")
+    return {**cur, **new}
 
 
 def load_settings():
@@ -67,6 +72,17 @@ def load_settings():
     for k in SECRETS:
         if not d.get(k):
             d[k] = safe.secret_get(k)
+    for p in d.get("profiles", []):
+        if not p.get("tg_token"):
+            p["tg_token"] = safe.secret_get("tg_token:" + p["id"])
+    return d
+
+
+def public_settings():
+    """Настройки для страницы: секреты заменены на «***»."""
+    d = load_settings()
+    d.update({k: "***" for k in SECRETS if d.get(k)})
+    d["profiles"] = [dict(p, tg_token="***" if p.get("tg_token") else "") for p in d.get("profiles", [])]
     return d
 
 
@@ -75,6 +91,10 @@ def save_settings(cfg):
     for k in SECRETS:
         if out.get(k) and safe.secret_set(k, out[k]):
             out[k] = ""  # в файл секрет не пишем, он в хранилище ключей
+    out["profiles"] = [dict(p) for p in out.get("profiles", [])]
+    for p in out["profiles"]:
+        if p.get("tg_token") and safe.secret_set("tg_token:" + p["id"], p["tg_token"]):
+            p["tg_token"] = ""
     safe.write_json(SETTINGS, out)
 
 
@@ -258,6 +278,8 @@ def make_report():
     out = OUT_DIR() / f"klipper_report_{time.strftime('%Y%m%d_%H%M%S')}.zip"
     out.parent.mkdir(parents=True, exist_ok=True)
     cfg = {k: v for k, v in load_settings().items() if not any(x in k for x in ("token", "secret", "tg_chat"))}
+    cfg["profiles"] = [{k: v for k, v in p.items() if k in ("id", "name", "sources", "tg_auto", "yt_auto")}
+                       for p in cfg.get("profiles", [])]  # без токенов, чатов и путей к ключам
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         if LOG.exists():
             z.writestr("log.txt", safe.redact(LOG.read_text("utf8", "replace")))
@@ -354,7 +376,7 @@ class H(BaseHTTPRequestHandler):
             self.end_headers()
             return self.wfile.write(page)
         if path == "/api/state":
-            return self.send_json({**job, "settings": {**load_settings(), **{k: "***" for k in SECRETS if load_settings().get(k)}}, "out_dir": str(OUT),
+            return self.send_json({**job, "settings": public_settings(), "out_dir": str(OUT),
                                    "watching": bool(watch["w"]), "presets": presets(),
                                    "plan": watcher.load().get("plan", []), "styles": filler.STYLES,
                                    "queue": len(queue), "update": UPD, "model": MODEL, "history": read_history()})
@@ -510,18 +532,36 @@ class H(BaseHTTPRequestHandler):
             f = filler.generate(body["style"], str(out / f"{body['style']}_{int(time.time())}.mp4"),
                                 int(body.get("seconds", 45)))
             return self.send_json({"file": f})
+        if self.path == "/api/settings":
+            save_settings(merge_settings(body.get("settings", {})))
+            return self.send_json({"ok": True})
         if self.path == "/api/tg/connect":
             tok = body.get("token", "")
             if tok in ("", "***"):  # поле показывает звёздочки: берём сохранённый токен
-                tok = load_settings().get("tg_token", "")
+                cfg = load_settings()
+                tok = publish.find_profile(cfg, body["profile"]).get("tg_token", "") if body.get("profile") else cfg.get("tg_token", "")
             return self.send_json({"chat": publish.tg_connect(tok)})
+        if self.path == "/api/yt/connect":
+            cfg = load_settings()
+            p = publish.find_profile(cfg, body["profile"]) if body.get("profile") else dict(cfg, id="", name="общий")
+            if not p.get("yt_secrets"):
+                raise ValueError("Сначала укажи путь к client_secret.json")
+
+            def auth():
+                try:
+                    publish.yt_connect(p["yt_secrets"], p["id"])
+                    log_line(f"YouTube подключён: {p.get('name') or 'профиль'}")
+                except Exception as e:
+                    log_line("YouTube не подключён: " + safe.redact(e))
+            threading.Thread(target=auth, daemon=True).start()
+            return self.send_json({"ok": True})
         if self.path == "/api/publish":
             f = Path(body["file"]).resolve()
             known = {str(Path(c["file"]).resolve()) for c in job["clips"] if c.get("file")}
             if f.suffix.lower() != ".mp4" or str(f) not in known or not f.is_relative_to(OUT_DIR().resolve()):
                 raise ValueError("Можно отправлять только клипы из текущей нарезки")
             publish.publish_one(load_settings(), {"target": body["target"], "file": body["file"],
-                                                   "caption": body.get("caption", "")})
+                                                   "caption": body.get("caption", ""), "profile": body.get("profile", "")})
             return self.send_json({"ok": True})
         if self.path == "/api/open":
             d = Path(load_settings().get("out_dir") or OUT)

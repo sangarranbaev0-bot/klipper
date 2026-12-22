@@ -189,3 +189,82 @@ def test_token_goes_to_keychain_not_file(monkeypatch):
     server.save_settings({**server.core.DEFAULTS, "tg_token": "TOP-SECRET-1"})
     assert "TOP-SECRET-1" not in server.SETTINGS.read_text("utf8")
     assert server.load_settings()["tg_token"] == "TOP-SECRET-1"
+
+
+# ---- профили публикации ----
+def _prof(i, src, **kw):
+    return {"id": i, "name": i, "sources": src, "tg_token": "t" + i, "tg_chat": "c" + i, "tg_auto": True,
+            "yt_secrets": "/x/" + i + ".json", "yt_auto": True, **kw}
+
+
+def test_clips_go_only_to_profile_of_their_source():
+    from klipper import watcher, publish
+    w = watcher.Watcher(lambda: {}, None, lambda m: None)
+    cfg = {"profiles": [_prof("a", ["twitch.tv/Alpha"]), _prof("b", ["https://www.twitch.tv/beta/"])]}
+    st = {"plan": []}
+    w.enqueue(cfg, st, [{"file": "1.mp4"}], "https://twitch.tv/alpha")
+    assert {p["profile"] for p in st["plan"]} == {"a"}
+    assert {p["target"] for p in st["plan"]} == {"telegram", "youtube"}
+    w.enqueue(cfg, st, [{"file": "2.mp4"}], "twitch.tv/BETA")
+    assert [p["profile"] for p in st["plan"] if p["file"] == "2.mp4"] == ["b", "b"]
+
+
+def test_unassigned_source_is_not_published():
+    from klipper import watcher
+    logs = []
+    w = watcher.Watcher(lambda: {}, None, logs.append)
+    st = {"plan": []}
+    w.enqueue({"profiles": [_prof("a", ["twitch.tv/alpha"])], "tg_auto": True, "tg_token": "G", "tg_chat": "G"},
+              st, [{"file": "1.mp4"}], "twitch.tv/other")
+    assert st["plan"] == [] and "не привязан" in logs[0]
+
+
+def test_without_profiles_old_global_settings_work():
+    from klipper import watcher
+    w = watcher.Watcher(lambda: {}, None, lambda m: None)
+    st = {"plan": []}
+    w.enqueue({"tg_auto": True, "publish_times": []}, st, [{"file": "1.mp4"}], "twitch.tv/any")
+    assert len(st["plan"]) == 1 and "profile" not in st["plan"][0]
+
+
+def test_publish_uses_only_profile_credentials(monkeypatch):
+    from klipper import publish
+    sent = []
+    monkeypatch.setattr(publish, "tg_send", lambda *a: sent.append(a))
+    cfg = {"tg_token": "GLOBAL", "tg_chat": "GLOBALCHAT", "profiles": [_prof("a", []), _prof("empty", [], tg_token="")]}
+    publish.publish_one(cfg, {"target": "telegram", "file": "f", "profile": "a"})
+    assert sent[0][:2] == ("ta", "ca")
+    with pytest.raises(RuntimeError):  # у профиля нет токена: общий не подставляется
+        publish.publish_one(cfg, {"target": "telegram", "file": "f", "profile": "empty"})
+    with pytest.raises(ValueError):
+        publish.publish_one(cfg, {"target": "telegram", "file": "f", "profile": "nope"})
+
+
+def test_youtube_token_file_is_per_profile(monkeypatch, tmp_path):
+    from klipper import publish
+    import sys, types
+    for m in ("googleapiclient", "googleapiclient.discovery", "googleapiclient.http"):
+        monkeypatch.setitem(sys.modules, m, types.SimpleNamespace(build=None, MediaFileUpload=None))
+    seen = []
+    monkeypatch.setattr(publish, "_creds", lambda sf, name="": seen.append(name) or (_ for _ in ()).throw(KeyError))
+    cfg = {"profiles": [_prof("a", [], yt_secrets=str(tmp_path / "s.json")), _prof("b", [], yt_secrets=str(tmp_path / "s.json"))]}
+    for pid in ("a", "b"):
+        with pytest.raises(Exception):
+            publish.publish_one(cfg, {"target": "youtube", "file": "f", "profile": pid})
+    assert seen == ["a", "b"]
+
+
+def test_profiles_are_cleaned_and_secrets_hidden(monkeypatch):
+    store = {}
+    monkeypatch.setattr(server.safe, "secret_set", lambda k, v: store.__setitem__(k, v) or True)
+    monkeypatch.setattr(server.safe, "secret_get", lambda k: store.get(k, ""))
+    cfg = server.merge_settings({"profiles": [{"id": "A b!", "name": "x" * 900, "tg_token": "SECRET-A", "evil": 1,
+                                               "yt_privacy": "bad", "publish_times": ["12:00", "99:99", "x"], "sources": ["twitch.tv/a"]}]})
+    p = cfg["profiles"][0]
+    assert p["id"] == "ab" and len(p["name"]) == 500 and "evil" not in p and p["yt_privacy"] == "private" and p["publish_times"] == ["12:00"]
+    server.save_settings(cfg)
+    assert "SECRET-A" not in server.SETTINGS.read_text("utf8")
+    assert server.load_settings()["profiles"][0]["tg_token"] == "SECRET-A"
+    assert server.public_settings()["profiles"][0]["tg_token"] == "***"
+    again = server.merge_settings({"profiles": [{"id": "ab", "tg_token": "***", "name": "новое"}]})  # страница вернула звёздочки
+    assert again["profiles"][0]["tg_token"] == "SECRET-A"
