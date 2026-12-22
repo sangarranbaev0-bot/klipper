@@ -185,6 +185,7 @@ dialog::backdrop{background:#000a}
   <div class="r2"><div><label>Клипов</label><input class="q" data-k="clips" type="number" min="1" max="50"></div><div><label>Длина, сек</label><div class="r2"><input class="q" data-k="len_min" type="number" min="3" max="170" aria-label="От"><input class="q" data-k="len_max" type="number" min="5" max="180" aria-label="До"></div></div></div>
   <label class="chk"><input class="q" data-k="skip_casino" type="checkbox"> Без казино</label>
   <label class="chk"><input class="q" data-k="no_repeat" type="checkbox"> Не повторять моменты</label>
+  <label class="chk"><input class="q" data-k="ai_pick" type="checkbox"> ИИ выбирает моменты (Ollama)</label>
   <h4>Что искать</h4><div id="q_find"></div>
   <h4>Оформление</h4>
   <label class="chk"><input class="q" data-k="subtitles" type="checkbox"> Субтитры</label>
@@ -272,7 +273,7 @@ const TABS={
  ['use_chat','Учитывать чат Twitch (ссылка twitch.tv/videos/…)','b'],['chat_file','Или файл чата JSON (TwitchDownloader)','t'],
  ['twitch_hash','Хеш запроса чата Twitch (если чат перестал грузиться)','t'],['skip_intro','Режим папки: не брать заставки и «Ранее в сериале»','b'],
  ['find_shots','Искать выстрелы, 0–10','n'],['find_laugh','Искать смех, 0–10','n'],['find_scream','Искать крики, 0–10','n'],['find_hit','Искать удары, 0–10','n'],['find_loud','Громкость, 0–10','n'],['find_wow','Восклицания («ого», «вау»), 0–10','n'],['chat_weight','Вес чата 0–1','n'],['audio_weight','Вес звука 0–1','n'],
- ['skip_casino','Без казино, рулетки, ставок','b'],
+ ['skip_casino','Без казино, рулетки, ставок','b'],['ai_pick','ИИ выбирает лучшие моменты (нужна запущенная Ollama)','b'],['ollama_model','Модель Ollama','t'],
  ['extend_start','Начинать клип раньше, если мысль началась до пика','b'],['hook_score','Оценивать «зацепку» в начале клипа','b']],
 'Оформление':[
  ['layout','Кадр','s',[['center','По центру'],['face','Лицо крупно'],['facecam','Вебка сверху + игра'],['filler','Вебка + игра + залипалка'],['blur','Всё видео на размытом фоне'],['movie','Фильм/сериал: на размытом фоне + номер части']]],
@@ -762,7 +763,7 @@ function linkProg(s){const a=$('lpst');if(!a)return;a.textContent=stageText(s);$
 function stageUi(s){const li=$('stages').children,fin=!s.running&&!s.error&&s.clips.length>0,ix=s.running?stageIdx(s):-1;
  [...li].forEach((e,i)=>{e.classList.toggle('done',fin||i<ix);e.classList.toggle('active',i==ix);if(i==ix)e.setAttribute('aria-current','step');else e.removeAttribute('aria-current')});
  if(s.running){if(!t0)t0=Date.now();const p=s.progress,e=(Date.now()-t0)/1000;
-  $('eta').textContent=p>.05?'Осталось примерно '+(p>.98?'меньше минуты':Math.ceil(e*(1-p)/p/60)+' мин'):'Оцениваю время…'}else{t0=0;$('eta').textContent=''}}
+  const l=((s.log||[]).slice(-1)[0]||'');$('eta').textContent=p>.05?'Осталось примерно '+(p>.98?'меньше минуты':Math.ceil(e*(1-p)/p/60)+' мин'):'Идёт подготовка, прошло '+Math.max(1,Math.round(e/60))+' мин'+(l?': '+l:'')}else{t0=0;$('eta').textContent=''}}
 function modelUi(m){const b=$('mdl');if(!b||!m)return;const h=$('mhint');
  if(m.state=='download'){b.disabled=true;h.textContent='Скачиваю модель '+(m.pct||0)+'%…'}
  else{b.disabled=false;if(m.state=='ready')h.textContent='Модель скачана';else if(m.state=='error')h.textContent='Ошибка: '+(m.err||'')}}

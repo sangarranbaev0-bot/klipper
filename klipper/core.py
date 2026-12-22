@@ -92,7 +92,7 @@ DEFAULTS = {
     "extend_start": True,   # начало клипа сдвигается к началу фразы, если оно с середины мысли
     "hook_score": True,     # бонус моментам с сильным первым отрезком
     "export_srt": False,    # .srt рядом с клипом
-    "ai_text": False, "ollama_url": "http://127.0.0.1:11434", "ollama_model": "qwen2.5:3b",  # улучшение заголовка локальной Ollama
+    "ai_text": False, "ai_pick": True, "ollama_url": "http://127.0.0.1:11434", "ollama_model": "qwen2.5:3b",  # улучшение заголовка локальной Ollama
 }
 SUB_STYLES = ["classic", "yellow", "karaoke", "box", "neon", "minimal"]
 SUB_STYLE_NAMES = {"classic": "Классика", "yellow": "Жёлтый", "karaoke": "Караоке", "box": "Подложка",
@@ -1004,8 +1004,12 @@ def download(url, folder, progress=None):
     from yt_dlp import YoutubeDL
 
     def hook(d):
-        if progress and d.get("status") == "downloading" and d.get("total_bytes"):
-            progress(d["downloaded_bytes"] / d["total_bytes"])
+        if progress and d.get("status") == "downloading":
+            t = d.get("total_bytes") or d.get("total_bytes_estimate")
+            if t:
+                progress(min(1.0, d["downloaded_bytes"] / t))
+            elif d.get("fragment_count"):  # Twitch/HLS: размер заранее неизвестен
+                progress((d.get("fragment_index") or 0) / d["fragment_count"])
 
     opts = {"format": "bv*[height<=1080]+ba/b[height<=1080]/b", "merge_output_format": "mp4",
             "outtmpl": os.path.join(folder, "%(id)s.%(ext)s"), "ffmpeg_location": ffmpeg_exe(),
@@ -1063,6 +1067,24 @@ def _patch_meta(path, **kw):
         write_json(path, d)
     except (OSError, ValueError):
         pass
+
+
+def _ai_rerank(cand, source, cfg, dur, log, cancel):
+    """ИИ (локальная Ollama) читает речь вокруг каждого кандидата и переставляет их: 60% оценка ИИ, 40% звук."""
+    top = max((m["score"] for m in cand), default=0) or 1
+    for i, m in enumerate(cand, 1):
+        if cancel and cancel.is_set():
+            raise InterruptedError
+        log(f"ИИ читает момент {i}/{len(cand)}…")
+        try:
+            raw = transcribe_clip(source, max(0.0, m["start"]), min(dur, m["end"]), cfg)
+            m["ai"] = extras.ai_rate(" ".join(w for w, _, _ in raw), cfg)
+        except Exception:
+            m["ai"] = None
+    if not any(m.get("ai") for m in cand):
+        log("ИИ не смог оценить моменты: оставляю выбор по звуку")
+        return
+    cand.sort(key=lambda m: -(0.6 * (m["ai"] or 5) / 10 + 0.4 * m["score"] / top))
 
 
 def _hook_bonus(cand, rms, source, cfg, off, dur, texts):
@@ -1188,8 +1210,14 @@ def run(source, out_dir, cfg, log, progress, cancel):
         want = cfg["clips"]
         if cfg["no_repeat"] and os.path.exists(_used_path(out_dir, name)):
             used = json.load(open(_used_path(out_dir, name)))
-        pool = {**cfg, "clips": want * 3 if cfg["skip_casino"] else want * 2 if cfg["hook_score"] else want}
+        ai = cfg["ai_pick"] and extras.ollama_ready(cfg)
+        if cfg["ai_pick"] and not ai:
+            log("Ollama не запущена: выбираю моменты по звуку и чату (запусти Ollama, чтобы их выбирал ИИ)")
+        mult = max(want * 3 if cfg["skip_casino"] else want * 2 if cfg["hook_score"] else want, want * 3 if ai else 0)
+        pool = {**cfg, "clips": mult}
         cand = pick_moments(score, pool, hits, used)
+        if ai and len(cand) > 1:
+            _ai_rerank(cand, source, cfg, dur, log, cancel)
         if cfg["hook_score"] and len(cand) > 1:
             _hook_bonus(cand, rms, source, cfg, cfg["start"], dur, need_words and not model_err)
     if not cand:

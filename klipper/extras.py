@@ -357,6 +357,43 @@ def ai_improve(title, desc, text, cfg):
         return None
 
 
+def _ollama(cfg):
+    from urllib.parse import urlparse
+    u = urlparse(str(cfg.get("ollama_url") or ""))
+    if u.scheme not in ("http", "https") or u.hostname not in ("127.0.0.1", "localhost"):
+        return None
+    return f"{u.scheme}://{u.hostname}:{u.port or 11434}"
+
+
+def ollama_ready(cfg):
+    """True, если локальная Ollama отвечает (адрес только 127.0.0.1/localhost)."""
+    try:
+        import requests
+        base = _ollama(cfg)
+        return bool(base) and requests.get(base + "/api/tags", timeout=2).ok
+    except Exception:
+        return False
+
+
+def ai_rate(text, cfg):
+    """Оценка 1-10, насколько фрагмент речи годится для яркого шорта (локальная Ollama). Ошибка или пусто: None."""
+    try:
+        import requests
+        base = _ollama(cfg)
+        if not base or len(text.strip()) < 8:
+            return None
+        prompt = ("Это расшифровка фрагмента стрима. Оцени от 1 до 10, насколько это смешной, яркий или эмоциональный "
+                  "момент для короткого вертикального видео. Скучная болтовня, паузы и реклама: 1-3. "
+                  "Верни ТОЛЬКО JSON {\"score\": число}.\nТекст: " + text[:1500])
+        r = requests.post(base + "/api/generate", timeout=90,
+                          json={"model": str(cfg.get("ollama_model") or "qwen2.5:3b"), "prompt": prompt,
+                                "stream": False, "format": "json"})
+        r.raise_for_status()
+        return max(1.0, min(10.0, float(json.loads(r.json()["response"])["score"])))
+    except Exception:
+        return None
+
+
 # ---------- SRT ----------
 
 def _srt_ts(t):

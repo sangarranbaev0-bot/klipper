@@ -44,7 +44,7 @@ def _rect(v):
 
 
 # ключи, которые входят в пресет: поиск моментов и оформление (токены, каналы и пути публикации не входят)
-LOOK = ["layout", "facecam", "subtitles", "sub_font", "sub_size", "sub_style", "sub_pos", "sub_dy", "sub_emoji", "sub_highlight",
+LOOK = ["ai_pick", "layout", "facecam", "subtitles", "sub_font", "sub_size", "sub_style", "sub_pos", "sub_dy", "sub_emoji", "sub_highlight",
         "sub_highlight_color", "top_text", "hook_text", "hook_secs", "mask_profanity", "filler_video", "font_dir", "crf",
         "whisper_model", "clips", "len_min", "pre", "post", "min_gap", "skip_casino", "no_repeat", "words", "word_boost", "chat_weight",
         "audio_weight", "find_loud", "find_shots", "find_laugh", "find_scream", "find_hit", "find_wow",

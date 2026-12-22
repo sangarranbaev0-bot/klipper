@@ -249,3 +249,20 @@ def test_subtitle_position_in_ass():
     mid = core.make_ass(w, {**cfg, "sub_pos": "middle"}).split("Style: Default")[1].split("\n")[0]
     assert ",2,60,60," in mid and "60,60,9" in mid.replace(",2,60,60,", ",2,60,60,")
     assert safe.clean_settings({"sub_pos": "evil"}, core.DEFAULTS) == {}
+
+
+def test_ai_rerank_and_fallback(monkeypatch):
+    from klipper import core, extras
+    cand = [{"start": 0, "end": 30, "score": 5.0}, {"start": 40, "end": 70, "score": 4.0}]
+    monkeypatch.setattr(core, "transcribe_clip", lambda s, a, b, c: [("слово", 0, 1)])
+    monkeypatch.setattr(extras, "ai_rate", lambda t, c: 9.0 if not hasattr(core, "_n") else 1.0)
+    seq = iter([2.0, 9.0])
+    monkeypatch.setattr(extras, "ai_rate", lambda t, c: next(seq))
+    core._ai_rerank(cand, "x", {}, 100, lambda m: None, None)
+    assert cand[0]["start"] == 40 and cand[0]["ai"] == 9.0  # ИИ перевесил звук
+    monkeypatch.setattr(extras, "ai_rate", lambda t, c: None)
+    c2 = [{"start": 0, "end": 30, "score": 5.0}, {"start": 40, "end": 70, "score": 4.0}]
+    core._ai_rerank(c2, "x", {}, 100, lambda m: None, None)
+    assert c2[0]["start"] == 0  # ИИ молчит: порядок по звуку
+    assert extras.ollama_ready({"ollama_url": "http://evil.example:11434"}) is False
+    assert extras.ai_rate("достаточно длинный текст", {"ollama_url": "http://evil.example"}) is None
