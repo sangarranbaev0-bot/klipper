@@ -515,6 +515,35 @@ def test_render(src, cfg, t, out, seconds=6):
     return out
 
 
+SAMPLE_WORDS = [("ВОТ", 0.0, 0.4), ("ТАК", 0.4, 0.8), ("БУДУТ", 0.8, 1.3), ("ВЫГЛЯДЕТЬ", 1.3, 1.9), ("СУБТИТРЫ", 1.9, 2.4)]
+
+
+def sample_video():
+    """Запасное видео для предпросмотра, когда своего файла ещё нет."""
+    p = os.path.join(os.path.expanduser("~"), ".klipper_sample.mp4")
+    if not os.path.isfile(p):
+        subprocess.run([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                        "testsrc2=s=1920x1080:r=25:d=8", "-f", "lavfi", "-i", "sine=f=300:d=8", "-shortest",
+                        "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", p], check=True)
+    return p
+
+
+def preview(src, cfg, out_jpg):
+    """Один кадр с текущим оформлением (без распознавания речи: субтитры показываются на примерных словах)."""
+    cfg = {**DEFAULTS, **cfg, "crf": 38}
+    if not (src and os.path.isfile(src)):
+        src = sample_video()
+    d = duration(src)
+    t = 0.0 if d < 5 else min(30.0, d * 0.3)
+    m = {"start": t, "end": min(t + 2.4, d), "part_label": cfg["part_text"].format(n=1, total=3) if cfg["part_text"] else ""}
+    tmp = out_jpg + ".mp4"
+    cut_clip(src, m, tmp, {**cfg, "ad_file": ""}, SAMPLE_WORDS if cfg["subtitles"] else None)
+    subprocess.run([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-ss", "0.9", "-i", tmp, "-frames:v", "1",
+                    "-q:v", "4", out_jpg], check=True)
+    os.unlink(tmp)
+    return out_jpg
+
+
 def shlex_q(p):
     return "'" + p.replace("\\", "/").replace(":", "\\:").replace("'", "") + "'"
 

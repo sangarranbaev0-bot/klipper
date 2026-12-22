@@ -57,3 +57,10 @@ def test_cut_clip_with_overlay_particles_ad(tmp_path):
     out = str(tmp_path / "o.mp4")
     core.cut_clip(src, {"start": 10, "end": 18, "part_label": "Часть 1 из 2"}, out, cfg, None)
     assert abs(core.duration(out) - 10) < 1
+
+
+def test_preview_frame_without_source(tmp_path):
+    out = str(tmp_path / "p.jpg")
+    core.preview("", {**core.DEFAULTS, "top_text": "ТЕСТ", "layout": "blur"}, out)
+    from PIL import Image
+    assert Image.open(out).size == (1080, 1920)

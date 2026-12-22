@@ -15,6 +15,7 @@ OUT_DIR = lambda: Path(load_settings().get("out_dir") or OUT)
 watch = {"w": None}
 HISTORY = Path.home() / ".klipper_history.json"
 LOG = Path.home() / ".klipper_log.txt"
+PREVIEW_LOCK = threading.Lock()
 queue = []  # [{"source","settings"}] очередь на нарезку, идёт по одному
 
 
@@ -258,6 +259,8 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(r.stdout)))
             self.end_headers()
             return self.wfile.write(r.stdout)
+        if path.startswith("/preview/"):
+            return self.send_file(Path.home() / ".klipper_preview.jpg")
         if path.startswith("/test/"):
             return self.send_file(Path.home() / ".klipper_test.mp4")
         if path.startswith("/clip/"):
@@ -304,6 +307,11 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/api/autostart":
             set_autostart(bool(body["on"]))
             return self.send_json({"ok": True})
+        if self.path == "/api/preview":
+            with PREVIEW_LOCK:  # один кадр за раз, чтобы не грузить компьютер
+                core.preview(body.get("source", "").strip().strip('"'), {**load_settings(), **body.get("settings", {})},
+                             str(Path.home() / ".klipper_preview.jpg"))
+            return self.send_json({"file": "/preview/" + str(time.time())})
         if self.path == "/api/test_render":
             src = body["source"].strip().strip('"')
             if not os.path.isfile(src):

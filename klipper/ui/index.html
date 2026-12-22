@@ -43,6 +43,7 @@ button.full{width:100%}button.sec{background:#262b36}button.sm{padding:5px 10px;
   <button id="open" class="full sec">Открыть папку с клипами</button>
 </div>
 <div class="card right">
+  <div id="pv" style="display:none;margin-bottom:14px;text-align:center"><div style="font-size:12px;color:var(--mu);margin-bottom:6px">Так будет выглядеть клип <span id="pvs"></span></div><img id="pvi" style="height:420px;aspect-ratio:9/16;object-fit:contain;background:#000;border-radius:12px;border:1px solid #262b36"></div>
   <div id="status">Готов к работе</div>
   <div class="bar"><i id="pb"></i></div>
   <div id="log"></div><div id="err" class="err"></div>
@@ -158,6 +159,14 @@ function bind(){bindPick();
  on('rep',async()=>{const r=await post('/api/report',{});$('rhint').textContent=r.error||'Готово: '+r.file});
  on('hclr',()=>post('/api/history/clear'));
  if($('auto'))$('auto').onchange=async e=>{const r=await post('/api/autostart',{on:e.target.checked});if(r.error){$('err').textContent=r.error;e.target.checked=!e.target.checked}};
+ let pvT=0,pvN=0;
+ const PV=new Set(['Оформление','Уникализация']);
+ async function pvGo(){const n=++pvN;$('pvs').textContent='· обновляю…';const r=await post('/api/preview',{source:$('source').value.trim(),settings:read()});if(n!==pvN)return;
+  if(r.error){$('pvs').textContent='· '+r.error;return}$('pvs').textContent='';$('pvi').src=r.file}
+ function pvShow(){const on=PV.has(cur);$('pv').style.display=on?'block':'none';if(on){clearTimeout(pvT);pvT=setTimeout(pvGo,150)}}
+ $('panes').addEventListener('input',()=>{if(PV.has(cur)){clearTimeout(pvT);pvT=setTimeout(pvGo,800)}});
+ $('panes').addEventListener('change',()=>{if(PV.has(cur)){clearTimeout(pvT);pvT=setTimeout(pvGo,300)}});
+ document.querySelectorAll('#tabs b').forEach(b=>b.addEventListener('click',pvShow));
  on('watch',async()=>{await post('/api/watch',{on:!watching,settings:read()})});
  on('tgc',async()=>{const r=await post('/api/tg/connect',{token:$('f_tg_token').value.trim()});if(r.error)$('err').textContent=r.error;else{$('f_tg_chat').value=r.chat;$('err').textContent=''}})}
 let pr={},watching=false;
