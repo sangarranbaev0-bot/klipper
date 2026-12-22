@@ -128,20 +128,20 @@ def watch_list(cfg):
 def poll(channels, st, delay=300, now=time.time, live=is_live, lst=latest):
     """Один обход. Возвращает [(канал, url_записи)] что пора резать."""
     todo = []
-    for ch in channels:
+    def one(ch):
         k, url = kind(ch)
         if k == "kick":
-            continue
+            return
         seen = st["seen"].setdefault(ch, [])
         first = ch not in st.get("init", {})
         if k == "tw":
             was, nowlive = st["live"].get(ch), live(url)
             if nowlive:
                 st["live"][ch] = {"t": now(), "on": True}
-                continue
+                return
             if was and was.get("on"):
                 st["live"][ch] = {"t": now(), "on": False}   # эфир закончился, ждём delay
-                continue
+                return
             if was and not was.get("on") and not was.get("done") and now() - was["t"] >= delay:
                 was["done"] = True
                 for vid, u, _ in lst(url, "videos?filter=archives&sort=time")[:1]:
@@ -156,6 +156,12 @@ def poll(channels, st, delay=300, now=time.time, live=is_live, lst=latest):
             else:
                 todo += [(ch, u, vid) for vid, u, d in vids if vid not in seen and d > 60]  # Shorts пропускаем
         st.setdefault("init", {})[ch] = True
+
+    for ch in channels:
+        try:
+            one(ch)
+        except Exception:  # сбой одного канала не должен останавливать остальные
+            continue
     return todo
 
 
@@ -189,6 +195,8 @@ class Watcher(threading.Thread):
                 self.log(f"Автонарезка: {ch}: {redact(e)} (попытка {n} из 3)")
                 if n < 3:
                     st["seen"][ch] = [v for v in st["seen"][ch] if v != vid]
+                    if st["live"].get(ch):
+                        st["live"][ch]["done"] = False  # Twitch: даём ещё попытку
                     continue
                 clips = []
             st["seen"][ch].append(vid)
@@ -196,6 +204,7 @@ class Watcher(threading.Thread):
         with PLAN_LOCK:  # свежий план, чтобы не затереть то, что пользователь поправил, пока шла нарезка
             fresh = load()
             fresh["seen"], fresh["live"], fresh["fails"] = st["seen"], st["live"], st.get("fails", {})
+            fresh["init"] = st.get("init", {})
             for ch, clips in found:
                 lib_add(fresh, [p["id"] for p in publish.profiles_for(cfg, ch)], clips)
                 self.enqueue(cfg, fresh, clips, ch)

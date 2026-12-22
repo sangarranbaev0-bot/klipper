@@ -49,18 +49,26 @@ jobs:
             --collect-all faster_whisper --collect-all ctranslate2 --collect-all imageio_ffmpeg \
             --collect-all yt_dlp --collect-all keyring --collect-all googleapiclient --collect-all google_auth_oauthlib --collect-data cv2 --collect-all webview \
             main.py
-      - name: Windows installer
+      - name: Windows installer (свой, окно на pywebview, программа внутри архива)
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          choco install innosetup -y --no-progress
-          V=$(python -c "from klipper import VERSION; print(VERSION)")
-          KLIPPER_VERSION=$V "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" installer/klipper.iss
-      - name: macOS disk image
+          python -c "import shutil; shutil.make_archive('installer/payload', 'zip', 'dist/Klipper')"
+          ls -la installer/payload.zip
+          COMMON="--noconfirm --onefile --windowed --name Klipper-Setup --icon installer/icon.ico --paths . --add-data installer/payload.zip;. --add-data installer/setup.html;. --collect-all webview installer/setup_app.py"
+          pyinstaller --splash installer/splash.png $COMMON || pyinstaller $COMMON
+          ls -la dist/Klipper-Setup.exe
+          SZ=$(stat -c %s dist/Klipper-Setup.exe); echo "Размер: $SZ"
+          [ "$SZ" -lt 2040000000 ] || { echo "Установщик больше лимита GitHub 2 ГБ"; exit 1; }
+      - name: macOS disk image (с оформлением окна)
         if: runner.os == 'macOS'
         run: |
-          mkdir dmg && cp -R dist/Klipper.app dmg/ && ln -s /Applications dmg/Applications
-          hdiutil create -volname "Klipper" -srcfolder dmg -ov -format UDZO dist/Klipper.dmg
+          brew install create-dmg
+          create-dmg --volname "Клиппер" --background installer/dmg_bg.png --window-size 660 400 --icon-size 110 \
+            --icon "Klipper.app" 170 200 --app-drop-link 490 200 --hide-extension "Klipper.app" --no-internet-enable \
+            dist/Klipper.dmg dist/Klipper.app || {
+            rm -f dist/Klipper.dmg; mkdir dmg && cp -R dist/Klipper.app dmg/ && ln -s /Applications dmg/Applications
+            hdiutil create -volname "Klipper" -srcfolder dmg -ov -format UDZO dist/Klipper.dmg; }
       - uses: actions/upload-artifact@v4
         with:
           name: "Klipper-${{ matrix.os }}"

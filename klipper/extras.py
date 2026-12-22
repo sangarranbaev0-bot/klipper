@@ -387,7 +387,8 @@ def ai_rate(text, cfg):
                   "Верни ТОЛЬКО JSON {\"score\": число}.\nТекст: " + text[:1500])
         r = requests.post(base + "/api/generate", timeout=90,
                           json={"model": str(cfg.get("ollama_model") or "qwen2.5:3b"), "prompt": prompt,
-                                "stream": False, "format": "json"})
+                                "stream": False, "format": "json", "keep_alive": "10m",
+                                "options": {"num_predict": 24, "temperature": 0}})
         r.raise_for_status()
         return max(1.0, min(10.0, float(json.loads(r.json()["response"])["score"])))
     except Exception:

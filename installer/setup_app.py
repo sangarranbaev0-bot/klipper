@@ -1,0 +1,185 @@
+"""Свой установщик Клиппера для Windows: окно на pywebview, внутри архив с программой.
+Шаги: распаковка, ярлыки и запись об удалении, по желанию ИИ (Ollama и модель). Всё, что внутри, не докачивается."""
+import os, shutil, subprocess, sys, threading, time, zipfile
+from pathlib import Path
+
+HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
+sys.path.insert(0, str(HERE.parent)) if not getattr(sys, "frozen", False) else None
+NAME = "Клиппер"
+UNINST_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Klipper"
+
+
+def target_dir():
+    return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Programs" / "Klipper"
+
+
+def safe_extract(zpath, dest, cb):
+    """Распаковка с долей готовности; пути вне папки назначения отвергаются."""
+    dest = Path(dest).resolve()
+    with zipfile.ZipFile(zpath) as z:
+        infos = z.infolist()
+        total = sum(i.file_size for i in infos) or 1
+        done = 0
+        for i in infos:
+            p = (dest / i.filename).resolve()
+            if dest != p and dest not in p.parents:
+                raise RuntimeError("Архив установщика повреждён")
+            if i.is_dir():
+                p.mkdir(parents=True, exist_ok=True)
+                continue
+            p.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(i) as src, open(p, "wb") as out:
+                shutil.copyfileobj(src, out, 1 << 20)
+            done += i.file_size
+            cb(done / total)
+
+
+def q(p):
+    """Путь в одинарных кавычках PowerShell: апостроф удваивается."""
+    return str(p).replace("'", "''")
+
+
+def _ps(cmd):
+    subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", cmd], timeout=60,
+                   creationflags=0x08000000, check=False)
+
+
+def shortcuts_and_registry(app, version):
+    exe = app / "Klipper.exe"
+    desk = r"[Environment]::GetFolderPath('Desktop')"
+    menu = r"[Environment]::GetFolderPath('Programs')"
+    mk = ("$w=New-Object -ComObject WScript.Shell;"
+          f"foreach($d in @({desk},{menu})){{$l=$w.CreateShortcut((Join-Path $d '{NAME}.lnk'));"
+          f"$l.TargetPath='{q(exe)}';$l.WorkingDirectory='{q(app)}';$l.IconLocation='{q(exe)}';$l.Save()}}")
+    _ps(mk)
+    # удаление: скрипт убирает ярлыки, запись и папку; настройки и клипы в домашней папке остаются
+    (app / "uninstall.ps1").write_text(
+        "$ErrorActionPreference='SilentlyContinue'\n"
+        f"foreach($d in @({desk},{menu})){{Remove-Item (Join-Path $d '{NAME}.lnk') -Force}}\n"
+        f"Remove-Item 'HKCU:\\{UNINST_KEY}' -Recurse -Force\n"
+        "Get-Process Klipper | Stop-Process -Force\nStart-Sleep 1\n"
+        f"Remove-Item -LiteralPath '{q(app)}' -Recurse -Force\n", encoding="utf-8-sig")
+    import winreg
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, UNINST_KEY) as k:
+        for n, v in (("DisplayName", NAME), ("DisplayVersion", version), ("Publisher", NAME), ("InstallLocation", str(app)),
+                     ("DisplayIcon", str(exe)),
+                     ("UninstallString", f'powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{app / "uninstall.ps1"}"')):
+            winreg.SetValueEx(k, n, 0, winreg.REG_SZ, v)
+
+
+def old_inno():
+    """Старая установка через Inno Setup: тихо удаляем, чтобы не было двух копий и двух записей."""
+    try:
+        import winreg
+        for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            with winreg.OpenKey(hive, r"Software\Microsoft\Windows\CurrentVersion\Uninstall") as k:
+                for i in range(winreg.QueryInfoKey(k)[0]):
+                    n = winreg.EnumKey(k, i)
+                    if not n.endswith("_is1"):
+                        continue
+                    with winreg.OpenKey(k, n) as sk:
+                        try:
+                            name = winreg.QueryValueEx(sk, "DisplayName")[0]
+                            cmd = winreg.QueryValueEx(sk, "UninstallString")[0].strip('"')
+                        except OSError:
+                            continue
+                    if name in ("Клиппер", "Klipper") and cmd.lower().endswith("unins000.exe") and os.path.exists(cmd):
+                        subprocess.run([cmd, "/VERYSILENT", "/NORESTART"], timeout=120, creationflags=0x08000000)
+    except Exception:
+        pass
+
+
+class Api:
+    def __init__(self):
+        self.st = {"phase": "welcome", "pct": 0, "text": "", "step": 0, "err": "", "ai_note": ""}
+        self.app = target_dir()
+        self.win = None
+
+    def info(self):
+        try:
+            from klipper import VERSION
+        except Exception:
+            VERSION = ""
+        return {"version": VERSION, "dir": str(self.app), "update": (self.app / "Klipper.exe").exists()}
+
+    def progress(self):
+        return self.st
+
+    def install(self, ai):
+        if self.st["phase"] == "work":
+            return
+        self.st.update(phase="work", pct=0, err="")
+        threading.Thread(target=self._run, args=(bool(ai),), daemon=True).start()
+
+    def _run(self, ai):
+        st = self.st
+        w_unpack = 0.15 if ai else 0.95
+        try:
+            st.update(step=0, text="Закрываю запущенный Клиппер…")
+            old_inno()
+            subprocess.run(["taskkill", "/F", "/IM", "Klipper.exe"], capture_output=True, creationflags=0x08000000)
+            for _ in range(25):  # ждём, пока процесс отпустит файлы
+                if b"Klipper.exe" not in subprocess.run(["tasklist", "/FI", "IMAGENAME eq Klipper.exe"], capture_output=True,
+                                                        creationflags=0x08000000).stdout:
+                    break
+                time.sleep(0.2)
+            shutil.rmtree(self.app / "_internal", ignore_errors=True)  # старые библиотеки не должны оставаться
+            st.update(text="Распаковываю программу…")
+            safe_extract(HERE / "payload.zip", self.app, lambda f: st.update(pct=int(f * w_unpack * 100)))
+            st.update(step=1, text="Создаю ярлыки…", pct=int((w_unpack + 0.02) * 100))
+            from klipper import VERSION
+            shortcuts_and_registry(self.app, VERSION)
+            if ai:
+                st.update(step=2, text="Проверяю ИИ…")
+                from klipper import aisetup
+                try:
+                    aisetup.install_all(lambda f, t: st.update(pct=int((w_unpack + 0.02 + f * 0.83) * 100), text=t))
+                except Exception as e:  # программа ставится и без ИИ
+                    st["ai_note"] = "ИИ не установился: " + str(e) + ". Его можно поставить позже в программе."
+            st.update(step=3, pct=100, text="Готово", phase="done")
+        except Exception as e:
+            st.update(phase="error", err=str(e))
+
+    def launch(self):
+        subprocess.Popen([str(self.app / "Klipper.exe")], cwd=str(self.app), creationflags=0x00000008 | 0x00000200,
+                         close_fds=True, env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"})
+        self.close()
+
+    def close(self):
+        if self.win:
+            self.win.destroy()
+
+    def minimize(self):
+        if self.win:
+            self.win.minimize()
+
+
+def main():
+    try:
+        import pyi_splash
+        pyi_splash.close()
+    except Exception:
+        pass
+    try:
+        import webview
+    except Exception as e:
+        return _fatal("Не удалось запустить окно установки: " + str(e))
+    api = Api()
+    api.win = webview.create_window(NAME, url=str(HERE / "setup.html"), js_api=api, width=860, height=520,
+                                    frameless=True, easy_drag=False, resizable=False, background_color="#0B0D12")
+    try:
+        webview.start()
+    except Exception as e:
+        _fatal("Не удалось открыть окно установки. Установите Microsoft Edge WebView2 Runtime и запустите установщик снова.\n" + str(e))
+
+
+def _fatal(msg):
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(0, msg, NAME, 0x10)
+    except Exception:
+        print(msg)
+
+
+if __name__ == "__main__":
+    main()

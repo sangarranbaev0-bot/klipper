@@ -5,20 +5,22 @@ import os
 import re
 import requests
 
+from . import safe
 from .safe import redact
 
 API = "https://api.telegram.org"
 
 
 def tg_connect(token):
-    """После нажатия «Старт» в своём боте возвращает id чата."""
+    """После нажатия «Старт» в своём боте возвращает (id чата, как он называется)."""
     r = requests.get(f"{API}/bot{token}/getUpdates", timeout=20).json()
     if not r.get("ok"):
         raise RuntimeError(r.get("description", "Telegram не принял токен"))
     for u in reversed(r["result"]):
         m = u.get("message") or {}
         if m.get("chat"):
-            return str(m["chat"]["id"])
+            c = m["chat"]  # название показываем в интерфейсе: чужой человек мог написать боту первым
+            return str(c["id"]), str(c.get("title") or c.get("username") or c.get("first_name") or "")
     raise RuntimeError("Открой своего бота в Telegram и нажми «Старт», потом повтори")
 
 
@@ -95,16 +97,16 @@ def _creds(secrets_file="", name="", login=True):
                 if not cred.refresh_token:
                     raise ValueError
                 cred.refresh(Request())
-        except Exception:
+        except Exception as e:
+            if type(e).__name__ != "RefreshError" and not isinstance(e, ValueError):
+                raise  # нет сети и подобное: не открываем вход заново
             cred = None  # токен старый, отозван или без нужных прав: входим заново
     if cred is None and not login:
         raise RuntimeError("Нужно заново подключить YouTube")
     if cred is None:
         cred = InstalledAppFlow.from_client_secrets_file(secrets_file, SCOPES).run_local_server(port=0)
     os.makedirs(TOKENS, exist_ok=True)
-    fd = os.open(tok, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(cred.to_json())
+    safe.write_json(tok, json.loads(cred.to_json()))
     return cred
 
 

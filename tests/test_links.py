@@ -266,3 +266,57 @@ def test_ai_rerank_and_fallback(monkeypatch):
     assert c2[0]["start"] == 0  # ИИ молчит: порядок по звуку
     assert extras.ollama_ready({"ollama_url": "http://evil.example:11434"}) is False
     assert extras.ai_rate("достаточно длинный текст", {"ollama_url": "http://evil.example"}) is None
+
+
+def test_aisetup_download_pull_and_guards(tmp_path, monkeypatch):
+    import http.server, threading, json
+    from klipper import aisetup
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_GET(self):
+            b = b'{"models":[]}'; self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+        def do_POST(self):
+            self.send_response(200); self.end_headers()
+            for d in ({"status": "pulling", "total": 100, "completed": 50}, {"status": "success"}):
+                self.wfile.write(json.dumps(d).encode() + b"\n")
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setattr(aisetup, "BASE", f"http://127.0.0.1:{srv.server_port}")
+    seen = []
+    aisetup.pull("m", lambda f, t: seen.append(f))
+    assert seen[0] == 0.5 and aisetup.ready()
+    with pytest.raises(RuntimeError):  # чужой хост не качаем
+        aisetup._download("https://evil.example/x.exe", str(tmp_path / "x"), lambda f, t: None)
+    with pytest.raises(RuntimeError):
+        aisetup._download("http://github.com/x", str(tmp_path / "x"), lambda f, t: None)
+    srv.shutdown()
+    assert aisetup.ready() is False
+
+
+def test_watcher_tick_persists_init(monkeypatch):
+    from klipper import watcher
+
+    def fake_poll(ch, st, **k):
+        st.setdefault("init", {})["c"] = True
+        return []
+    monkeypatch.setattr(watcher, "poll", fake_poll)
+    monkeypatch.setattr(watcher, "watch_list", lambda cfg: ["c"])
+    w = watcher.Watcher(lambda: {}, None, lambda m: None)
+    monkeypatch.setattr(w, "publish_due", lambda cfg: None)
+    w.tick()
+    assert watcher.load().get("init", {}).get("c") is True  # иначе YouTube каждый раз «первый обход» и ничего не режется
+
+
+def test_poll_survives_one_bad_channel():
+    from klipper import watcher
+    calls = []
+
+    def lst(url, tab):
+        if "bad" in url:
+            raise RuntimeError("yt-dlp")
+        calls.append(url)
+        return []
+    st = {"seen": {}, "live": {}}
+    watcher.poll(["https://www.youtube.com/@bad", "https://www.youtube.com/@good"], st, lst=lst)
+    assert any("good" in u for u in calls) and "init" in st and "https://www.youtube.com/@bad" not in st["init"]

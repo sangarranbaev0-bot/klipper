@@ -5,7 +5,7 @@
 """
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
-import json, math, os, random, re, shutil, subprocess, sys, tempfile, threading
+import json, math, os, random, re, shutil, subprocess, sys, tempfile, threading, time
 import numpy as np
 from . import chat, extras
 
@@ -109,12 +109,12 @@ def ffmpeg_exe():
 
 def _run(args, **kw):
     return subprocess.run([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", *args],
-                          capture_output=True, text=True, **NO_WINDOW, **kw)
+                          capture_output=True, text=True, encoding="utf8", errors="replace", **NO_WINDOW, **kw)
 
 
 def duration(path):
     p = subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", path], capture_output=True,
-                       text=True, **NO_WINDOW)
+                       text=True, encoding="utf8", errors="replace", **NO_WINDOW)
     m = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.?\d*)", p.stderr)
     if not m:
         raise RuntimeError("Не удалось прочитать видео: " + path)
@@ -917,7 +917,7 @@ def insert_ad(clip, ad, when="middle"):
         raise FileNotFoundError("Реклама не найдена: " + ad)
     total = duration(clip)
     t = total / 2 if when == "middle" else total if when == "end" else min(float(when), total)
-    has_a = "Audio:" in subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", ad], capture_output=True, text=True,
+    has_a = "Audio:" in subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", ad], capture_output=True, text=True, encoding="utf8", errors="replace",
                                        **NO_WINDOW).stderr
     fmt = "aformat=sample_rates=44100:channel_layouts=stereo"
     adur = duration(ad)
@@ -932,7 +932,7 @@ def insert_ad(clip, ad, when="middle"):
         seq += "[v3][a3]"
         cnt = 3
     tmp = clip + ".ad.mp4"
-    clip_a = "Audio:" in subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", clip], capture_output=True, text=True,
+    clip_a = "Audio:" in subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", clip], capture_output=True, text=True, encoding="utf8", errors="replace",
                                         **NO_WINDOW).stderr
     sil = [] if clip_a else ["-f", "lavfi", "-t", f"{total:.2f}", "-i", "anullsrc=r=44100:cl=stereo"]
     if not clip_a:
@@ -1029,7 +1029,7 @@ def _chat_times(url, dur, cfg, log, cancel, progress):
         vid = chat.vod_id(url)
         if cfg["use_chat"] and vid:
             log("Качаю чат стрима…")
-            return chat.fetch(vid, dur, cancel, lambda f: progress(0.2 + f * 0.1),
+            return chat.fetch(vid, dur, cancel, lambda f: progress(0.4 + f * 0.05),
                               cfg.get("twitch_client") or None, cfg.get("twitch_hash") or None)
     except InterruptedError:
         raise
@@ -1069,22 +1069,51 @@ def _patch_meta(path, **kw):
         pass
 
 
-def _ai_rerank(cand, source, cfg, dur, log, cancel):
-    """ИИ (локальная Ollama) читает речь вокруг каждого кандидата и переставляет их: 60% оценка ИИ, 40% звук."""
+def _ollama_up(cfg):
+    """Ollama отвечает; если установлена, но не запущена, запускаем."""
+    if extras.ollama_ready(cfg):
+        return True
+    try:
+        from . import aisetup
+        if aisetup.find_exe():
+            aisetup.start_server()
+    except Exception:
+        return False
+    return extras.ollama_ready(cfg)
+
+
+def _model_ok(cfg):
+    from . import aisetup
+    return aisetup.has_model(str(cfg.get("ollama_model") or aisetup.MODEL))
+
+
+def _ai_order(cand):
     top = max((m["score"] for m in cand), default=0) or 1
+    cand.sort(key=lambda m: -(0.6 * (m.get("ai") or 5) / 10 + 0.4 * m["score"] / top))
+
+
+def _ai_rerank(cand, source, cfg, dur, log, cancel, progress=None):
+    """ИИ (локальная Ollama) читает речь вокруг каждого кандидата и переставляет их: 60% оценка ИИ, 40% звук.
+    Два сбоя подряд или 15 минут: останавливаемся и оставляем выбор по звуку."""
+    t0, miss = time.time(), 0
     for i, m in enumerate(cand, 1):
         if cancel and cancel.is_set():
             raise InterruptedError
+        if miss >= 2 or time.time() - t0 > 900:
+            break
         log(f"ИИ читает момент {i}/{len(cand)}…")
+        if progress:
+            progress(0.45 + 0.2 * i / len(cand))
         try:
             raw = transcribe_clip(source, max(0.0, m["start"]), min(dur, m["end"]), cfg)
             m["ai"] = extras.ai_rate(" ".join(w for w, _, _ in raw), cfg)
         except Exception:
             m["ai"] = None
+        miss = miss + 1 if m["ai"] is None else 0
     if not any(m.get("ai") for m in cand):
         log("ИИ не смог оценить моменты: оставляю выбор по звуку")
         return
-    cand.sort(key=lambda m: -(0.6 * (m["ai"] or 5) / 10 + 0.4 * m["score"] / top))
+    _ai_order(cand)
 
 
 def _hook_bonus(cand, rms, source, cfg, off, dur, texts):
@@ -1140,7 +1169,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
     url = source
     if re.match(r"https?://", source):
         log("Скачиваю видео…")
-        source = download(source, out_dir, lambda f: progress(f * 0.2))
+        source = download(source, out_dir, lambda f: progress(f * 0.15))
     source = os.path.abspath(source)
     if not os.path.isfile(source):
         raise FileNotFoundError("Файл не найден: " + source)
@@ -1151,7 +1180,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
     name += "_" + hashlib.md5(os.path.abspath(source).encode("utf8", "replace")).hexdigest()[:4]
     log(f"Видео {int(dur // 60)} мин. Ищу яркие моменты по звуку…")
     feats = {}
-    rms = audio_energy(source, cfg["start"], end, cancel, lambda f: progress(0.2 + f * 0.3), dur, feats)
+    rms = audio_energy(source, cfg["start"], end, cancel, lambda f: progress(0.15 + f * 0.25), dur, feats)
     need_words = cfg["subtitles"] or cfg["mask_profanity"] or cfg["skip_casino"] or cfg["find_wow"] > 0
     model_err = None
     if (need_words or cfg["words"].strip()) and not model_ready(cfg["whisper_model"]):
@@ -1210,9 +1239,9 @@ def run(source, out_dir, cfg, log, progress, cancel):
         want = cfg["clips"]
         if cfg["no_repeat"] and os.path.exists(_used_path(out_dir, name)):
             used = json.load(open(_used_path(out_dir, name)))
-        ai = cfg["ai_pick"] and extras.ollama_ready(cfg)
+        ai = cfg["ai_pick"] and _ollama_up(cfg) and _model_ok(cfg)
         if cfg["ai_pick"] and not ai:
-            log("Ollama не запущена: выбираю моменты по звуку и чату (запусти Ollama, чтобы их выбирал ИИ)")
+            log("ИИ недоступен (Ollama не запущена или нет модели): выбираю моменты по звуку и чату. Поставить ИИ можно кнопкой в «Нарезке»")
         mult = max(want * 3 if cfg["skip_casino"] else want * 2 if cfg["hook_score"] else want, want * 3 if ai else 0)
         pool = {**cfg, "clips": mult}
         cand = pick_moments(score, pool, hits, used)
@@ -1220,8 +1249,11 @@ def run(source, out_dir, cfg, log, progress, cancel):
             _ai_rerank(cand, source, cfg, dur, log, cancel)
         if cfg["hook_score"] and len(cand) > 1:
             _hook_bonus(cand, rms, source, cfg, cfg["start"], dur, need_words and not model_err)
+            if ai:
+                _ai_order(cand)  # бонус за начало не должен стирать порядок ИИ
     if not cand:
         raise RuntimeError("Ярких моментов не нашлось. Уменьши отступы или длину минимального промежутка.")
+    want = min(want, len(cand))
     log(f"Кандидатов: {len(cand)}. Режу клипы…")
     snap = cfg["snap_phrases"] and cfg["subtitles"] and cfg["mode"] != "parts"
     # два клипа режутся одновременно только на 4+ ядрах: энкодер x264 и так занимает все ядра
@@ -1236,7 +1268,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
         done.append({**m, "file": out, "warn": warn, "title": "", "description": "", "tags": [], "thumb": "", "srt": "",
                      "meta": "", **x_})
         log(f"Клип {len(done)}/{want} готов" + (f" ({warn})" if warn else ""))
-        progress(0.5 + 0.5 * len(done) / want)
+        progress(0.65 + 0.35 * len(done) / max(want, 1))
 
     pool = ThreadPoolExecutor(workers)
     try:

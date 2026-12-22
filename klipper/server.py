@@ -5,7 +5,7 @@ import hmac, re, mimetypes, secrets, os, subprocess, sys, threading, time, urlli
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import core, filler, publish, safe, watcher
+from . import aisetup, core, filler, publish, safe, watcher
 
 UI = Path(__file__).parent / "ui"
 OUT = Path.home() / "Videos" / "Klipper" if sys.platform == "win32" else Path.home() / "Movies" / "Klipper"
@@ -187,7 +187,7 @@ def start_job(body):
             if body.get("latest"):  # «Сделать клип» на связке: берём свежую запись канала
                 log_line("Ищу свежую запись канала…")
                 src = watcher.latest_url(src)
-            job["clips"] = core.run(src, str(out), cfg, log_line, lambda f: job.update(progress=f), cancel)
+            job["clips"] = core.run(src, str(out), cfg, log_line, lambda f: job.update(progress=max(job.get("progress") or 0, f)), cancel)
             if pid:
                 with watcher.PLAN_LOCK:
                     st = watcher.load()
@@ -224,7 +224,7 @@ def run_blocking(url, cfg):
     cancel.clear()
     try:
         job["clips"] = core.run(url, str(OUT_DIR() / cfg.get("out_sub", "")), cfg, log_line,
-                                lambda f: job.update(progress=f), cancel)
+                                lambda f: job.update(progress=max(job.get("progress") or 0, f)), cancel)
         return job["clips"]
     except Exception as e:
         job["error"] = safe.redact(e)
@@ -301,6 +301,30 @@ def check_update(repo, api="https://api.github.com"):
 
 
 UPDATE_REPO = "sangarranbaev0-bot/klipper"  # шит в код: подменить источник обновлений через API или настройки нельзя
+AI = {"state": "idle", "pct": 0, "text": "", "err": "", "at": 0, "st": {}}  # установка и состояние локального ИИ (Ollama)
+
+
+def ai_state():
+    """Состояние для интерфейса; Ollama опрашивается не чаще раза в 5 секунд."""
+    if time.time() - AI["at"] > 5 and AI["state"] != "work":
+        AI["at"], AI["st"] = time.time(), aisetup.status(load_settings().get("ollama_model") or aisetup.MODEL)
+    return {k: AI[k] for k in ("state", "pct", "text", "err")} | AI["st"]
+
+
+def ai_install():
+    if AI["state"] == "work":
+        return
+    AI.update(state="work", pct=0, text="Начинаю…", err="")
+
+    def cb(f, t):
+        AI.update(pct=int(f * 100), text=t)
+    try:
+        aisetup.install_all(cb, load_settings().get("ollama_model") or aisetup.MODEL)
+        AI.update(state="done", at=0)
+    except Exception as e:
+        AI.update(state="error", err=str(e), at=0)
+
+
 UPD = {"info": None, "state": "idle", "pct": 0, "err": ""}  # состояние обновления для интерфейса
 
 
@@ -312,6 +336,11 @@ def bg_check():
 
 
 def install_update():
+    if UPD["state"] == "download":
+        return  # уже качается
+    if job.get("running"):
+        UPD.update(state="error", err="Идёт нарезка: дождись конца и повтори, иначе она оборвётся")
+        return
     """Скачивает установщик последней версии и запускает его. Windows — Klipper-Setup.exe, Mac — Klipper.dmg."""
     import requests, tempfile
     info = UPD["info"]
@@ -339,12 +368,16 @@ def install_update():
                     UPD["pct"] = int(got * 100 / total)
         import hashlib
         want_sha = requests.get(sha_url, timeout=30).text.split()[0].lower()
-        if hashlib.sha256(open(path, "rb").read()).hexdigest() != want_sha:
+        hs = hashlib.sha256()
+        with open(path, "rb") as f_:
+            for ch in iter(lambda: f_.read(1 << 20), b""):
+                hs.update(ch)
+        if hs.hexdigest() != want_sha:
             os.unlink(path)
             raise ValueError("Контрольная сумма не совпала, файл повреждён или подменён. Установка отменена")
         UPD["state"] = "ready"
         if sys.platform == "win32":
-            os.startfile(path)  # установщик сам заменит файлы; программе нужно закрыться
+            subprocess.Popen([path], close_fds=True, env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"})  # установщик заменит файлы; программе нужно закрыться
             threading.Timer(3, lambda: os._exit(0)).start()
         else:
             subprocess.Popen(["open", path])
@@ -433,7 +466,7 @@ class H(BaseHTTPRequestHandler):
                 left -= len(chunk)
 
     def token_ok(self):
-        return hmac.compare_digest(self.headers.get("X-Klipper-Token", ""), TOKEN)
+        return hmac.compare_digest(self.headers.get("X-Klipper-Token", "").encode("utf8", "replace"), TOKEN.encode())
 
     def bad_host(self):
         # защита от чужих сайтов (DNS rebinding): принимаем только свой адрес
@@ -459,7 +492,7 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({**job, "settings": public_settings(), "out_dir": str(OUT),
                                    "watching": bool(watch["w"]), "presets": presets(),
                                    "plan": watcher.load().get("plan", []), "styles": filler.STYLES,
-                                   "queue": len(queue), "update": UPD, "model": MODEL, "yt": YT,
+                                   "queue": len(queue), "update": UPD, "ai": ai_state(), "model": MODEL, "yt": YT,
                                    "google": {"ready": bool(publish.google_client_path()), "bundled": publish.bundled_client()}, "history": read_history()})
         if path == "/api/frame":
             try:
@@ -506,7 +539,10 @@ class H(BaseHTTPRequestHandler):
             return self.send_error(403)  # чужая страница не может отправить JSON-запрос без разрешения (CORS)
         if not self.token_ok():
             return self.send_error(403)
-        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return self.send_error(400)
         if not 0 <= n <= 5_000_000:
             return self.send_error(413)
         try:
@@ -561,6 +597,9 @@ class H(BaseHTTPRequestHandler):
                 except Exception as e:
                     MODEL.update(state="error", err=safe.redact(e))
             threading.Thread(target=dl, daemon=True).start()
+            return self.send_json({"ok": True})
+        if self.path == "/api/ai/install":
+            threading.Thread(target=ai_install, daemon=True).start()
             return self.send_json({"ok": True})
         if self.path == "/api/update/install":
             threading.Thread(target=install_update, daemon=True).start()
@@ -647,7 +686,8 @@ class H(BaseHTTPRequestHandler):
             if tok in ("", "***"):  # поле показывает звёздочки: берём сохранённый токен
                 cfg = load_settings()
                 tok = publish.find_profile(cfg, body["profile"]).get("tg_token", "") if body.get("profile") else cfg.get("tg_token", "")
-            return self.send_json({"chat": publish.tg_connect(tok)})
+            cid, who = publish.tg_connect(tok)
+            return self.send_json({"chat": cid, "who": who})
         if self.path == "/api/yt/connect":
             cfg = load_settings()
             p = publish.find_profile(cfg, body["profile"]) if body.get("profile") else dict(cfg, id="", name="общий")

@@ -3,7 +3,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="klipper-token" content="__TOKEN__">
 <style>
-:root{--bg:#0E0F13;--panel:#16181F;--line:#262932;--tx:#E6E8EE;--mut:#8A90A0;--ac:#6D7CFF;--ok:#3DD68C;--err:#FF5C6C;--warn:#F5B84B;
+:root{--bg:#0E0F13;--panel:#16181F;--line:#262932;--tx:#E6E8EE;--mut:#8A90A0;--ac:#5A69F2;--ok:#3DD68C;--err:#FF5C6C;--warn:#F5B84B;
  --r1:10px;--r2:16px;--s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:40px;
  --sans:system-ui,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--mono:ui-monospace,SFMono-Regular,Consolas,Menlo,monospace}
 *{box-sizing:border-box}input[type=range],input[type=checkbox]{accent-color:var(--ac)}#pvi:not([src]){display:none}
@@ -100,7 +100,7 @@ kbd{font:11px var(--mono);background:var(--bg);border:1px solid var(--line);bord
 .clip{background:var(--panel);border:1px solid var(--line);border-radius:var(--r2);overflow:hidden;display:flex;flex-direction:column}
 .clip.hl{border-color:var(--ac);box-shadow:0 0 0 2px #6D7CFF55}
 .th{position:relative;background:#000}.th video,.th img{width:100%;aspect-ratio:9/16;object-fit:cover;display:block}
-.badge{position:absolute;top:var(--s2);left:var(--s2);padding:2px 8px;border-radius:20px;font-size:11px;font-weight:700;color:#0E0F13;background:var(--ok)}
+.badge{position:absolute;top:var(--s2);left:var(--s2);max-width:calc(100% - 16px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:700;color:#0E0F13;background:var(--ok)}
 .badge.w{background:var(--warn)}.badge.l{background:var(--mut)}
 .clip .ti{padding:var(--s3) var(--s3) 0;font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .clip .m{padding:2px var(--s3);font-size:12px;color:var(--mut)}
@@ -119,7 +119,7 @@ dialog::backdrop{background:#000a}
 #set.wpv[open]{grid-template-columns:210px minmax(0,1fr) 270px}
 .sh{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;padding:var(--s3) var(--s5);border-bottom:1px solid var(--line)}.sh h3{margin:0}.sh button{margin:0}
 #snav{display:flex;flex-direction:column;gap:var(--s1);padding:var(--s3);border-right:1px solid var(--line);overflow:auto}
-#snav b{display:flex;align-items:center;min-height:44px;padding:0 var(--s3);border-radius:var(--r1);cursor:pointer;color:var(--mut);font-weight:600}
+#snav b{white-space:nowrap;flex:none;display:flex;align-items:center;min-height:44px;padding:0 var(--s3);border-radius:var(--r1);cursor:pointer;color:var(--mut);font-weight:600}
 #snav b.on{color:var(--tx);background:#6D7CFF22}
 #panes{overflow:auto;padding:var(--s2) var(--s5) var(--s5)}
 .tab{display:none}.tab.on{display:block}
@@ -186,6 +186,7 @@ dialog::backdrop{background:#000a}
   <label class="chk"><input class="q" data-k="skip_casino" type="checkbox"> Без казино</label>
   <label class="chk"><input class="q" data-k="no_repeat" type="checkbox"> Не повторять моменты</label>
   <label class="chk"><input class="q" data-k="ai_pick" type="checkbox"> ИИ выбирает моменты (Ollama)</label>
+  <div id="aib" class="hint"></div>
   <h4>Что искать</h4><div id="q_find"></div>
   <h4>Оформление</h4>
   <label class="chk"><input class="q" data-k="subtitles" type="checkbox"> Субтитры</label>
@@ -322,7 +323,7 @@ const findHtml=()=>`<div class="fs">${FIND.map(f=>`<label>${f[1]}</label><input 
 const F={};let cur=Object.keys(TABS)[0],inited=false,shown='';
 // --- разделы ---
 const VIEWS=['auto','manual','clips'];let view='auto';
-function go(v){view=v;VIEWS.forEach(x=>$('v_'+x).classList.toggle('on',x==v));document.querySelectorAll('#nav b').forEach(b=>b.classList.toggle('on',b.dataset.v==v))}
+function go(v){view=v;document.querySelectorAll('#nav b').forEach(b=>b.setAttribute('aria-current',b.dataset.v==v?'page':'false'));VIEWS.forEach(x=>$('v_'+x).classList.toggle('on',x==v));document.querySelectorAll('#nav b').forEach(b=>b.classList.toggle('on',b.dataset.v==v))}
 document.querySelectorAll('#nav b').forEach(b=>{b.onclick=()=>go(b.dataset.v);b.onkeydown=e=>{if(e.key=='Enter'||e.key==' '){e.preventDefault();go(b.dataset.v)}}});
 // --- настройки: поля из TABS остаются в DOM, даже когда окно закрыто ---
 function pre(k){if(k=='Нарезка')return '<h4 style="margin:0">Что искать</h4>'+findHtml();
@@ -339,7 +340,7 @@ function mk(){const ks=Object.keys(TABS);
   return `<div class="tab ${k==cur?'on':''}" data-k="${k}"><h3 style="margin-top:var(--s4)">${LBL[k]}</h3>`+pre(k)+main.map(fld).join('')+x[0]+
    (more.length||x[1]?`<details class="more"><summary>Дополнительно</summary>${more.map(fld).join('')}${x[1]}</details>`:'')+'</div>'}).join('');
  document.querySelectorAll('#snav b').forEach(b=>{b.onclick=()=>{secGo(b.dataset.k)};b.onkeydown=e=>{if(e.key=='Enter'||e.key==' '){e.preventDefault();secGo(b.dataset.k)}}})}
-function secGo(k){cur=k;document.querySelectorAll('#snav b,.tab').forEach(e=>e.classList.toggle('on',e.dataset.k==k));pvShow()}
+function secGo(k){cur=k;document.querySelectorAll('#snav b').forEach(b=>b.setAttribute('aria-current',b.dataset.k==k?'page':'false'));document.querySelectorAll('#snav b,.tab').forEach(e=>e.classList.toggle('on',e.dataset.k==k));pvShow()}
 function openSet(k){if(k&&TABS[k])secGo(k);else pvShow();$('set').showModal()}
 function extra(k){
  if(k=='Оформление')return ['',`<label>Пресеты оформления</label><div class="row"><select id="pset"></select><input id="pname" placeholder="Название нового"></div>
@@ -413,7 +414,7 @@ function bind(){bindPick();
  on('upd',async()=>{const r=await post('/api/update',{});$('uhint').textContent=r.error||(r.new?'Есть новая версия '+r.latest+': '+r.url:'У тебя последняя версия '+r.current)});
  on('rep',async()=>{const r=await post('/api/report',{});$('rhint').textContent=r.error||'Готово: '+r.file});
  on('hclr',()=>post('/api/history/clear'));
- on('tgc',async()=>{const r=await post('/api/tg/connect',{token:$('f_tg_token').value.trim()});if(r.error)fail(r.error);else{$('f_tg_chat').value=r.chat;toast('Чат найден')}});
+ on('tgc',async()=>{const r=await post('/api/tg/connect',{token:$('f_tg_token').value.trim()});if(r.error)fail(r.error);else{$('f_tg_chat').value=r.chat;toast('Чат найден: '+(r.who||r.chat)+'. Если это не ты, нажми «Старт» в своём боте и повтори','info')}});
  on('quit',async()=>{try{await post('/api/quit',{})}catch(e){}document.body.innerHTML='<p style="padding:30px">Программа закрыта. Можно закрыть вкладку.</p>'});
  if($('auto'))$('auto').onchange=async e=>{const r=await post('/api/autostart',{on:e.target.checked});if(r.error){fail(r.error);e.target.checked=!e.target.checked}};
  $('snd').checked=snd();$('snd').onchange=e=>setSnd(e.target.checked);
@@ -600,7 +601,7 @@ function profSel(){const L=PL(),o=$('prof').value;$('profw').style.display=L.len
  $('prof').innerHTML=L.map(p=>`<option value="${esc(p.id)}">${esc(p.name||'Без названия')}</option>`).join('');if(L.some(p=>p.id==o))$('prof').value=o}
 // --- запуск вручную, клипы ---
 $('go').onclick=async()=>{const src=$('source').value.trim();if(!src){fail('Укажи ссылку или файл');return}
- const r=await post('/api/start',{source:src,settings:read()});$('err').textContent=r.error||'';if(r.error)fail(r.error);shown='';CL=[];dead.clear();repl={};KEEP.clear();drawClips()};
+ const r=await post('/api/start',{source:src,settings:read()});$('err').textContent=r.error||'';if(r.error){fail(r.error);return}shown='';CL=[];dead.clear();repl={};KEEP.clear();drawClips()};
 $('stop').onclick=()=>post('/api/cancel');$('open').onclick=()=>post('/api/open');
 const fmt=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
 let CL=[],KEEP=new Set(),dead=new Set(),repl={},ver={},RUN=false;
@@ -723,7 +724,7 @@ function qSync(){const a=document.activeElement,g=k=>$('f_'+k);if(!g('clips'))re
 let qT=0;const qSave=()=>{clearTimeout(qT);qT=setTimeout(saveAll,600)};
 function qSet(e){const k=e.dataset.k,g=x=>$('f_'+x);
  if(k=='len_max'){const mn=+g('len_min').value||10,v=Math.max(mn,+e.value||mn),pre=Math.round(v*.62);setField('pre',pre);setField('post',v-pre);return}
- if(e.type=='checkbox')setField(k,e.checked);else{const m=+e.dataset.m||1,v=+e.value;setField(k,m==1?e.value:v/m);if(e.type=='range'&&e.nextElementSibling)e.nextElementSibling.textContent=e.value}}
+ if(e.type=='checkbox')setField(k,e.checked);else{if(e.value==='')return;const m=+e.dataset.m||1,v=+e.value;setField(k,m==1?e.value:v/m);if(e.type=='range'&&e.nextElementSibling)e.nextElementSibling.textContent=e.value}}
 document.addEventListener('input',e=>{if(e.target.classList&&e.target.classList.contains('q')){qSet(e.target);qSave()}});
 document.addEventListener('change',e=>{if(e.target.classList&&e.target.classList.contains('q')){qSet(e.target);qSave()}
  else if(e.target.id&&e.target.id.startsWith('f_'))qSync()});
@@ -760,7 +761,12 @@ function stageText(s){const l=(s.log[s.log.length-1]||''),m=l.match(/Клип (\
 function etaText(s){const p=s.progress||0,e=Date.now()/1000-(s.t0||Date.now()/1000);if(p<.04||e<8)return 'Оцениваю время…';
  if(p>.98)return 'Почти готово';const m=Math.max(1,Math.round(e*(1-p)/p/60));return 'До конца осталось примерно '+(m>=60?Math.floor(m/60)+' ч '+m%60+' мин':m+' мин')}
 function linkProg(s){const a=$('lpst');if(!a)return;a.textContent=stageText(s);$('lpbar').style.width=Math.round((s.progress||0)*100)+'%';$('lpeta').textContent=etaText(s)+' · готово '+Math.round((s.progress||0)*100)+'%'}
-function stageUi(s){const li=$('stages').children,fin=!s.running&&!s.error&&s.clips.length>0,ix=s.running?stageIdx(s):-1;
+function aiUi(a){const b=$('aib');if(!b||!a)return;
+ if(a.state=='work'){b.innerHTML=`ИИ ставится: ${a.pct}% · ${esc(a.text)}`;return}
+ if(a.model&&a.running){b.textContent='ИИ готов к работе';return}
+ b.innerHTML=(a.state=='error'?`<span class="err">${esc(a.err)}</span> `:a.installed?'Ollama есть, нужна модель или запуск. ':'ИИ не установлен (около 4 ГБ). ')+'<button type="button" class="sm" id="aigo">Поставить ИИ</button>';
+ $('aigo').onclick=async()=>{await post('/api/ai/install',{});toast('Ставлю ИИ, это займёт время','info')}}
+function stageUi(s){aiUi(s.ai);const li=$('stages').children,fin=!s.running&&!s.error&&s.clips.length>0,ix=s.running?stageIdx(s):-1;
  [...li].forEach((e,i)=>{e.classList.toggle('done',fin||i<ix);e.classList.toggle('active',i==ix);if(i==ix)e.setAttribute('aria-current','step');else e.removeAttribute('aria-current')});
  if(s.running){if(!t0)t0=Date.now();const p=s.progress,e=(Date.now()-t0)/1000;
   const l=((s.log||[]).slice(-1)[0]||'');$('eta').textContent=p>.05?'Осталось примерно '+(p>.98?'меньше минуты':Math.ceil(e*(1-p)/p/60)+' мин'):'Идёт подготовка, прошло '+Math.max(1,Math.round(e/60))+' мин'+(l?': '+l:'')}else{t0=0;$('eta').textContent=''}}
@@ -806,6 +812,8 @@ document.addEventListener('keydown',e=>{const el=e.target,typing=/^(INPUT|TEXTAR
  if(e.key=='?'){e.preventDefault();$('cheat').showModal()}
  else if(/^[1-3]$/.test(e.key))go(VIEWS[+e.key-1])});
 $('gear').onclick=()=>openSet();
+const closeMn=e=>document.querySelectorAll('.mn[open]').forEach(d=>{if(!e||!d.contains(e.target))d.open=false});
+document.addEventListener('click',closeMn);document.addEventListener('keydown',e=>{if(e.key=='Escape')closeMn()});
 addEventListener('resize',drawSig);
 window.onerror=(m)=>{window._jsErr=(window._jsErr||[]).concat(m)};
 drawClips();apRender({plan:[]},true);

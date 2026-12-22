@@ -22,6 +22,8 @@ def write_json(path, obj):
         try:
             with os.fdopen(fd, "w", encoding="utf8") as f:
                 f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
             os.chmod(tmp, 0o600)
             os.replace(tmp, path)
         except Exception:
@@ -33,6 +35,9 @@ def write_json(path, obj):
 def redact(text):
     """Убирает токен Telegram (bot123:ABC…) и ключи из текста ошибок и логов."""
     text = re.sub(r"bot\d+:[\w-]+", "bot***", str(text))
+    text = re.sub(r"\b\d{6,}:[A-Za-z0-9_-]{30,}\b", "***", text)  # токен Telegram без префикса bot
+    text = re.sub(r"(?i)bearer\s+[\w.~+/=-]+", "Bearer ***", text)
+    text = re.sub(r'(?i)("?(?:api[_-]?key|token|secret|password)"?\s*[:=]\s*)"[^"]*"', r'\1"***"', text)
     return re.sub(r"(?i)(token|secret|key)=([^&\s]+)", r"\1=***", text)
 
 
