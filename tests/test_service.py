@@ -246,7 +246,9 @@ def test_youtube_token_file_is_per_profile(monkeypatch, tmp_path):
     for m in ("googleapiclient", "googleapiclient.discovery", "googleapiclient.http"):
         monkeypatch.setitem(sys.modules, m, types.SimpleNamespace(build=None, MediaFileUpload=None))
     seen = []
-    monkeypatch.setattr(publish, "_creds", lambda sf, name="": seen.append(name) or (_ for _ in ()).throw(KeyError))
+    monkeypatch.setattr(publish, "yt_ok", lambda name="": True)
+    monkeypatch.setattr(publish, "google_client_path", lambda c="": "/x/client.json")
+    monkeypatch.setattr(publish, "_creds", lambda sf="", name="": seen.append(name) or (_ for _ in ()).throw(KeyError))
     cfg = {"profiles": [_prof("a", [], yt_secrets=str(tmp_path / "s.json")), _prof("b", [], yt_secrets=str(tmp_path / "s.json"))]}
     for pid in ("a", "b"):
         with pytest.raises(Exception):
@@ -269,3 +271,19 @@ def test_profiles_are_cleaned_and_secrets_hidden(monkeypatch, tmp_path):
     assert server.public_settings()["profiles"][0]["tg_token"] == "***"
     again = server.merge_settings({"profiles": [{"id": "ab", "tg_token": "***", "name": "новое"}]})  # страница вернула звёздочки
     assert again["profiles"][0]["tg_token"] == "SECRET-A"
+
+
+def test_youtube_not_connected_is_clear_error(monkeypatch):
+    from klipper import publish
+    monkeypatch.setattr(publish, "yt_ok", lambda name="": False)
+    with pytest.raises(RuntimeError, match="не подключён"):
+        publish.publish_one({"profiles": [_prof("a", [])]}, {"target": "youtube", "file": "f", "profile": "a"})
+
+
+def test_watch_list_merges_profile_sources_and_kick_is_skipped():
+    from klipper import watcher
+    cfg = {"channels": ["twitch.tv/a", " "], "profiles": [_prof("x", ["twitch.tv/b", "twitch.tv/a"]), _prof("y", ["kick.com/k"])]}
+    assert watcher.watch_list(cfg) == ["twitch.tv/a", "twitch.tv/b", "kick.com/k"]
+    assert watcher.kind("kick.com/k")[0] == "kick"
+    seen = {"seen": {}, "live": {}}
+    assert watcher.poll(["kick.com/k"], seen, lst=lambda *a: 1 / 0, live=lambda u: 1 / 0) == []  # Kick не уходит на Twitch

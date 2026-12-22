@@ -66,6 +66,7 @@ DEFAULTS = {
     "skip_ranges": [],      # [[с, по], …] секунды, где не искать моменты (ставит режим папки)
     "skip_intro": True,     # в режиме папки не брать заставки и «Ранее в сериале»
     "phrase_only": False,   # резать только места, где сказаны слова из поля «Слова»
+    "autopilot": False,     # автопилот включён: слежка за каналами из связок, запоминается между запусками
     "profiles": [],         # профили публикации: свой канал/чат для каждого источника
     "channels": [],         # автонарезка: каналы Twitch/Kick/YouTube
     "publish_times": ["12:00", "18:00"],
@@ -461,9 +462,19 @@ def _repo(name):
     return _MODELS.get(name) or f"Systran/faster-whisper-{name}"
 
 
+def bundled_model(name):
+    """Модель, вшитая в установщик (папка models/<имя> рядом с программой). Ничего скачивать не нужно."""
+    for base in (os.path.join(os.path.dirname(os.path.abspath(__file__)), "models"),
+                 os.path.join(getattr(sys, "_MEIPASS", ""), "klipper", "models")):
+        d = os.path.join(base, str(name))
+        if os.path.isfile(os.path.join(d, "model.bin")) and os.path.isfile(os.path.join(d, "config.json")):
+            return d
+    return ""
+
+
 def model_ready(name):
-    """Есть ли модель в кэше huggingface (без сети). Путь к своей папке с моделью тоже считается."""
-    if os.path.isdir(name):
+    """Есть ли модель: вшитая, в кэше huggingface (без сети) или своя папка."""
+    if os.path.isdir(name) or bundled_model(name):
         return True
     try:
         from huggingface_hub import snapshot_download
@@ -508,13 +519,14 @@ def _whisper(name):
         if name not in _models:
             ensure_model(name)  # нет в кэше и нет сети: один раз понятная ошибка, дальше быстро
             from faster_whisper import WhisperModel
+            name_src = bundled_model(name) or name
             try:
-                m = WhisperModel(name, device="cuda", compute_type="float16")
+                m = WhisperModel(name_src, device="cuda", compute_type="float16")
                 import numpy as _np  # без нужных библиотек CUDA модель создаётся, но падает при первом распознавании
                 list(m.transcribe(_np.zeros(16000, dtype="float32"))[0])
                 _models[name] = m
             except Exception:
-                _models[name] = WhisperModel(name, device="cpu", compute_type="int8")
+                _models[name] = WhisperModel(name_src, device="cpu", compute_type="int8")
         return _models[name]
 
 

@@ -1,22 +1,26 @@
-; Установщик Клиппера для Windows (Inno Setup). Собирается в GitHub Actions.
+; Установщик Клиппера для Windows (Inno Setup). Одно окно: запустил, подождал, программа открылась.
+; Всё нужное (в том числе модель распознавания речи) уже внутри, после установки ничего не докачивается.
 #define AppVer GetEnv("KLIPPER_VERSION")
 [Setup]
 AppId={{6E1B3C0A-5D7E-4A1B-9C0D-4B6F2A7E91C3}
 AppName=Клиппер
 AppVersion={#AppVer}
 DefaultDirName={localappdata}\Programs\Klipper
-DefaultGroupName=Клиппер
 PrivilegesRequired=lowest
 OutputDir=..\dist
 OutputBaseFilename=Klipper-Setup
 Compression=lzma2/fast
-SolidCompression=yes
+SolidCompression=no
+LZMAUseSeparateProcess=yes
 WizardStyle=modern dark
 WizardImageFile=side.bmp
 WizardSmallImageFile=small.bmp
 SetupIconFile=icon.ico
-DisableWelcomePage=no
+DisableWelcomePage=yes
+DisableDirPage=yes
 DisableProgramGroupPage=yes
+DisableReadyPage=yes
+DisableFinishedPage=yes
 CloseApplications=yes
 RestartApplications=no
 AppPublisher=Клиппер
@@ -26,20 +30,19 @@ ArchitecturesInstallIn64BitMode=x64compatible
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 
-[Tasks]
-Name: "desktop"; Description: "Ярлык на рабочем столе"
-Name: "autostart"; Description: "Запускать вместе с Windows"; Flags: unchecked
+[Messages]
+russian.SetupAppTitle=Клиппер
+russian.SetupWindowTitle=Установка Клиппера
+russian.WizardInstalling=Устанавливаю Клиппер
+russian.InstallingLabel=Подожди пару минут. Всё нужное уже внутри, после установки ничего докачивать не придётся. Программа откроется сама.
 
 [Files]
 Source: "..\dist\Klipper\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [Icons]
-Name: "{group}\Клиппер"; Filename: "{app}\Klipper.exe"
-Name: "{group}\Удалить Клиппер"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\Клиппер"; Filename: "{app}\Klipper.exe"; Tasks: desktop
-
-[Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Klipper"; ValueData: """{app}\Klipper.exe"""; Tasks: autostart; Flags: uninsdeletevalue
+Name: "{autoprograms}\Клиппер"; Filename: "{app}\Klipper.exe"
+Name: "{autodesktop}\Клиппер"; Filename: "{app}\Klipper.exe"
+Name: "{autoprograms}\Удалить Клиппер"; Filename: "{uninstallexe}"
 
 [Run]
-Filename: "{app}\Klipper.exe"; Description: "Запустить Клиппер"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Klipper.exe"; Flags: nowait runasoriginaluser

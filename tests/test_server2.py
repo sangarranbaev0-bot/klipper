@@ -77,3 +77,43 @@ def test_clip_route_serves_only_media(env):
     with pytest.raises(urllib.error.HTTPError) as e:
         urllib.request.urlopen(url + "clip/c1.mp4.klipper.json")
     assert e.value.code == 404
+
+
+def test_google_client_file_is_validated_and_state_reports_it(env, tmp_path, monkeypatch):
+    url, out, clip = env
+    from klipper import publish
+    monkeypatch.setattr(publish, "USER_CLIENT", str(tmp_path / "gc.json"))
+    monkeypatch.setattr(publish, "bundled_client", lambda: False)
+    bad = tmp_path / "bad.json"; bad.write_text("{}")
+    assert "error" in call(url, "api/google/client", {"path": str(bad)})
+    assert call(url, "api/state", get=True)["google"]["ready"] is False
+    good = tmp_path / "good.json"; good.write_text(json.dumps({"installed": {"client_id": "i", "client_secret": "s"}}))
+    assert call(url, "api/google/client", {"path": str(good)})["ok"]
+    assert call(url, "api/state", get=True)["google"]["ready"] is True
+
+
+def test_youtube_connect_flow_and_disconnect(env, tmp_path, monkeypatch):
+    import time
+    url, out, clip = env
+    from klipper import publish
+    monkeypatch.setattr(publish, "TOKENS", str(tmp_path / "yt"))
+    monkeypatch.setattr(publish, "google_client_path", lambda c="": "/x.json")
+    monkeypatch.setattr(publish, "yt_connect", lambda sf="", name="": "Мой канал")
+    server.save_settings(server.merge_settings({"profiles": [{"id": "a", "name": "A", "sources": ["twitch.tv/a"]}]}))
+    assert call(url, "api/yt/connect", {"profile": "a"})["ok"]
+    for _ in range(50):
+        st = call(url, "api/state", get=True)["yt"]
+        if st["state"] != "waiting":
+            break
+        time.sleep(0.05)
+    assert st["state"] == "ok" and st["channel"] == "Мой канал"
+    assert "error" in call(url, "api/yt/connect", {"profile": "nope"})
+    assert call(url, "api/yt/disconnect", {"profile": "a"})["ok"]
+
+
+def test_autopilot_flag_is_saved_and_watch_started(env, monkeypatch):
+    url, out, clip = env
+    started = []
+    monkeypatch.setattr(server, "set_watch", lambda on: started.append(on))
+    assert call(url, "api/watch", {"on": True, "settings": {}})["ok"]
+    assert server.load_settings()["autopilot"] is True and started == [True]

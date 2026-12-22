@@ -37,6 +37,8 @@ def save(st):
 
 def kind(ch):
     ch = ch.strip()
+    if "kick.com" in ch:
+        return "kick", ch  # слежки за Kick нет: без этой ветки ник ушёл бы на Twitch и порезал бы чужой канал
     if "youtube.com" in ch or ch.startswith("@"):
         return "yt", ch if ch.startswith("http") else f"https://www.youtube.com/{ch}"
     m = re.search(r"(?:twitch\.tv|kick\.com)/([\w]+)", ch)
@@ -64,11 +66,20 @@ def latest(url, tab):
             for e in info.get("entries", []) if e.get("id")]
 
 
+def watch_list(cfg):
+    """Каналы для слежки: общий список и источники всех связок «стример → мой канал»."""
+    own = [c for c in cfg.get("channels") or [] if str(c).strip()]
+    prof = [x for p in cfg.get("profiles") or [] for x in p.get("sources", [])]
+    return list(dict.fromkeys(own + prof))
+
+
 def poll(channels, st, delay=300, now=time.time, live=is_live, lst=latest):
     """Один обход. Возвращает [(канал, url_записи)] что пора резать."""
     todo = []
     for ch in channels:
         k, url = kind(ch)
+        if k == "kick":
+            continue
         seen = st["seen"].setdefault(ch, [])
         first = ch not in st.get("init", {})
         if k == "tw":
@@ -115,7 +126,7 @@ class Watcher(threading.Thread):
         with PLAN_LOCK:
             st = load()
         found = []
-        for ch, url, vid in poll(cfg.get("channels", []), st):
+        for ch, url, vid in poll(watch_list(cfg), st):
             self.log(f"Автонарезка: новая запись {ch}")
             try:
                 clips = self.run_job(url, cfg)  # блокирует, пока режет

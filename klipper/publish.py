@@ -32,28 +32,89 @@ def tg_send(token, chat_id, path, caption="", as_file=False):
         raise RuntimeError(r.get("description", "Telegram отказал"))
 
 
-def _creds(secrets_file, name=""):
-    """Вход в YouTube. Токен лежит рядом с client_secret.json, у каждого профиля свой файл."""
+SCOPES = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"]
+TOKENS = os.path.join(os.path.expanduser("~"), ".klipper_yt")
+USER_CLIENT = os.path.join(os.path.expanduser("~"), ".klipper_google_client.json")
+
+
+def google_client_path(custom=""):
+    """Файл доступа Google: указанный вручную, выбранный пользователем или вшитый в программу при сборке."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for p in (custom, USER_CLIENT, os.path.join(here, "google_client.json")):
+        if p and os.path.isfile(p):
+            return p
+    return ""
+
+
+def bundled_client():
+    return os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "google_client.json"))
+
+
+def _tok(name, ext="json"):
+    return os.path.join(TOKENS, f"{'token' if ext == 'json' else 'channel'}_{name or 'main'}.{ext}")
+
+
+def yt_ok(name=""):
+    return os.path.isfile(_tok(name))
+
+
+def yt_channel(name=""):
+    try:
+        with open(_tok(name, "txt"), encoding="utf8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def yt_disconnect(name=""):
+    for ext in ("json", "txt"):
+        try:
+            os.unlink(_tok(name, ext))
+        except OSError:
+            pass
+
+
+def _creds(secrets_file="", name=""):
+    """Вход в YouTube. У каждого профиля свой токен в папке пользователя, а не рядом с программой (она может быть только для чтения)."""
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
     from google_auth_oauthlib.flow import InstalledAppFlow
-    scopes = ["https://www.googleapis.com/auth/youtube.upload"]
-    tok = os.path.join(os.path.dirname(secrets_file), f"klipper_youtube_token{'_' + name if name else ''}.json")
-    cred = Credentials.from_authorized_user_file(tok, scopes) if os.path.exists(tok) else None
-    if not cred or not cred.valid:
-        if cred and cred.refresh_token:
-            cred.refresh(Request())
-        else:
-            cred = InstalledAppFlow.from_client_secrets_file(secrets_file, scopes).run_local_server(port=0)
-        fd = os.open(tok, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            f.write(cred.to_json())
+    secrets_file = google_client_path(secrets_file)
+    if not secrets_file:
+        raise RuntimeError("Нет файла доступа Google (client_secret.json)")
+    tok = _tok(name)
+    cred = None
+    if os.path.exists(tok):
+        try:
+            cred = Credentials.from_authorized_user_file(tok, SCOPES)
+            if not cred.valid:
+                if not cred.refresh_token:
+                    raise ValueError
+                cred.refresh(Request())
+        except Exception:
+            cred = None  # токен старый, отозван или без нужных прав: входим заново
+    if cred is None:
+        cred = InstalledAppFlow.from_client_secrets_file(secrets_file, SCOPES).run_local_server(port=0)
+    os.makedirs(TOKENS, exist_ok=True)
+    fd = os.open(tok, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(cred.to_json())
     return cred
 
 
-def yt_connect(secrets_file, name=""):
-    """Открывает браузер Google: выбери нужный канал. Дальше загрузки идут без вопросов."""
-    _creds(secrets_file, name)
+def yt_connect(secrets_file="", name=""):
+    """Открывает браузер Google: выбери нужный канал. Возвращает его название, дальше загрузки идут без вопросов."""
+    from googleapiclient.discovery import build
+    cred = _creds(secrets_file, name)
+    items = build("youtube", "v3", credentials=cred).channels().list(part="snippet", mine=True).execute().get("items", [])
+    title = items[0]["snippet"]["title"] if items else ""
+    if not title:
+        yt_disconnect(name)
+        raise RuntimeError("У этого аккаунта Google нет канала YouTube. Создай канал и повтори")
+    fd = os.open(_tok(name, "txt"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf8") as f:
+        f.write(title)
+    return title
 
 
 def yt_upload(secrets_file, path, title, desc="", tags=(), privacy="private", name=""):
@@ -120,10 +181,12 @@ def publish_one(cfg, item):
             raise RuntimeError("Не заполнены токен и чат Telegram" + (f" в профиле «{cfg.get('name')}»" if name else ""))
         tg_send(cfg["tg_token"], cfg["tg_chat"], item["file"], item.get("caption", ""), cfg.get("tg_as_file", False))
     elif item["target"] == "youtube":
-        if not cfg.get("yt_secrets"):
-            raise RuntimeError("Не указан client_secret.json для YouTube" + (f" в профиле «{cfg.get('name')}»" if name else ""))
+        if name and not yt_ok(name):
+            raise RuntimeError(f"YouTube не подключён в профиле «{cfg.get('name')}»")
+        if not google_client_path(cfg.get("yt_secrets", "")):
+            raise RuntimeError("Нет файла доступа Google для YouTube")
         tags = [t.strip() for t in cfg.get("yt_tags", "").split(",") if t.strip()]
-        yt_upload(cfg["yt_secrets"], item["file"], item.get("caption") or cfg.get("yt_title", "Клип"),
+        yt_upload(cfg.get("yt_secrets", ""), item["file"], item.get("caption") or cfg.get("yt_title", "Клип"),
                   cfg.get("yt_desc", ""), tags, cfg.get("yt_privacy", "private"), name)
     else:
         raise ValueError("неизвестная цель: " + item["target"])

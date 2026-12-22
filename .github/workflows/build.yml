@@ -3,6 +3,11 @@
 name: Build
 on:
   workflow_dispatch:
+    inputs:
+      release:
+        description: "Выпустить релиз (false: только собрать и проверить размеры)"
+        type: boolean
+        default: true
   push:
     tags: ["v*"]
 permissions:
@@ -18,12 +23,28 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install -r requirements.txt pyinstaller
+      - name: Модель распознавания речи (входит в установщик, потом ничего не докачивается)
+        shell: bash
+        run: |
+          python - <<'PY'
+          from huggingface_hub import snapshot_download
+          snapshot_download("Systran/faster-whisper-small", local_dir="klipper/models/small",
+                            allow_patterns=["config.json", "model.bin", "tokenizer.json", "vocabulary.*", "preprocessor_config.json"])
+          PY
+          ls -la klipper/models/small
+      - name: Файл доступа Google (если задан секрет GOOGLE_CLIENT_JSON)
+        shell: bash
+        env:
+          GC: ${{ secrets.GOOGLE_CLIENT_JSON }}
+        run: |
+          if [ -n "$GC" ]; then printf '%s' "$GC" > klipper/google_client.json; echo "Google client: вшит"; else echo "Google client: не задан"; fi
       - name: Build
         shell: bash
         run: |
           SEP=":"; [ "$RUNNER_OS" = "Windows" ] && SEP=";"
           ICON="installer/icon.ico"; [ "$RUNNER_OS" = "macOS" ] && ICON="installer/icon.icns"
-          pyinstaller --noconfirm --windowed --name Klipper --icon "$ICON" \
+          EXTRA=""; [ -f klipper/google_client.json ] && EXTRA="--add-data klipper/google_client.json${SEP}klipper"
+          pyinstaller --noconfirm --windowed $EXTRA --add-data "klipper/models${SEP}klipper/models" --name Klipper --icon "$ICON" \
             --add-data "klipper/ui${SEP}klipper/ui" \
             --collect-all faster_whisper --collect-all ctranslate2 --collect-all imageio_ffmpeg \
             --collect-all yt_dlp --collect-all keyring --collect-all googleapiclient --collect-all google_auth_oauthlib --collect-data cv2 --collect-all webview \
@@ -48,6 +69,7 @@ jobs:
             dist/Klipper.dmg
   release:
     needs: build
+    if: github.event_name != 'workflow_dispatch' || inputs.release
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -2,3 +2,6 @@
 __pycache__/
 dist/
 build/
+
+klipper/models/
+klipper/google_client.json

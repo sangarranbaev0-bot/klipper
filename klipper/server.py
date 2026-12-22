@@ -49,6 +49,7 @@ lock = threading.Lock()
 SECRETS = ("tg_token",)  # хранятся в системном хранилище ключей, если оно есть
 TOKEN = secrets.token_urlsafe(24)  # ключ сессии: без него /api/* не отвечает, чужой локальный процесс не подключится
 MODEL = {"state": "idle", "pct": 0, "err": ""}
+YT = {"profile": "", "state": "idle", "channel": "", "err": ""}  # вход в YouTube идёт в браузере, страница опрашивает это состояние
 
 
 def merge_settings(new):
@@ -83,7 +84,8 @@ def public_settings():
     """Настройки для страницы: секреты заменены на «***»."""
     d = load_settings()
     d.update({k: "***" for k in SECRETS if d.get(k)})
-    d["profiles"] = [dict(p, tg_token="***" if p.get("tg_token") else "") for p in d.get("profiles", [])]
+    d["profiles"] = [dict(p, tg_token="***" if p.get("tg_token") else "", yt_ok=publish.yt_ok(p["id"]),
+                          yt_channel=publish.yt_channel(p["id"])) for p in d.get("profiles", [])]
     return d
 
 
@@ -445,7 +447,8 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({**job, "settings": public_settings(), "out_dir": str(OUT),
                                    "watching": bool(watch["w"]), "presets": presets(),
                                    "plan": watcher.load().get("plan", []), "styles": filler.STYLES,
-                                   "queue": len(queue), "update": UPD, "model": MODEL, "history": read_history()})
+                                   "queue": len(queue), "update": UPD, "model": MODEL, "yt": YT,
+                                   "google": {"ready": bool(publish.google_client_path()), "bundled": publish.bundled_client()}, "history": read_history()})
         if path == "/api/frame":
             try:
                 q = dict(x.split("=", 1) for x in self.path.split("?", 1)[1].split("&"))
@@ -511,8 +514,9 @@ class H(BaseHTTPRequestHandler):
     def post_api(self, body):
         if self.path == "/api/watch":
             cfg = merge_settings(body.get("settings", {}))
+            cfg["autopilot"] = bool(body.get("on"))
             save_settings(cfg)
-            set_watch(bool(body.get("on")))
+            set_watch(cfg["autopilot"])
             return self.send_json({"ok": True})
         if self.path == "/api/queue":
             queue.append({"source": body["source"], "settings": body.get("settings", {})})
@@ -630,16 +634,38 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/api/yt/connect":
             cfg = load_settings()
             p = publish.find_profile(cfg, body["profile"]) if body.get("profile") else dict(cfg, id="", name="общий")
-            if not p.get("yt_secrets"):
-                raise ValueError("Сначала укажи путь к client_secret.json")
+            client = publish.google_client_path(p.get("yt_secrets", ""))
+            if not client:
+                raise ValueError("Нужен файл доступа Google: выбери client_secret.json")
+            if YT["state"] == "waiting":
+                raise RuntimeError("Вход в YouTube уже идёт: закончи его в браузере")
+            YT.update(profile=p["id"], state="waiting", channel="", err="")
 
             def auth():
                 try:
-                    publish.yt_connect(p["yt_secrets"], p["id"])
-                    log_line(f"YouTube подключён: {p.get('name') or 'профиль'}")
+                    title = publish.yt_connect(client, p["id"])
+                    YT.update(state="ok", channel=title)
+                    log_line(f"YouTube подключён: {title}")
                 except Exception as e:
+                    YT.update(state="error", err=safe.redact(e) or "Вход не удался")
                     log_line("YouTube не подключён: " + safe.redact(e))
             threading.Thread(target=auth, daemon=True).start()
+            return self.send_json({"ok": True})
+        if self.path == "/api/yt/disconnect":
+            publish.find_profile(load_settings(), body["profile"]) if body.get("profile") else None
+            publish.yt_disconnect(body.get("profile", ""))
+            YT.update(profile="", state="idle", channel="", err="")
+            return self.send_json({"ok": True})
+        if self.path == "/api/google/client":
+            f = Path(str(body.get("path", "")).strip().strip('"'))
+            try:
+                d = json.loads(f.read_text("utf8"))
+                c = d.get("installed") or d.get("web") or {}
+                if not (c.get("client_id") and c.get("client_secret")):
+                    raise ValueError
+            except (OSError, ValueError):
+                raise ValueError("Это не файл доступа Google. Нужен client_secret.json типа «Приложение для ПК»")
+            safe.write_json(Path(publish.USER_CLIENT), d)
             return self.send_json({"ok": True})
         if self.path == "/api/publish":
             f = Path(body["file"]).resolve()
@@ -660,6 +686,8 @@ class H(BaseHTTPRequestHandler):
 
 def serve(port=0):
     srv = ThreadingHTTPServer(("127.0.0.1", port), H)
+    if load_settings().get("autopilot") and not watch["w"]:
+        set_watch(True)  # после перезапуска или автозапуска продолжаем следить
     threading.Thread(target=bg_check, daemon=True).start()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, f"http://127.0.0.1:{srv.server_address[1]}/"

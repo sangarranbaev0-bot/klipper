@@ -437,3 +437,11 @@ def test_signals_downsample_and_chat(tmp_path, monkeypatch):
     assert s["t"][1] - s["t"][0] == 3 and s["chat"].index(1.0) in range(220, 240)
     with pytest.raises(RuntimeError):
         core.signals("https://twitch.tv/videos/1", {}, None)
+
+
+def test_bundled_model_counts_as_ready(tmp_path, monkeypatch):
+    d = tmp_path / "models" / "small"; d.mkdir(parents=True)
+    (d / "model.bin").write_bytes(b"x"); (d / "config.json").write_text("{}")
+    monkeypatch.setattr(core.os.path, "dirname", lambda p, _o=core.os.path.dirname: str(tmp_path) if p.endswith("core.py") else _o(p))
+    assert core.bundled_model("small") == str(d) and core.model_ready("small")
+    assert core.bundled_model("large-v3") == ""
