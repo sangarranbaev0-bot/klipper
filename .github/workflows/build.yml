@@ -26,7 +26,7 @@ jobs:
           pyinstaller --noconfirm --windowed --name Klipper --icon "$ICON" \
             --add-data "klipper/ui${SEP}klipper/ui" \
             --collect-all faster_whisper --collect-all ctranslate2 --collect-all imageio_ffmpeg \
-            --collect-all yt_dlp --collect-all googleapiclient --collect-all google_auth_oauthlib --collect-data cv2 --collect-all webview \
+            --collect-all yt_dlp --collect-all keyring --collect-all googleapiclient --collect-all google_auth_oauthlib --collect-data cv2 --collect-all webview \
             main.py
       - name: Windows installer
         if: runner.os == 'Windows'

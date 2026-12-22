@@ -1,6 +1,6 @@
 """Локальный сервер: интерфейс в браузере/окне + JSON-API. Только stdlib."""
 import json
-import re, mimetypes, os, subprocess, sys, threading, time, urllib.parse
+import hmac, re, mimetypes, secrets, os, subprocess, sys, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -45,7 +45,9 @@ cancel = threading.Event()
 lock = threading.Lock()
 
 
-SECRETS = ("tg_token", "yt_secrets")
+SECRETS = ("tg_token",)  # хранятся в системном хранилище ключей, если оно есть
+TOKEN = secrets.token_urlsafe(24)  # ключ сессии: без него /api/* не отвечает, чужой локальный процесс не подключится
+MODEL = {"state": "idle", "pct": 0, "err": ""}
 
 
 def merge_settings(new):
@@ -59,9 +61,21 @@ def merge_settings(new):
 
 def load_settings():
     try:
-        return {**core.DEFAULTS, **json.loads(SETTINGS.read_text("utf8"))}
+        d = {**core.DEFAULTS, **json.loads(SETTINGS.read_text("utf8"))}
     except Exception:
-        return dict(core.DEFAULTS)
+        d = dict(core.DEFAULTS)
+    for k in SECRETS:
+        if not d.get(k):
+            d[k] = safe.secret_get(k)
+    return d
+
+
+def save_settings(cfg):
+    out = dict(cfg)
+    for k in SECRETS:
+        if out.get(k) and safe.secret_set(k, out[k]):
+            out[k] = ""  # в файл секрет не пишем, он в хранилище ключей
+    safe.write_json(SETTINGS, out)
 
 
 def start_job(body):
@@ -69,7 +83,7 @@ def start_job(body):
         if job["running"]:
             return {"error": "Уже идёт нарезка"}
         cfg = merge_settings(body.get("settings", {}))
-        safe.write_json(SETTINGS, cfg)
+        save_settings(cfg)
         job.update(running=True, log=[], progress=0.0, clips=[], error=None)
         cancel.clear()
 
@@ -316,6 +330,9 @@ class H(BaseHTTPRequestHandler):
                     return
                 left -= len(chunk)
 
+    def token_ok(self):
+        return hmac.compare_digest(self.headers.get("X-Klipper-Token", ""), TOKEN)
+
     def bad_host(self):
         # защита от чужих сайтов (DNS rebinding): принимаем только свой адрес
         if self.headers.get("Host", "").split(":")[0] not in ("127.0.0.1", "localhost"):
@@ -326,13 +343,21 @@ class H(BaseHTTPRequestHandler):
         if self.bad_host():
             return
         path = self.path.split("?")[0]
+        if path.startswith("/api/") and not self.token_ok():
+            return self.send_error(403)
         if path == "/":
-            return self.send_file(UI / "index.html")
+            page = (UI / "index.html").read_text("utf8").replace("__TOKEN__", TOKEN).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(page)))
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+            self.end_headers()
+            return self.wfile.write(page)
         if path == "/api/state":
             return self.send_json({**job, "settings": {**load_settings(), **{k: "***" for k in SECRETS if load_settings().get(k)}}, "out_dir": str(OUT),
                                    "watching": bool(watch["w"]), "presets": presets(),
                                    "plan": watcher.load().get("plan", []), "styles": filler.STYLES,
-                                   "queue": len(queue), "update": UPD, "history": read_history()})
+                                   "queue": len(queue), "update": UPD, "model": MODEL, "history": read_history()})
         if path == "/api/frame":
             try:
                 q = dict(x.split("=", 1) for x in self.path.split("?", 1)[1].split("&"))
@@ -365,6 +390,8 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.bad_host() or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
             return self.send_error(403)  # чужая страница не может отправить JSON-запрос без разрешения (CORS)
+        if not self.token_ok():
+            return self.send_error(403)
         n = int(self.headers.get("Content-Length") or 0)
         if not 0 <= n <= 5_000_000:
             return self.send_error(413)
@@ -390,7 +417,7 @@ class H(BaseHTTPRequestHandler):
     def post_api(self, body):
         if self.path == "/api/watch":
             cfg = merge_settings(body.get("settings", {}))
-            safe.write_json(SETTINGS, cfg)
+            save_settings(cfg)
             set_watch(bool(body.get("on")))
             return self.send_json({"ok": True})
         if self.path == "/api/queue":
@@ -401,6 +428,24 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"ok": True})
         if self.path == "/api/history/clear":
             safe.write_json(HISTORY, [])
+            return self.send_json({"ok": True})
+        if self.path == "/api/quit":
+            self.send_json({"ok": True})
+            threading.Timer(0.5, lambda: os._exit(0)).start()
+            return
+        if self.path == "/api/model/download":
+            name = body.get("name", "small")
+            if name not in ("tiny", "base", "small", "medium", "large-v3") or MODEL["state"] == "download":
+                raise ValueError("Неизвестная модель или скачивание уже идёт")
+
+            def dl():
+                MODEL.update(state="download", pct=0, err="")
+                try:
+                    core.ensure_model(name, lambda f: MODEL.update(pct=int(f * 100)))
+                    MODEL.update(state="ready", pct=100)
+                except Exception as e:
+                    MODEL.update(state="error", err=safe.redact(e))
+            threading.Thread(target=dl, daemon=True).start()
             return self.send_json({"ok": True})
         if self.path == "/api/update/install":
             threading.Thread(target=install_update, daemon=True).start()

@@ -137,7 +137,7 @@ def test_publish_only_current_clips(tmp_path):
     srv, url = server.serve(0)
     import urllib.request, urllib.error
     r = urllib.request.Request(url + "api/publish", json.dumps({"file": str(f), "target": "telegram"}).encode(),
-                               {"Content-Type": "application/json"})
+                               {"Content-Type": "application/json", "X-Klipper-Token": server.TOKEN})
     assert "только клипы" in json.loads(urllib.request.urlopen(r).read())["error"]
 
 
@@ -161,7 +161,7 @@ def test_plan_ops_use_stable_ids(tmp_path):
     srv, url = server.serve(0)
     import urllib.request
     def op(name, **b):
-        r = urllib.request.Request(url + "api/plan/" + name, json.dumps(b).encode(), {"Content-Type": "application/json"})
+        r = urllib.request.Request(url + "api/plan/" + name, json.dumps(b).encode(), {"Content-Type": "application/json", "X-Klipper-Token": server.TOKEN})
         urllib.request.urlopen(r).read()
     op("up", id="b")  # сосед выше уже выложен: порядок и время не меняются
     assert [p["id"] for p in watcher.load()["plan"]] == ["a", "b", "c"]
@@ -169,3 +169,23 @@ def test_plan_ops_use_stable_ids(tmp_path):
     assert [p["id"] for p in watcher.load()["plan"]] == ["a", "c", "b"]
     op("remove", id="a")
     assert [p["id"] for p in watcher.load()["plan"]] == ["c", "b"]
+
+
+def test_api_requires_session_key():
+    import urllib.request, urllib.error
+    srv, url = server.serve(0)
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(url + "api/state")
+    assert e.value.code == 403
+    ok = urllib.request.urlopen(urllib.request.Request(url + "api/state", headers={"X-Klipper-Token": server.TOKEN}))
+    assert ok.status == 200
+    assert server.TOKEN in urllib.request.urlopen(url).read().decode() or "__TOKEN__" not in open(server.UI / "index.html", encoding="utf8").read()
+
+
+def test_token_goes_to_keychain_not_file(monkeypatch):
+    store = {}
+    monkeypatch.setattr(server.safe, "secret_set", lambda k, v: store.__setitem__(k, v) or True)
+    monkeypatch.setattr(server.safe, "secret_get", lambda k: store.get(k, ""))
+    server.save_settings({**server.core.DEFAULTS, "tg_token": "TOP-SECRET-1"})
+    assert "TOP-SECRET-1" not in server.SETTINGS.read_text("utf8")
+    assert server.load_settings()["tg_token"] == "TOP-SECRET-1"

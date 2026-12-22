@@ -1,17 +1,63 @@
 """Запуск: python main.py  — откроется окно (pywebview) или вкладка браузера."""
-import sys, time, webbrowser
+import os, socket, sys, time, webbrowser
+from pathlib import Path
 from klipper import server
 
-srv, url = server.serve()
-try:
-    import webview
-    webview.create_window("Клиппер", url, width=1180, height=800)
-    webview.start()
-except Exception:  # pywebview нет или нет WebView — открываем в браузере
-    webbrowser.open(url)
-    print("Клиппер открыт в браузере:", url, "(Ctrl+C — выход)")
+LOCK_PORT = 47652
+PORT_FILE = Path.home() / ".klipper_port"
+
+
+def take_lock():
+    """Занимает сокет-замок; None, если уже запущен другой экземпляр."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        while True:
-            time.sleep(3600)
-    except KeyboardInterrupt:
-        sys.exit(0)
+        if os.name == "nt":
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        s.bind(("127.0.0.1", LOCK_PORT))
+        s.listen(1)
+        return s
+    except OSError:
+        s.close()
+        return None
+
+
+class Api:
+    def pick_file(self):
+        import webview
+        r = webview.windows[0].create_file_dialog(
+            webview.OPEN_DIALOG, file_types=("Видео (*.mp4;*.mkv;*.mov;*.avi;*.webm;*.ts)",))
+        return r[0] if r else ""
+
+    def pick_folder(self):
+        import webview
+        r = webview.windows[0].create_file_dialog(webview.FOLDER_DIALOG)
+        return r[0] if r else ""
+
+
+if __name__ == "__main__":
+    lock = take_lock()
+    if lock is None:
+        try:
+            old = PORT_FILE.read_text("utf8").strip()
+            if old.startswith("http://127.0.0.1:"):
+                webbrowser.open(old)
+                sys.exit(0)
+        except OSError:
+            pass  # файла нет или устарел — запускаем новый
+    srv, url = server.serve()
+    try:
+        PORT_FILE.write_text(url, "utf8")
+    except OSError:
+        pass
+    try:
+        import webview
+        webview.create_window("Клиппер", url, width=1180, height=800, js_api=Api())
+        webview.start()
+    except Exception:  # pywebview нет или нет WebView — открываем в браузере
+        webbrowser.open(url)
+        print("Клиппер открыт в браузере:", url, "(Ctrl+C — выход)")
+        try:
+            while True:
+                time.sleep(3600)
+        except KeyboardInterrupt:
+            sys.exit(0)

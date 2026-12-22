@@ -4,6 +4,7 @@
 поэтому одинаково на Windows и macOS.
 """
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 import json, math, os, random, re, shutil, subprocess, sys, tempfile, threading
 import numpy as np
 from . import chat
@@ -16,6 +17,8 @@ DEFAULTS = {
     "pre": 20,              # секунд до пика
     "post": 12,             # секунд после пика
     "min_gap": 90,          # минимум между клипами
+    "snap_phrases": True,   # границы клипа подгоняются под фразы (нужны субтитры/слова)
+    "rating_ref": 4.0,      # «яркий» момент: ниже этого оценка 10 не выдаётся
     "skip_start": 0,        # не искать в первых N сек
     "skip_end": 0,          # и в последних N сек
     "layout": "center",     # center | facecam | blur
@@ -96,7 +99,7 @@ def duration(path):
 
 # ---------- поиск моментов ----------
 
-def audio_energy(path, start=0, end=0, cancel=None, progress=None):
+def audio_energy(path, start=0, end=0, cancel=None, progress=None, dur=None):
     """Громкость по секундам (RMS), читаем поток ffmpeg, память почти не растёт."""
     args = [ffmpeg_exe(), "-hide_banner", "-loglevel", "error"]
     if start:
@@ -105,21 +108,29 @@ def audio_energy(path, start=0, end=0, cancel=None, progress=None):
     if end:
         args += ["-t", str(end - start)]
     args += ["-vn", "-ac", "1", "-ar", str(SR), "-f", "s16le", "-"]
-    total = (end or duration(path)) - start
+    total = (end or dur or duration(path)) - start
     p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **NO_WINDOW)
-    out, chunk = [], SR * 2
+    out, chunk, tail = [], SR * 2 * 120, b""  # по 2 минуты за раз, секунды считает numpy
     try:
         while True:
             if cancel and cancel.is_set():
                 p.kill()
                 raise InterruptedError
-            b = p.stdout.read(chunk)
-            if not b:
+            b = tail + p.stdout.read(chunk)
+            if len(b) == len(tail):
                 break
-            x = np.frombuffer(b[: len(b) // 2 * 2], dtype=np.int16).astype(np.float32)
-            out.append(float(np.sqrt(np.mean(x * x))) if x.size else 0.0)
-            if progress and len(out) % 60 == 0:
+            n = len(b) // 2
+            x = np.frombuffer(b[: n * 2], dtype=np.int16).astype(np.float32)
+            full = n // SR * SR
+            if full:
+                out.extend(np.sqrt(np.mean(x[:full].reshape(-1, SR) ** 2, axis=1)).tolist())
+            tail = b[full * 2:]
+            if progress:
                 progress(len(out) / max(total, 1))
+        n = len(tail) // 2  # последняя неполная секунда
+        if n:
+            x = np.frombuffer(tail[: n * 2], dtype=np.int16).astype(np.float32)
+            out.append(float(np.sqrt(np.mean(x * x))))
     finally:
         p.stdout.close()
         p.wait()
@@ -174,7 +185,8 @@ def score_energy(rms):
     db = 20 * np.log10(rms + 1.0)
     k = np.ones(5) / 5
     smooth = np.convolve(db, k, mode="same")
-    base = np.convolve(db, np.ones(61) / 61, mode="same")  # фон за минуту
+    w = min(61, db.size - 1 + db.size % 2)  # окно не длиннее ряда, иначе "same" вернёт массив длиннее
+    base = np.convolve(db, np.ones(w) / w, mode="same")  # фон за минуту
     z = (smooth - base) / (db.std() + 1e-6)
     jump = np.maximum(0, smooth - np.roll(smooth, 3))
     sc = z + jump / (db.std() + 1e-6)
@@ -279,8 +291,8 @@ def layout_graph(cfg, face=None):
                 f"[1:v]scale=1080:612:force_original_aspect_ratio=increase,crop=1080:612[fill];"
                 f"[cam][game][fill]vstack=inputs=3,setsar=1")
     if lay in ("blur", "movie"):
-        return ("[0:v]split[a][b];[a]scale=1080:1920:force_original_aspect_ratio=increase,"
-                "crop=1080:1920,boxblur=25:5[bg];[b]scale=1080:-2[fg];"
+        return ("[0:v]split[a][b];[a]scale=270:480:force_original_aspect_ratio=increase,"
+                "crop=270:480,boxblur=6:2,scale=1080:1920:flags=bilinear[bg];[b]scale=1080:-2[fg];"
                 "[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1")
     if lay == "face":  # крупно, окно 9:16 вокруг лица
         fx, fy = face or (0.5, 0.5)
@@ -360,9 +372,60 @@ _models = {}
 _mlock = threading.Lock()
 
 
+_failed = {}  # имя модели -> ошибка: после первого сбоя скачивания не пытаемся снова до конца запуска
+
+
+def _repo(name):
+    from faster_whisper.utils import _MODELS
+    return _MODELS.get(name) or f"Systran/faster-whisper-{name}"
+
+
+def model_ready(name):
+    """Есть ли модель в кэше huggingface (без сети). Путь к своей папке с моделью тоже считается."""
+    if os.path.isdir(name):
+        return True
+    try:
+        from huggingface_hub import snapshot_download
+        snapshot_download(_repo(name), local_files_only=True)
+        return True
+    except Exception:
+        return False
+
+
+def ensure_model(name, progress=None):
+    """Скачивает модель распознавания речи, progress(доля 0..1). Без интернета: RuntimeError по-русски."""
+    if name in _failed:
+        raise _failed[name]
+    if model_ready(name):
+        return
+    from huggingface_hub import snapshot_download
+    from tqdm.auto import tqdm
+    bars, last = {}, [0.0]
+
+    class Bar(tqdm):  # общий процент по всем скачиваемым файлам (полоски в байтах)
+        def update(self, n=1):
+            r = super().update(n)
+            if getattr(self, "unit", "") == "B" and progress:
+                bars[id(self)] = (self.n, self.total or 0)
+                tot = sum(t for _, t in bars.values())
+                if tot:
+                    last[0] = max(last[0], min(1.0, sum(d for d, _ in bars.values()) / tot))
+                    progress(last[0])
+            return r
+    try:
+        snapshot_download(_repo(name), tqdm_class=Bar)
+    except Exception as e:
+        _failed[name] = RuntimeError(f"Не удалось скачать модель распознавания речи «{name}»: проверь интернет и повтори. "
+                                     f"Субтитры и поиск слов без неё недоступны ({type(e).__name__})")
+        raise _failed[name] from e
+    if progress:
+        progress(1.0)
+
+
 def _whisper(name):
     with _mlock:
         if name not in _models:
+            ensure_model(name)  # нет в кэше и нет сети: один раз понятная ошибка, дальше быстро
             from faster_whisper import WhisperModel
             try:
                 m = WhisperModel(name, device="cuda", compute_type="float16")
@@ -427,6 +490,30 @@ def make_ass(words, cfg, label=""):
         text = ass_text(" ".join(w[0] for w in g)).upper()
         lines.append(f"Dialogue: 0,{_ts(g[0][1])},{_ts(end)},Default,,0,0,0,,{text}")
     return head + "\n".join(lines) + "\n"
+
+
+def snap_to_phrases(words, start, end, dur, cfg):
+    """Подгоняет границы клипа под фразы. words — [(слово, с, по)] в секундах всего видео.
+    Фраза кончается на паузе от 0.5 с или на . ? ! …  Начало сдвигается не больше чем на 3 с раньше,
+    конец продлевается не больше чем на 4 с (и не за длину видео). Нет слов или выключено: без изменений."""
+    if not (cfg.get("snap_phrases") and words):
+        return start, end
+    ph, cur = [], [words[0]]
+    for prev, w in zip(words, words[1:]):
+        if w[1] - prev[2] >= 0.5 or prev[0].rstrip().endswith((".", "?", "!", "…")):
+            ph.append((cur[0][1], cur[-1][2]))
+            cur = []
+        cur.append(w)
+    ph.append((cur[0][1], cur[-1][2]))
+    for ps, pe in ph:
+        if ps + 0.05 < start < pe - 0.05 and start - ps <= 3:
+            start = max(0.0, ps - 0.1)
+            break
+    for ps, pe in ph:
+        if ps + 0.05 < end < pe - 0.05 and pe - end <= 4:
+            end = min(float(dur), pe + 0.15)
+            break
+    return start, end
 
 
 def transcribe_clip(src, a, b, cfg):
@@ -640,9 +727,10 @@ def split_parts(total, cfg):
     return [(a, b) for a, b in parts if b - a >= 10]
 
 
-def rate(moments, ref):
-    """Оценка 1–10: сила момента относительно самого яркого места всего видео (не ниже 2.0)."""
-    ref = max(float(ref), 2.0)
+def rate(moments, ref, floor=None):
+    """Оценка 1–10: сила момента относительно самого яркого места видео, но не ниже порога «яркого» момента
+    (rating_ref), чтобы в слабом видео не было десяток."""
+    ref = max(float(ref), DEFAULTS["rating_ref"] if floor is None else float(floor))
     for m in moments:
         m["rating"] = int(min(10, max(1, round(1 + 9 * m["score"] / ref))))
         m["label"] = "В Shorts" if m["rating"] >= 8 else "Можно" if m["rating"] >= 5 else "Проходная"
@@ -695,9 +783,24 @@ def run(source, out_dir, cfg, log, progress, cancel):
     name = re.sub(r"[^\w\-]+", "_", os.path.splitext(os.path.basename(source))[0])[:32]
     name += "_" + hashlib.md5(os.path.abspath(source).encode("utf8", "replace")).hexdigest()[:4]
     log(f"Видео {int(dur // 60)} мин. Ищу яркие моменты по звуку…")
-    rms = audio_energy(source, cfg["start"], end, cancel, lambda f: progress(0.2 + f * 0.3))
+    rms = audio_energy(source, cfg["start"], end, cancel, lambda f: progress(0.2 + f * 0.3), dur)
+    need_words = cfg["subtitles"] or cfg["mask_profanity"] or cfg["skip_casino"]
+    model_err = None
+    if (need_words or cfg["words"].strip()) and not model_ready(cfg["whisper_model"]):
+        step = [-1]
+
+        def dl(f):
+            if int(f * 20) > step[0]:  # в лог не чаще раза на 5%
+                step[0] = int(f * 20)
+                log(f"Скачиваю модель распознавания речи {step[0] * 5}%")
+        try:
+            ensure_model(cfg["whisper_model"], dl)
+        except RuntimeError as e:
+            model_err = str(e)
+            need_words = False
+            log("Внимание: " + model_err)
     hits = []
-    if cfg["words"].strip():
+    if cfg["words"].strip() and not model_err:
         log("Ищу слова в речи (долго на длинных видео)…")
         hits = phrase_boost(source, cfg["words"], cfg["whisper_model"], cfg["start"], end, cancel)
     if rms.size == 0 and cfg["mode"] != "parts":
@@ -706,6 +809,8 @@ def run(source, out_dir, cfg, log, progress, cancel):
     for a_, b_ in cfg["skip_ranges"]:  # заставки и повторы из режима папки
         score[max(0, int(a_ - cfg["start"])): max(0, int(b_ - cfg["start"]))] = 0
     if cfg["phrase_only"]:
+        if model_err:
+            raise RuntimeError(model_err)
         if not hits:
             raise RuntimeError("Этих слов в речи не нашлось")
         score = np.zeros_like(score)  # остаются только места со словами
@@ -736,31 +841,55 @@ def run(source, out_dir, cfg, log, progress, cancel):
     if not cand:
         raise RuntimeError("Ярких моментов не нашлось. Уменьши отступы или длину минимального промежутка.")
     log(f"Кандидатов: {len(cand)}. Режу клипы…")
-    need_words = cfg["subtitles"] or cfg["mask_profanity"] or cfg["skip_casino"]
-    done = []
-    for m in cand:
-        if len(done) >= want:
-            break
-        if cancel and cancel.is_set():
-            raise InterruptedError
-        words, warn = None, None
-        if need_words:
-            try:
-                words = transcribe_clip(source, m["start"], m["end"], cfg)
-            except Exception as e:
-                warn = f"речь не распознана: {e}"
-        if cfg["skip_casino"] and words and is_casino(words):
-            log(f"Пропущен момент {int(m['peak'])} с: казино/ставки")
-            continue
-        out = free_name(out_dir, name, len(done) + 1)
-        warn = cut_clip(source, m, out, cfg, words) or warn
+    snap = cfg["snap_phrases"] and cfg["subtitles"] and cfg["mode"] != "parts"
+    # два клипа режутся одновременно только на 4+ ядрах: энкодер x264 и так занимает все ядра
+    workers = 2 if (os.cpu_count() or 1) >= 4 else 1
+    done, jobs = [], []
+
+    def finish(m, out, warn, fut):
+        warn = fut.result() or warn
         done.append({**m, "file": out, "warn": warn})
-        used.append(m["peak"])
         log(f"Клип {len(done)}/{want} готов" + (f" ({warn})" if warn else ""))
         progress(0.5 + 0.5 * len(done) / want)
+
+    pool = ThreadPoolExecutor(workers)
+    try:
+        for m in cand:
+            if len(jobs) >= want:
+                break
+            if cancel and cancel.is_set():
+                raise InterruptedError
+            words, warn = None, None
+            if model_err and (cfg["subtitles"] or cfg["mask_profanity"]):
+                warn = ("Без субтитров: " if cfg["subtitles"] else "Распознавание речи недоступно: ") + model_err
+            if need_words:
+                try:
+                    ws, we = (max(0.0, m["start"] - 3), min(dur, m["end"] + 4)) if snap else (m["start"], m["end"])
+                    raw = transcribe_clip(source, ws, we, cfg)
+                    if snap:  # слова вокруг клипа нужны, чтобы найти границы фраз
+                        a2, b2 = snap_to_phrases([(w, ws + s_, ws + e_) for w, s_, e_ in raw], m["start"], m["end"], dur, cfg)
+                        m = {**m, "start": a2, "end": b2}
+                        raw = [(w, s_ + ws - a2, e_ + ws - a2) for w, s_, e_ in raw]
+                        words = [w for w in raw if w[2] > 0 and w[1] < b2 - a2]
+                    else:
+                        words = raw
+                except Exception as e:
+                    warn = f"речь не распознана: {e}"
+            if cfg["skip_casino"] and words and is_casino(words):
+                log(f"Пропущен момент {int(m['peak'])} с: казино/ставки")
+                continue
+            out = free_name(out_dir, name, len(jobs) + 1)
+            jobs.append((m, out, warn, pool.submit(cut_clip, source, m, out, cfg, words)))
+            used.append(m["peak"])
+            if workers == 1:
+                finish(*jobs[-1])
+        for j in jobs[len(done):]:
+            finish(*j)
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
     if not done:
         raise RuntimeError("Все найденные моменты оказались с казино/ставками.")
-    rate(done, score.max() if score.size else 0)
+    rate(done, score.max() if score.size else 0, cfg["rating_ref"])
     done.sort(key=lambda c: -c["rating"])
     if cfg["mode"] == "best":
         json.dump(used, open(_used_path(out_dir, name), "w"))

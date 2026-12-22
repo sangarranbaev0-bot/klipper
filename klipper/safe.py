@@ -83,3 +83,24 @@ def clean_settings(src, defaults):
 def ass_text(s):
     """Текст для субтитров без переводов строк и тегов."""
     return re.sub(r"[\r\n{}\\]", " ", str(s)).strip()
+
+
+SERVICE = "Klipper"
+
+
+def secret_set(name, value):
+    """Кладёт секрет в системное хранилище (Windows Credential Manager, macOS Keychain). False, если его нет."""
+    try:
+        import keyring
+        keyring.set_password(SERVICE, name, value)
+        return True
+    except Exception:
+        return False
+
+
+def secret_get(name):
+    try:
+        import keyring
+        return keyring.get_password(SERVICE, name) or ""
+    except Exception:
+        return ""

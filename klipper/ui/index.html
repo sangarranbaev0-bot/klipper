@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><title>Клиппер</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="klipper-token" content="__TOKEN__">
 <style>
 :root{--bg:#0f1115;--card:#171a21;--line:#262b36;--tx:#e8eaf0;--mut:#8b93a5;--ac:#7c5cff;--ok:#3ecf8e;--warn:#f5b84b;--err:#ff6b6b}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif}
@@ -21,7 +22,7 @@ button.full{width:100%}button.sec{background:#262b36}button.sm{padding:5px 10px;
 .tabs b.on{color:var(--tx);border-color:var(--ac)}
 .tab{display:none}.tab.on{display:block}
 .bar{height:8px;background:#0f1115;border-radius:8px;overflow:hidden;margin:12px 0}.bar i{display:block;height:100%;width:0;background:var(--ac);transition:width .4s}
-#log{font:12px/1.5 ui-monospace,Consolas,monospace;color:var(--mut);max-height:120px;overflow:auto;white-space:pre-wrap}
+#log{font:12px/1.5 ui-monospace,Consolas,monospace;color:var(--mut);max-height:180px;min-height:60px;overflow:auto;white-space:pre-wrap}
 .err{color:var(--err);margin-top:8px}.hint{color:var(--mut);font-size:12px;margin-top:6px}
 #clips{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-top:14px}
 .clip{background:#0f1115;border:1px solid var(--line);border-radius:10px;overflow:hidden;position:relative}
@@ -31,21 +32,36 @@ button.full{width:100%}button.sec{background:#262b36}button.sm{padding:5px 10px;
 .badge.w{background:var(--warn)}.badge.l{background:#8b93a5}
 .empty{color:var(--mut);padding:30px 0;text-align:center}
 .plan{font-size:12px;color:var(--mut);margin-top:6px}.plan div{padding:3px 0;border-bottom:1px solid var(--line)}
+.modes{display:flex;gap:4px;margin-bottom:12px;background:#0f1115;border-radius:10px;padding:3px;width:max-content}
+.modes b{padding:6px 14px;border-radius:8px;cursor:pointer;color:var(--mut);font-size:13px}.modes b.on{background:var(--ac);color:#fff}
+#simple{display:none}body.simple #simple{display:block}body.simple #tabs,body.simple #panes,body.simple #detail{display:none}
+body.simple #source{font-size:16px;padding:14px}
+.big{font-size:16px;padding:14px}.seg{display:flex;gap:6px}.seg b{flex:1;text-align:center;padding:9px;border:1px solid var(--line);border-radius:8px;cursor:pointer;color:var(--mut);font-size:13px}.seg b.on{border-color:var(--ac);color:var(--tx);background:#1f2230}
+#eta{color:var(--mut);font-size:12px}
 .right h3{margin:18px 0 0;font-size:13px;color:var(--mut)}
 </style></head><body><div class="wrap">
 <div class="card">
+  <div class="modes" id="modes"><b data-m="simple">Просто</b><b data-m="full">Подробно</b></div>
+  <button id="quit" class="sec sm" style="display:none;float:right">Закрыть программу</button>
   <h1>Клиппер <button id="updb" class="sm" style="display:none;vertical-align:middle;margin-left:8px"></button></h1><div class="sub">Длинное видео → вертикальные клипы 9:16</div>
   <label>Ссылка (YouTube, Twitch, VK…) или путь к файлу</label>
   <input id="source" placeholder="https://… или C:\Видео\stream.mp4" autofocus>
-  <button id="go" class="full">Сделать клипы</button>
+  <div class="row" style="grid-template-columns:1fr auto"><button id="pickf" class="sec">Выбрать файл</button><button id="pickd" class="sec" title="Папка с сериями">Папка…</button></div>
+  <div class="hint" id="pickhint"></div>
+  <div id="simple">
+   <label>Куда</label><div class="seg" id="seg"><b data-t="shorts" class="on">Shorts / Reels / TikTok</b><b data-t="telegram">Telegram</b></div>
+   <label>Сколько клипов: <span id="s_cn">5</span></label><input id="s_clips" type="range" min="1" max="10" value="5">
+   <label class="chk"><input id="s_subs" type="checkbox"> Субтитры</label>
+  </div>
+  <button id="go" class="full big">Сделать клипы</button>
   <button id="stop" class="full sec" style="display:none">Остановить</button>
   <div class="tabs" id="tabs"></div><div id="panes"></div>
-  <button id="open" class="full sec">Открыть папку с клипами</button>
+  <button id="open" class="full sec" style="margin-top:14px">Открыть папку с клипами</button>
 </div>
 <div class="card right">
   <div id="pv" style="display:none;margin-bottom:14px;text-align:center"><div style="font-size:12px;color:var(--mu);margin-bottom:6px">Так будет выглядеть клип <span id="pvs"></span></div><img id="pvi" style="height:420px;aspect-ratio:9/16;object-fit:contain;background:#000;border-radius:12px;border:1px solid #262b36"></div>
   <div id="status">Готов к работе</div>
-  <div class="bar"><i id="pb"></i></div>
+  <div class="bar"><i id="pb"></i></div><div id="eta"></div>
   <div id="log"></div><div id="err" class="err"></div>
   <div id="clips"><div class="empty">Вставь ссылку или путь к видео и нажми «Сделать клипы»</div></div>
   <h3>План публикаций</h3><div id="plan" class="plan"></div>
@@ -102,6 +118,9 @@ const TABS={
  ['yt_secrets','YouTube: путь к client_secret.json','t'],['yt_auto','Сами выкладывать на YouTube Shorts','b'],
  ['yt_privacy','Кто увидит','s',[['private','Только я'],['unlisted','По ссылке'],['public','Все']]],
  ['yt_title','Название, если нет подписи','t'],['yt_desc','Описание','t'],['yt_tags','Теги (через запятую)','t']]};
+const _m=document.querySelector('meta[name=klipper-token]'),TOKEN=(_m&&!/^_+TOKEN_+$/.test(_m.content))?_m.content:''; // литерал-плейсхолдер здесь нельзя: сервер заменяет его по всей странице
+const H=(h)=>TOKEN?{...h,'X-Klipper-Token':TOKEN}:{...h};
+const api=(u,o={})=>fetch(u,{...o,headers:H(o.headers||{})});
 const F={};let cur=Object.keys(TABS)[0],inited=false,shown='';
 function mk(){$('tabs').innerHTML=Object.keys(TABS).map(k=>`<b data-k="${k}" class="${k==cur?'on':''}">${k}</b>`).join('');
  $('panes').innerHTML=Object.entries(TABS).map(([k,fs])=>`<div class="tab ${k==cur?'on':''}" data-k="${k}">`+fs.map(f=>{F[f[0]]=f;const id='f_'+f[0],t=f[2];
@@ -115,6 +134,7 @@ function extra(k){
   <div class="row"><button class="sec sm" id="pload" style="margin-top:6px">Применить</button><button class="sec sm" id="psave" style="margin-top:6px">Сохранить текущие</button></div>
   <button class="sec sm" id="pdel" style="margin-top:6px">Удалить пресет</button>
   <button class="sec sm" id="pick" style="margin-top:10px">Выбрать вебку и размытие на кадре</button><div class="hint">Нужен видеофайл на диске (путь в поле сверху).</div>
+  <button class="sec sm" id="mdl" style="margin-top:6px">Скачать модель заранее</button><div class="hint" id="mhint"></div>
   <label>Генератор залипалок</label><div class="row"><select id="fstyle"></select><input id="fsec" type="number" value="45" min="10" max="300"></div>
   <button class="sec sm" id="fgen" style="margin-top:6px">Создать ролик и подставить</button><div class="hint" id="fhint"></div>`;
  if(k=='Автонарезка')return `<button id="watch" class="full">Включить автонарезку</button><div class="hint">Программа должна быть открыта (можно свернуть). Twitch: когда стрим закончится, через 5 минут нарежет запись. YouTube: каждое новое видео. Уже вышедшее до включения не режется.</div>`;
@@ -132,7 +152,7 @@ function val(f,v){const e=$('f_'+f[0]),t=f[2];
 function fill(s){last=s;for(const k in F)if(s[k]!==undefined&&$('f_'+k))val(F[k],s[k])}
 function read(){const s={...last};for(const k in F){const e=$('f_'+k);if(!e)continue;const t=F[k][2];
  s[k]=t=='b'?e.checked:t=='n'?+e.value:t=='c'?e.value.split(',').map(Number):t=='r'?e.value.split('\n').map(x=>x.trim()).filter(Boolean):t=='l'?e.value.split(',').map(x=>x.trim()).filter(Boolean):e.value}return s}
-async function post(u,b){return (await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})})).json()}
+async function post(u,b){return (await api(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})})).json()}
 let rc=[],cam=null,blurs=[],drag=null;
 function redraw(){const cv=$('pcv'),im=$('pimg');cv.width=im.clientWidth;cv.height=im.clientHeight;const c=cv.getContext('2d');c.clearRect(0,0,cv.width,cv.height);
  const d=(r,col)=>{if(!r)return;c.strokeStyle=col;c.lineWidth=3;c.fillStyle=col+'33';c.fillRect(r[0]*cv.width,r[1]*cv.height,r[2]*cv.width,r[3]*cv.height);c.strokeRect(r[0]*cv.width,r[1]*cv.height,r[2]*cv.width,r[3]*cv.height)};
@@ -140,7 +160,8 @@ function redraw(){const cv=$('pcv'),im=$('pimg');cv.width=im.clientWidth;cv.heig
 function bindPick(){
  $('pick').onclick=()=>{const src=$('source').value.trim();if(!src){$('err').textContent='Сначала укажи путь к видеофайлу';return}
   cam=(last.facecam||[0,0,.262,.262]);blurs=(last.blur_areas||[]).slice();loadFrame();$('dlg').showModal()};
- const loadFrame=()=>{$('pimg').onload=redraw;$('pimg').src='/api/frame?src='+encodeURIComponent($('source').value.trim())+'&t='+$('pt').value+'&r='+Date.now()};
+ const loadFrame=()=>{const u='/api/frame?src='+encodeURIComponent($('source').value.trim())+'&t='+$('pt').value+'&r='+Date.now();
+  api(u).then(r=>r.ok?r.blob():Promise.reject()).then(b=>{const o=$('pimg').src;$('pimg').onload=redraw;$('pimg').src=URL.createObjectURL(b);if(o.startsWith('blob:'))URL.revokeObjectURL(o)}).catch(()=>{$('err').textContent='Не удалось получить кадр (нужен файл на диске)'})};
  $('preload').onclick=loadFrame;$('pclear').onclick=()=>{blurs=[];redraw()};
  $('pok').onclick=()=>{last.facecam=cam;last.blur_areas=blurs;$('f_facecam').value=cam.map(x=>+x.toFixed(3)).join(', ');$('dlg').close()};
  const cv=$('pcv'),pos=e=>{const b=cv.getBoundingClientRect();return[Math.min(Math.max((e.clientX-b.left)/b.width,0),1),Math.min(Math.max((e.clientY-b.top)/b.height,0),1)]};
@@ -152,6 +173,7 @@ function bind(){bindPick();
  on('pload',()=>{const p=pr[$('pset').value];if(p){last={...read(),...p};fill(last)}});
  on('psave',async()=>{const n=$('pname').value.trim()||$('pset').value;if(!n)return;await post('/api/preset',{name:n,settings:read()});$('pname').value=''});
  on('pdel',async()=>{await post('/api/preset/delete',{name:$('pset').value})});
+ on('mdl',async()=>{const r=await post('/api/model/download',{name:$('f_whisper_model').value});if(r&&r.error)$('mhint').textContent=r.error});
  on('fgen',async()=>{$('fhint').textContent='Рисую…';const r=await post('/api/filler',{style:$('fstyle').value,seconds:+$('fsec').value});
   if(r.error){$('fhint').textContent=r.error;return}$('f_filler_video').value=r.file;$('f_layout').value='filler';$('fhint').textContent='Готово: '+r.file});
  on('tr',async()=>{const src=$('source').value.trim();if(!src){$('err').textContent='Укажи видеофайл сверху';return}$('err').textContent='Рендерю тест…';const r=await post('/api/test_render',{source:src,settings:read(),t:30});if(r.error){$('err').textContent=r.error;return}$('err').textContent='';const v=$('trv');v.style.display='block';v.src=r.file;v.play()});
@@ -177,24 +199,26 @@ $('go').onclick=async()=>{const src=$('source').value.trim();if(!src){$('err').t
 $('stop').onclick=()=>post('/api/cancel');$('open').onclick=()=>post('/api/open');
 const fmt=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
 async function send(file,target){const r=await post('/api/publish',{file,target,caption:$('f_caption').value});$('err').textContent=r.error||'';if(!r.error)$('log').textContent+='\nОтправлено: '+file.split(/[\\/]/).pop()+' → '+target}
+let dest='shorts';
 function card(c){const n=c.file.split(/[\\/]/).pop(),cl=c.rating>=8?'':c.rating>=5?'w':'l';
  return `<div class="clip"><video src="/clip/${encodeURIComponent(n)}" controls preload="metadata"></video><span class="badge ${cl}">${c.rating}/10 · ${c.label}</span>
- <div class="m">${fmt(c.start)}–${fmt(c.end)}</div><div class="b"><button class="sm" data-t="telegram" data-f="${encodeURIComponent(c.file)}">Telegram</button><button class="sm sec" data-t="youtube" data-f="${encodeURIComponent(c.file)}">YouTube</button></div></div>`}
+ <div class="m">${fmt(c.start)}–${fmt(c.end)}</div><div class="b"><button class="sm" data-t="telegram" data-f="${encodeURIComponent(c.file)}">Telegram</button><button class="sm sec yt" data-t="youtube" data-f="${encodeURIComponent(c.file)}"${dest=='telegram'?' style="display:none"':''}>YouTube</button></div></div>`}
 function updUi(u){const b=$('updb');if(!b)return;const i=u.info;
  if(u.state=='download'){b.style.display='';b.disabled=true;b.textContent='Скачиваю '+u.pct+'%…'}
  else if(u.state=='ready'){b.style.display='';b.disabled=true;b.textContent='Запускаю установку…'}
  else if(u.state=='error'){b.style.display='';b.disabled=false;b.textContent='Ошибка, повторить';b.title=u.err}
  else if(i&&i.new){b.style.display='';b.disabled=false;b.textContent='Обновить до '+i.latest}
  else b.style.display='none'}
-async function tick(){try{const s=await (await fetch('/api/state')).json();updUi(s.update);
+async function tick(){try{const s=await (await api('/api/state')).json();updUi(s.update);
  pr=s.presets;watching=s.watching;
  if(!inited){mk();fill(s.settings);bind();inited=true}
  {const ks=Object.keys(pr).join('\n');if(ks!==window._pks){window._pks=ks;const v=$('pset').value;$('pset').innerHTML=Object.keys(pr).map(k=>`<option>${esc(k)}</option>`).join('');if(v)$('pset').value=v}};
  const fs=$('fstyle');if(fs&&!fs.options.length)fs.innerHTML=Object.entries(s.styles).map(([k,v])=>`<option value="${k}">${v}</option>`).join('');
  const w=$('watch');if(w){w.textContent=watching?'Выключить автонарезку':'Включить автонарезку';w.className='full '+(watching?'sec':'')}
+ modelUi(s.model);syncSimple();stageUi(s);
  $('go').disabled=s.running;$('stop').style.display=s.running?'block':'none';
- $('pb').style.width=(s.progress*100)+'%';$('log').textContent=s.log.join('\n');
- $('status').textContent=(watching?'Автонарезка включена · ':'')+(s.running?'Работаю…':s.error?'Ошибка':s.clips.length?'Готово: '+s.clips.length+' клипов':'Готов к работе');
+ $('pb').style.width=(s.progress*100)+'%';$('log').textContent=s.log.join('\n');$('log').scrollTop=1e9;
+ $('status').textContent=(watching?'Автонарезка включена · ':'')+(s.running?stageText(s):s.error?'Ошибка':s.clips.length?'Готово: '+s.clips.length+' клипов':'Готов к работе');
  if(s.error)$('err').textContent=s.error;
  const key=JSON.stringify(s.clips.map(c=>c.file));
  if(!s.running&&s.clips.length&&shown!=key){shown=key;$('clips').innerHTML=s.clips.map(card).join('');
@@ -205,5 +229,41 @@ async function tick(){try{const s=await (await fetch('/api/state')).json();updUi
   $('plan').querySelectorAll('button[data-o]').forEach(b=>b.onclick=()=>post('/api/plan/'+b.dataset.o,{id:b.dataset.i}));if($('pcd'))$('pcd').onclick=()=>post('/api/plan/clear_done',{})}
  if($('hist'))$('hist').innerHTML=(s.history||[]).slice(0,15).map(h=>`<div>${h.when} · ${esc(h.source.slice(0,40))} · ${h.error?'⚠ '+esc(h.error):h.clips+' клипов'}</div>`).join('')||'Пока пусто';
 }catch(e){}setTimeout(tick,1500)}
+// --- простой режим, выбор файла, этапы, модель, выход ---
+let mode='full';try{mode=localStorage.getItem('klipper-mode')||'simple'}catch(e){mode='simple'}
+function setMode(m){mode=m;try{localStorage.setItem('klipper-mode',m)}catch(e){}
+ document.body.classList.toggle('simple',m=='simple');document.querySelectorAll('#modes b').forEach(b=>b.classList.toggle('on',b.dataset.m==m));
+ if(m=='simple'){$('pv').style.display='none'}else if(inited)document.querySelector('#tabs b.on')?.click()}
+document.querySelectorAll('#modes b').forEach(b=>b.onclick=()=>setMode(b.dataset.m));setMode(mode);
+function syncSimple(){const c=$('f_clips'),s=$('f_subtitles');if(!c||document.activeElement===$('s_clips'))return;
+ if(!c.dataset.s){c.dataset.s=1;$('s_clips').value=Math.min(10,Math.max(1,+c.value||5));$('s_cn').textContent=$('s_clips').value;$('s_subs').checked=s.checked}}
+$('s_clips').oninput=e=>{$('s_cn').textContent=e.target.value;if($('f_clips'))$('f_clips').value=e.target.value};
+$('s_subs').onchange=e=>{if($('f_subtitles'))$('f_subtitles').checked=e.target.checked};
+document.addEventListener('input',e=>{if(e.target.id=='f_clips'){$('s_clips').value=Math.min(10,+e.target.value||1);$('s_cn').textContent=$('s_clips').value}if(e.target.id=='f_subtitles')$('s_subs').checked=e.target.checked});
+document.addEventListener('change',e=>{if(e.target.id=='f_subtitles')$('s_subs').checked=e.target.checked});
+document.querySelectorAll('#seg b').forEach(b=>b.onclick=()=>{dest=b.dataset.t;document.querySelectorAll('#seg b').forEach(x=>x.classList.toggle('on',x==b));
+ document.querySelectorAll('.clip .yt').forEach(y=>y.style.display=dest=='telegram'?'none':'')});
+const noWin=()=>!(window.pywebview&&window.pywebview.api);
+function setSrc(p){if(p){$('source').value=p;$('pickhint').textContent=''}}
+async function pickWith(fn){if(noWin()){$('pickhint').textContent='Окно выбора недоступно в браузере: вставь путь к файлу в поле выше.';$('source').focus();return}
+ try{setSrc(await window.pywebview.api[fn]())}catch(e){$('pickhint').textContent='Не удалось открыть выбор: вставь путь вручную'}}
+$('pickf').onclick=()=>pickWith('pick_file');$('pickd').onclick=()=>pickWith('pick_folder');
+addEventListener('dragover',e=>e.preventDefault());
+addEventListener('drop',e=>{e.preventDefault();const f=e.dataTransfer&&e.dataTransfer.files[0];if(!f)return;
+ const p=f.pywebviewFullPath||f.path;if(p)setSrc(p);else $('pickhint').textContent='Из браузера путь не виден: вставь его в поле выше.'});
+let t0=0;
+function stageText(s){const l=(s.log[s.log.length-1]||''),m=l.match(/Клип (\d+)\/(\d+)/),p=s.progress;
+ if(m)return `Рендер ${m[1]} из ${m[2]}`;if(/Скачиваю/.test(l)||(p<.2&&/https?:/.test($('source').value)&&!s.log.some(x=>/Ищу яркие/.test(x))))return 'Скачиваю видео…';
+ if(/Ищу слова|Whisper|распозн/i.test(l))return 'Распознаю речь…';if(/Режу клипы/.test(l))return 'Рендер…';
+ if(/Файл \d+\/\d+/.test(l))return l;return 'Ищу яркие моменты…'}
+function stageUi(s){if(s.running){if(!t0)t0=Date.now();const p=s.progress,e=(Date.now()-t0)/1000;
+  $('eta').textContent=p>.05?'Осталось примерно '+(p>.98?'меньше минуты':Math.ceil(e*(1-p)/p/60)+' мин'):'Оцениваю время…'}else{t0=0;$('eta').textContent=''}}
+function modelUi(m){const b=$('mdl');if(!b||!m)return;const h=$('mhint');
+ if(m.state=='download'){b.disabled=true;h.textContent='Скачиваю модель '+(m.pct||0)+'%…'}
+ else{b.disabled=false;h.textContent=m.state=='ready'?'Модель скачана':m.state=='error'?'Ошибка: '+(m.err||''):''}}
+$('quit').onclick=async()=>{try{await post('/api/quit',{})}catch(e){}document.body.innerHTML='<p style="padding:30px">Программа закрыта. Можно закрыть вкладку.</p>'};
+const showQuit=()=>{$('quit').style.display=noWin()?'':'none'};
+addEventListener('pywebviewready',showQuit);setTimeout(showQuit,1500);
+window.onerror=(m)=>{window._jsErr=(window._jsErr||[]).concat(m)};
 tick();
 </script></body></html>
