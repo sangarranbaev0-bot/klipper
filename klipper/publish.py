@@ -193,9 +193,7 @@ def publish_one(cfg, item):
 
 
 def with_ad(cfg, source="", pid=""):
-    """Копия настроек, где баннер связки (источник или id) стоит как картинка поверх клипа."""
+    """Копия настроек с баннерами связки (по id или источнику): их накладывает нарезка на каждый клип."""
     profs = [p for p in cfg.get("profiles") or [] if (p.get("id") == pid if pid else p in profiles_for(cfg, source))]
-    ad = next((p for p in profs if p.get("ad_image")), None)
-    if not ad:
-        return cfg
-    return dict(cfg, overlay_image=ad["ad_image"], overlay_pos=ad.get("ad_pos", "bottom"), overlay_size=ad.get("ad_size", 60))
+    ads = [b for p in profs for b in p.get("ads") or []]
+    return dict(cfg, banners=ads) if ads else cfg

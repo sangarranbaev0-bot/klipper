@@ -563,3 +563,114 @@ def hook_strength(rms, words=None):
         txt = _text([w for w in words if w[1] < 3.5])
         t = 1.0 if HOOK_RE.search(txt) or re.search(r"\bвот\b", txt, re.I) else 0.0
     return 0.6 * e + 0.4 * t
+
+
+# ---------- рекламные баннеры (видео или картинка) ----------
+
+IMG_EXT = (".png", ".jpg", ".jpeg", ".webp")
+BANNER_POS = {"top": "(W-w)/2:80", "bottom": "(W-w)/2:H-h-160", "center": "(W-w)/2:(H-h)/2",
+              "top-right": "W-w-40:80", "bottom-right": "W-w-40:H-h-160"}
+_AFMT = "aformat=sample_rates=44100:channel_layouts=stereo"
+_ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+        "-movflags", "+faststart", "-y"]
+
+
+def clean_banners(v):
+    """Баннеры связки: до 5, поля проверены (они попадают в ffmpeg). mode: over — поверх, stop — остановить клип и показать."""
+    out = []
+    for b in (v if isinstance(v, list) else [])[:50]:
+        if len(out) >= 5:
+            break
+        if not isinstance(b, dict) or not str(b.get("file", "")).strip():
+            continue
+
+        def num(k, lo, hi, d):
+            try:
+                return max(lo, min(hi, float(b.get(k, d))))
+            except (TypeError, ValueError):
+                return d
+        out.append({"file": str(b["file"]).strip()[:500], "mode": "stop" if b.get("mode") == "stop" else "over",
+                    "at": num("at", 0, 3600, 0), "until": num("until", 0, 3600, 0), "size": int(num("size", 10, 100, 50)),
+                    "pos": b.get("pos") if b.get("pos") in BANNER_POS else "bottom", "dur": num("dur", 1, 30, 5)})
+    return out
+
+
+def _banner_src(b):
+    """Входные ключи ffmpeg и длина баннера. Картинка показывается b['dur'] секунд."""
+    from . import core
+    f = b["file"]
+    if not os.path.isfile(f):
+        raise FileNotFoundError("Баннер не найден: " + f)
+    if f.lower().endswith(IMG_EXT):
+        d = float(b.get("dur", 5))
+        return ["-loop", "1", "-framerate", "30", "-t", f"{d:.2f}", "-i", f], d, False
+    d = core.duration(f)
+    if d <= 0:
+        raise ValueError("Баннер не читается: " + f)
+    return ["-i", f], min(d, 60.0), has_audio(f)
+
+
+def _banner_over(clip, b, total):
+    """Баннер поверх клипа один раз: с секунды at до until (0 — пока не кончится сам)."""
+    from . import core
+    at = min(float(b["at"]), max(0.0, total - 0.5))
+    ins, d, b_audio = _banner_src(b)
+    end = min(float(b["until"]) if b["until"] > at else total, total)
+    d = min(d, end - at)
+    if d <= 0.05:
+        return
+    w = int(round(1080 * b["size"] / 100 / 2)) * 2
+    g = (f"[1:v]scale={w}:-2,format=rgba,setpts=PTS-STARTPTS+{at:.3f}/TB[b];"
+         f"[0:v][b]overlay={BANNER_POS[b['pos']]}:enable='between(t,{at:.3f},{at + d:.3f})':eof_action=pass[vo]")
+    maps = ["-map", "[vo]"]
+    if has_audio(clip):
+        if b_audio:
+            ms = int(at * 1000)
+            g += (f";[1:a]{_AFMT},atrim=0:{d:.3f},asetpts=PTS-STARTPTS,adelay={ms}|{ms}[ba];"
+                  f"[0:a]{_AFMT}[ca];[ca][ba]amix=inputs=2:duration=first:normalize=0[ao]")
+            maps += ["-map", "[ao]"]
+        else:
+            maps += ["-map", "0:a"]
+    tmp = clip + ".bn.mp4"
+    r = core._run(["-i", clip, *ins, "-filter_complex", g, *maps, *_ENC, tmp])
+    if r.returncode:
+        raise RuntimeError("баннер не наложился: " + r.stderr.strip()[-300:])
+    os.replace(tmp, clip)
+
+
+def _banner_stop(clip, b, total):
+    """Останавливает клип на секунде at (кадр темнеет), играет баннер и продолжает клип с того же места."""
+    from . import core
+    t = max(0.5, min(float(b["at"]), total - 0.5))
+    ins, d, b_audio = _banner_src(b)
+    w = int(round(1080 * b["size"] / 100 / 2)) * 2
+    norm = "fps=30,setsar=1,format=yuv420p"
+    g = (f"[0:v]trim=0:{t:.3f},setpts=PTS-STARTPTS,{norm}[v1];"
+         f"[0:v]trim=start={t:.3f},setpts=PTS-STARTPTS,{norm}[v3];"
+         f"[0:v]trim=start={t:.3f},setpts=PTS-STARTPTS,select=eq(n\\,0),loop=loop=-1:size=1,trim=duration={d:.3f},"
+         f"setpts=PTS-STARTPTS,fps=30,eq=brightness=-0.35,format=yuv420p[fz];"
+         f"[1:v]scale={w}:-2,format=rgba,setpts=PTS-STARTPTS[bv];[fz][bv]overlay=(W-w)/2:(H-h)/2:eof_action=pass,"
+         f"setsar=1,format=yuv420p[v2];")
+    clip_a = has_audio(clip)
+    ca = "[0:a]" if clip_a else "[2:a]"
+    g += (f"{ca}{_AFMT},atrim=0:{t:.3f},asetpts=PTS-STARTPTS[a1];{ca}{_AFMT},atrim=start={t:.3f},asetpts=PTS-STARTPTS[a3];")
+    g += (f"[1:a]{_AFMT},atrim=0:{d:.3f},asetpts=PTS-STARTPTS[a2];" if b_audio else
+          f"anullsrc=r=44100:cl=stereo,atrim=0:{d:.3f},asetpts=PTS-STARTPTS[a2];")
+    sil = [] if clip_a else ["-f", "lavfi", "-t", f"{total:.2f}", "-i", "anullsrc=r=44100:cl=stereo"]
+    tmp = clip + ".bn.mp4"
+    r = core._run(["-i", clip, *ins, *sil, "-filter_complex", g + "[v1][a1][v2][a2][v3][a3]concat=n=3:v=1:a=1[vo][ao]",
+                   "-map", "[vo]", "-map", "[ao]", *_ENC, tmp])
+    if r.returncode:
+        raise RuntimeError("баннер не вставился: " + r.stderr.strip()[-300:])
+    os.replace(tmp, clip)
+
+
+def apply_banners(clip, banners):
+    """Баннеры «поверх» кладутся первыми (время по исходному клипу), потом вставки с остановкой с конца к началу,
+    чтобы секунды ранних вставок не сдвигались."""
+    from . import core
+    bs = clean_banners(banners)
+    for b in [x for x in bs if x["mode"] == "over"]:
+        _banner_over(clip, b, core.duration(clip))
+    for b in sorted((x for x in bs if x["mode"] == "stop"), key=lambda x: -x["at"]):
+        _banner_stop(clip, b, core.duration(clip))

@@ -780,6 +780,8 @@ def _cut_clip(src, m, out, cfg, words, work):
             warn.append(f"метаданные не созданы: {e}")
     if cfg["ad_file"]:
         insert_ad(out, cfg["ad_file"], cfg["ad_when"])
+    if cfg.get("banners"):  # баннеры связки: до заставок, время считается по самому клипу
+        extras.apply_banners(out, cfg["banners"])
     if cfg["intro_file"] or cfg["outro_file"]:
         extras.wrap_clip(out, cfg["intro_file"], cfg["outro_file"])
     return "; ".join(warn) or None
