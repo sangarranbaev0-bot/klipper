@@ -1,14 +1,22 @@
+"""Интерфейс на реальном сервере: структура (3 вкладки + настройки), ручная нарезка тестового видео, поля настроек."""
 import os, time, pytest
-import numpy as np
 from conftest import make_video
 from test_core import burst_env
 pw = pytest.importorskip("playwright.sync_api")
 from klipper import server
 
 
-def test_ui_modes_and_simple_run(tmp_path):
+def start(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "SETTINGS", tmp_path / "settings.json")
+    store = {}
+    monkeypatch.setattr(server.safe, "secret_set", lambda k, v: store.__setitem__(k, v) or True)
+    monkeypatch.setattr(server.safe, "secret_get", lambda k: store.get(k, ""))
+    return server.serve(0)
+
+
+def test_structure_and_manual_run(tmp_path, monkeypatch):
     src = make_video(tmp_path / "v.mp4", burst_env())
-    srv, url = server.serve(0)
+    srv, url = start(tmp_path, monkeypatch)
     errs = []
     with pw.sync_playwright() as p:
         b = p.chromium.launch()
@@ -16,31 +24,30 @@ def test_ui_modes_and_simple_run(tmp_path):
         pg.on("pageerror", lambda e: errs.append(str(e)))
         pg.goto(url)
         pg.wait_for_selector("#f_clips", state="attached")
-        assert pg.evaluate("document.body.classList.contains('simple')")  # по умолчанию просто
-        assert not pg.is_visible("#tabs") and pg.is_visible("#s_clips")
-        pg.wait_for_selector("#quit", state="visible", timeout=5000)  # браузерный режим
-        pg.click("#modes b[data-m=full]")
-        assert pg.is_visible("#tabs") and not pg.is_visible("#s_clips")
-        pg.reload(); pg.wait_for_selector("#f_clips", state="attached")
-        assert pg.is_visible("#tabs")  # режим запомнился
-        pg.click("#modes b[data-m=simple]")
+        # верхняя панель: 3 вкладки, шестерёнка; старых переключателей нет
+        assert pg.locator("#nav b").all_inner_texts() == ["Автопилот", "Вручную", "Клипы"]
+        assert pg.is_visible("#gear") and pg.locator("#modes, #tabs, #onb").count() == 0
+        assert pg.evaluate("document.querySelector('#nav b.on').dataset.v") == "auto"
+        assert pg.is_visible("#wiz") and pg.is_visible("#wz_src") and not pg.is_visible("#source")
+        assert pg.is_visible("#wz_yt") and pg.is_visible("#wz_go")
+        # ручная нарезка
+        pg.click("#nav b[data-v=manual]")
+        assert pg.is_visible("#source") and pg.is_visible("#s_clips") and pg.is_visible("#go")
         pg.fill("#source", src)
         pg.fill("#s_clips", "2")
         pg.uncheck("#s_subs")  # без сети модель Whisper не скачать
         pg.click("#go")
         pg.wait_for_selector("#clips video", state="attached", timeout=90000)
         assert pg.locator("#clips video").count() >= 1
+        pg.wait_for_selector("#v_clips.on", timeout=8000)  # после готовности открываются «Клипы»
+        assert "Готово" in pg.inner_text("#status") or pg.locator(".clip").count() >= 1
         b.close()
     srv.shutdown()
     assert not errs, errs
 
 
-def test_ui_profiles(tmp_path, monkeypatch):
-    monkeypatch.setattr(server, "SETTINGS", tmp_path / "settings.json")
-    store = {}
-    monkeypatch.setattr(server.safe, "secret_set", lambda k, v: store.__setitem__(k, v) or True)
-    monkeypatch.setattr(server.safe, "secret_get", lambda k: store.get(k, ""))
-    srv, url = server.serve(0)
+def test_settings_dialog_keeps_all_fields(tmp_path, monkeypatch):
+    srv, url = start(tmp_path, monkeypatch)
     errs = []
     with pw.sync_playwright() as p:
         b = p.chromium.launch()
@@ -48,25 +55,43 @@ def test_ui_profiles(tmp_path, monkeypatch):
         pg.on("pageerror", lambda e: errs.append(str(e)))
         pg.goto(url)
         pg.wait_for_selector("#f_clips", state="attached")
-        assert not pg.is_visible("#prof")  # профилей нет: выбора канала у клипов нет
-        pg.click("#modes b[data-m=full]")
-        pg.click("#tabs b[data-k=Публикация]")
-        pg.click("#pradd")
-        pg.fill("#pf_name", "Стример А")
-        pg.fill("#pf_sources", "twitch.tv/alpha\nkick.com/alpha")
-        pg.fill("#pf_tg_token", "123:SECRETTOKEN")
-        pg.fill("#pf_publish_times", "12:00, 18:00")
-        pg.click("#pradd")
-        pg.fill("#pf_name", "Стример Б")
-        assert pg.locator("#prsel option").count() == 2
-        assert pg.is_visible("#prof") or pg.evaluate("document.getElementById('profw').style.display") == "block"
-        pg.evaluate("fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json','X-Klipper-Token':TOKEN},body:JSON.stringify({settings:read()})})")
-        time.sleep(0.5)
+        ids = pg.evaluate("Object.keys(TABS).flatMap(k=>TABS[k]).filter(f=>f!='+').map(f=>f[0])")
+        assert len(ids) > 70
+        for f in ids:  # закрытое окно: все поля в DOM
+            assert pg.locator("#f_" + f).count() == 1, f
+        assert not pg.is_visible("#f_clips")
+        sent = pg.evaluate("Object.keys(read())")
+        assert all(f in sent for f in ids)
+        pg.click("#gear")
+        assert pg.is_visible("#set") and pg.is_visible("#f_clips")
+        assert pg.locator("#snav b").all_inner_texts() == ["Нарезка", "Оформление", "Уникализация", "Звук", "Публикация (общие)", "Сервис"]
+        assert not pg.is_visible("#f_min_gap")  # второстепенное спрятано в «Дополнительно»
+        pg.click(".tab.on summary")
+        assert pg.is_visible("#f_min_gap")
+        pg.fill("#f_clips", "7")
+        pg.click("#snav b[data-k=Сервис]")
+        assert not pg.is_visible("#mdl")  # «Скачать модель» лежит в «Дополнительно»
+        pg.click(".tab.on summary")
+        assert pg.is_visible("#mdl")
+        pg.click("#setx")
+        pg.wait_for_function("!document.getElementById('set').open")
+        time.sleep(0.6)
+        assert server.load_settings()["clips"] == 7  # закрытие окна сохраняет
         b.close()
     srv.shutdown()
-    cfg = server.load_settings()
-    a, bb = cfg["profiles"]
-    assert a["name"] == "Стример А" and a["sources"] == ["twitch.tv/alpha", "kick.com/alpha"]
-    assert a["publish_times"] == ["12:00", "18:00"] and a["tg_token"] == "123:SECRETTOKEN"
-    assert "SECRETTOKEN" not in server.SETTINGS.read_text("utf8") and bb["name"] == "Стример Б"
     assert not errs, errs
+
+
+def test_token_only_in_meta(tmp_path, monkeypatch):
+    srv, url = start(tmp_path, monkeypatch)
+    with pw.sync_playwright() as p:
+        b = p.chromium.launch()
+        pg = b.new_page()
+        pg.goto(url)
+        pg.wait_for_selector("#f_clips", state="attached")
+        html = pg.request.get(url).text()
+        assert "__TOKEN__" not in html and server.TOKEN in html
+        assert html.count(server.TOKEN) == 1  # только в мете
+        assert pg.evaluate("TOKEN") == server.TOKEN
+        b.close()
+    srv.shutdown()

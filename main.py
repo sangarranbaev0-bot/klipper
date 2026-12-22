@@ -35,6 +35,12 @@ class Api:
         r = webview.windows[0].create_file_dialog(webview.OPEN_DIALOG, file_types=(t.get(kind, t["video"]),))
         return r[0] if r else ""
 
+    def pick_json(self):
+        """Файл доступа Google (client_secret.json)."""
+        import webview
+        r = webview.windows[0].create_file_dialog(webview.OPEN_DIALOG, file_types=("Файл доступа Google (*.json)",))
+        return r[0] if r else ""
+
     def pick_folder(self):
         import webview
         r = webview.windows[0].create_file_dialog(webview.FOLDER_DIALOG)
