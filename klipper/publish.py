@@ -253,13 +253,17 @@ def publish_one(cfg, item):
         raise ValueError("неизвестная цель: " + item["target"])
 
 
-def with_ad(cfg, source="", pid=""):
+def with_ad(cfg, source="", pid="", presets=None):
     """Копия настроек для нарезки связки: её баннеры, номер связки и своя папка стримера (клипы разных стримеров не смешиваются)."""
     profs = [p for p in cfg.get("profiles") or [] if (p.get("id") == pid if pid else p in profiles_for(cfg, source))]
     if not profs:
         return cfg
     name = re.sub(r"[^\w\- ]", "", str(profs[0].get("name") or "")).strip()[:40] or profs[0]["id"]
     extra = {"link": profs[0]["id"], "out_sub": name}
+    look = (presets or {}).get(profs[0].get("preset") or "")
+    if isinstance(look, dict):  # у стримера свой пресет нарезки и оформления
+        from .safe import LOOK
+        extra.update({k: v for k, v in look.items() if k in LOOK})
     ads = [b for p in profs for b in p.get("ads") or []]
     if ads:
         extra["banners"] = ads

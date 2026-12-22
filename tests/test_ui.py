@@ -25,17 +25,17 @@ def test_structure_and_manual_run(tmp_path, monkeypatch):
         pg.goto(url)
         pg.wait_for_selector("#f_clips", state="attached")
         # верхняя панель: 3 вкладки, шестерёнка; старых переключателей нет
-        assert pg.locator("#nav b").all_inner_texts() == ["Автопилот", "Вручную", "Клипы"]
+        assert pg.locator("#nav b").all_inner_texts() == ["Автопилот", "Нарезка", "Клипы"]
         assert pg.is_visible("#gear") and pg.locator("#modes, #tabs, #onb").count() == 0
         assert pg.evaluate("document.querySelector('#nav b.on').dataset.v") == "auto"
         assert pg.is_visible("#wiz") and pg.is_visible("#wz_src") and not pg.is_visible("#source")
         assert pg.is_visible("#wz_yt") and pg.is_visible("#wz_go")
         # ручная нарезка
         pg.click("#nav b[data-v=manual]")
-        assert pg.is_visible("#source") and pg.is_visible("#s_clips") and pg.is_visible("#go")
+        assert pg.is_visible("#source") and pg.is_visible("[data-k=clips].q") and pg.is_visible("#go")
         pg.fill("#source", src)
-        pg.fill("#s_clips", "2")
-        pg.uncheck("#s_subs")  # без сети модель Whisper не скачать
+        pg.fill("#lp [data-k=clips]", "2")
+        pg.uncheck("#lp [data-k=subtitles]")  # без сети модель Whisper не скачать
         pg.click("#go")
         pg.wait_for_selector("#clips video", state="attached", timeout=90000)
         assert pg.locator("#clips video").count() >= 1
@@ -64,7 +64,7 @@ def test_settings_dialog_keeps_all_fields(tmp_path, monkeypatch):
         assert all(f in sent for f in ids)
         pg.click("#gear")
         assert pg.is_visible("#set") and pg.is_visible("#f_clips")
-        assert pg.locator("#snav b").all_inner_texts() == ["Нарезка", "Оформление", "Уникализация", "Звук", "Публикация (общие)", "Сервис"]
+        assert pg.locator("#snav b").all_inner_texts() == ["Поиск и нарезка", "Оформление", "Уникализация", "Звук", "Публикация (общие)", "Общее"]
         assert not pg.is_visible("#f_min_gap")  # второстепенное спрятано в «Дополнительно»
         pg.click(".tab.on summary")
         assert pg.is_visible("#f_min_gap")

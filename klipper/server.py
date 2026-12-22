@@ -176,7 +176,7 @@ def start_job(body):
         pid = str(body.get("profile") or "")
         if pid and not publish.find_profile(cfg, pid):
             return {"error": "Такой связки нет"}
-        cfg = publish.with_ad(cfg, pid=pid) if pid else cfg  # баннер связки ложится поверх клипов
+        cfg = publish.with_ad(cfg, pid=pid, presets=presets()) if pid else cfg  # баннер связки ложится поверх клипов
         job.update(running=True, log=[], progress=0.0, clips=[], error=None, link=cfg.get("link", ""), t0=time.time())
         cancel.clear()
 
@@ -241,7 +241,7 @@ def set_watch(on):
         w.stop.set()
         watch["w"] = None
     if on:
-        watch["w"] = watcher.Watcher(load_settings, run_blocking, log_line)
+        watch["w"] = watcher.Watcher(load_settings, run_blocking, log_line, presets=presets)
         watch["w"].start()
 
 
@@ -253,8 +253,7 @@ def presets():
 
 
 # ключи, которые входят в пресет оформления (не токены и не каналы)
-LOOK = ["layout", "facecam", "subtitles", "sub_font", "sub_size", "top_text", "mask_profanity", "filler_video",
-        "font_dir", "crf", "whisper_model"]
+LOOK = safe.LOOK
 
 
 def set_autostart(on):
@@ -612,7 +611,7 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"ok": True})
         if self.path == "/api/preset":
             p = presets()
-            p[body["name"]] = {k: body["settings"][k] for k in LOOK if k in body["settings"]}
+            p[body["name"]] = safe.clean_settings({k: body["settings"][k] for k in LOOK if k in body["settings"]}, core.DEFAULTS)
             safe.write_json(PRESETS, p)
             return self.send_json({"ok": True})
         if self.path == "/api/preset/delete":

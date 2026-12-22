@@ -200,3 +200,52 @@ def test_max_clips_limits_enqueue():
     st = {"plan": []}
     w.enqueue({"profiles": [p]}, st, [{"file": f"{i}.mp4"} for i in range(5)], "twitch.tv/alpha")
     assert [q["file"] for q in st["plan"]] == ["0.mp4", "1.mp4"]
+
+
+def test_preset_per_link_applies_look_only():
+    pr = {"Ночной": {"sub_size": 99, "find_laugh": 2, "particles": "embers", "tg_token": "SECRET", "profiles": []}}
+    cfg = {"profiles": safe.clean_profiles([{**PROF, "preset": "Ночной"}]), "sub_size": 78}
+    out = publish.with_ad(cfg, pid="a1", presets=pr)
+    assert out["sub_size"] == 99 and out["find_laugh"] == 2 and out["particles"] == "embers"
+    assert "tg_token" not in out and out["profiles"] == cfg["profiles"]
+    assert publish.with_ad(cfg, pid="a1")["sub_size"] == 78                          # без пресета настройки общие
+
+
+def test_find_sliders_are_numbers_and_embers_allowed():
+    from klipper import core
+    c = safe.clean_settings({"find_shots": "9", "find_wow": 4, "particles": "embers"}, core.DEFAULTS)
+    assert c == {"find_shots": 9, "find_wow": 4, "particles": "embers"}
+
+
+def test_sound_score_and_wow_words():
+    import numpy as np
+    from klipper import core
+    f = {"shot": [0] * 5 + [1.0] + [0] * 4, "laugh": [0] * 10}
+    s = core.sound_score(f, 10, {"find_shots": 8, "find_laugh": 7})
+    assert s.argmax() == 5 and s[5] > 1 and s[0] == 0
+    assert core.sound_score(f, 10, {"find_shots": 0, "find_laugh": 7}).sum() == 0     # ползунок 0 выключает признак
+    assert core.wow_times([("Ого!", 3, 4), ("ничего", 9, 10), ("себе", 10, 11), ("привет", 12, 13)]) == [3, 10]
+
+
+def test_feat_block_finds_shot_and_scream():
+    import numpy as np
+    from klipper import core
+    rng = np.random.default_rng(1); sr = core.SR
+    x = rng.normal(0, 300, (12, sr)).astype(np.float32)
+    x[4, 8000:8300] += rng.normal(0, 20000, 300) * np.exp(-np.arange(300) / 40)
+    x[8] += 9000 * np.sin(2 * np.pi * 2500 * np.arange(sr) / sr)
+    f = core._feat_block(x)
+    assert f["shot"].argmax() == 4 and f["scream"].argmax() == 8 and f["shot"][0] == 0
+
+
+def test_subtitle_position_in_ass():
+    from klipper import core
+    cfg = {**core.DEFAULTS}
+    w = [("привет", 0.0, 0.5)]
+    a = core.make_ass(w, cfg)
+    assert ",2,60,60," in a.split("Style: Default")[1].split("\n")[0]
+    top = core.make_ass(w, {**cfg, "sub_pos": "top"}).split("Style: Default")[1].split("\n")[0]
+    assert ",8,60,60,200,1" in top
+    mid = core.make_ass(w, {**cfg, "sub_pos": "middle"}).split("Style: Default")[1].split("\n")[0]
+    assert ",2,60,60," in mid and "60,60,9" in mid.replace(",2,60,60,", ",2,60,60,")
+    assert safe.clean_settings({"sub_pos": "evil"}, core.DEFAULTS) == {}

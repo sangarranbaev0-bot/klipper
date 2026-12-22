@@ -43,7 +43,16 @@ def _rect(v):
     return r
 
 
-PSTR = ("name", "tg_token", "tg_chat", "yt_secrets", "yt_title", "yt_desc", "yt_tags", "caption")
+# ключи, которые входят в пресет: поиск моментов и оформление (токены, каналы и пути публикации не входят)
+LOOK = ["layout", "facecam", "subtitles", "sub_font", "sub_size", "sub_style", "sub_pos", "sub_dy", "sub_emoji", "sub_highlight",
+        "sub_highlight_color", "top_text", "hook_text", "hook_secs", "mask_profanity", "filler_video", "font_dir", "crf",
+        "whisper_model", "clips", "len_min", "pre", "post", "min_gap", "skip_casino", "no_repeat", "words", "word_boost", "chat_weight",
+        "audio_weight", "find_loud", "find_shots", "find_laugh", "find_scream", "find_hit", "find_wow",
+        "fx_zoom", "fx_tilt", "fx_hue", "fx_grain", "fx_vignette", "fx_sharpen", "fx_border", "fx_border_color",
+        "fx_progress", "fx_progress_color", "fx_random", "fx_autozoom", "autozoom_pct", "cut_pauses", "particles",
+        "blur_areas", "blur_on", "overlay_image", "overlay_pos", "overlay_size", "ad_file", "ad_when", "norm_audio", "music_file",
+        "music_vol", "sfx", "intro_file", "outro_file"]
+PSTR = ("name", "tg_token", "tg_chat", "yt_secrets", "yt_title", "yt_desc", "yt_tags", "caption", "preset")
 TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
 
@@ -98,7 +107,10 @@ def clean_settings(src, defaults):
             elif k == "blur_areas":
                 v = [_rect(r) for r in v]
             elif k == "particles":
-                if v not in ("", "snow", "sparks"):
+                if v not in ("", "snow", "sparks", "embers"):
+                    continue
+            elif k == "sub_pos":
+                if v not in ("top", "middle", "bottom"):
                     continue
             elif k == "overlay_pos":
                 if v not in ("bottom", "top", "center", "top-right", "bottom-right"):

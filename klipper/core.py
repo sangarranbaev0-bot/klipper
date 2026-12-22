@@ -14,6 +14,7 @@ SR = 16000  # частота для анализа звука
 
 DEFAULTS = {
     "clips": 10,            # сколько клипов
+    "len_min": 10,          # минимальная длина клипа, сек
     "pre": 20,              # секунд до пика
     "post": 12,             # секунд после пика
     "min_gap": 90,          # минимум между клипами
@@ -36,6 +37,7 @@ DEFAULTS = {
     "chat_file": "",        # или файл чата JSON из TwitchDownloader
     "chat_weight": 0.7,
     "audio_weight": 0.3,
+    "find_loud": 3, "find_shots": 8, "find_laugh": 7, "find_scream": 0, "find_hit": 0, "find_wow": 0,  # «Что искать»: важность 0–10
     "chat_delay": 5,        # через сколько секунд после события чат реагирует
     "mode": "best",         # best = лучшие моменты, parts = всё видео по частям
     "part_by": "len",       # len = по длине части, count = по числу частей
@@ -57,6 +59,7 @@ DEFAULTS = {
     "fx_random": True,      # у каждого клипа своя случайная сила эффектов (до максимума)
     "blur_areas": [],       # области исходного кадра для размытия (реклама, ники): [x, y, w, h] долями
     "overlay_image": "", "overlay_pos": "bottom", "overlay_size": 60,  # картинка/логотип поверх (ширина, % кадра)
+    "blur_on": True,        # размытие включено (области остаются в настройках, даже когда выключено)
     "particles": "",        # snow | sparks | "" — частицы поверх клипа
     "ad_file": "", "ad_when": "middle",   # свой рекламный ролик: middle | end | секунда
     "part_text": "",        # подпись у частей, например «Часть {n} из {total}»
@@ -76,6 +79,8 @@ DEFAULTS = {
     "fx_autozoom": False,   # плавные наезды кадра на пиках громкости
     "autozoom_pct": 8,      # сила наезда, % (1..20)
     "sub_style": "classic", # см. SUB_STYLES
+    "sub_pos": "bottom",    # где субтитры: top | middle | bottom
+    "sub_dy": 0,            # сдвиг субтитров по высоте, пикселей (плюс — выше)
     "sub_emoji": False,     # эмодзи к словам (нужен системный шрифт с эмодзи)
     "sub_highlight": False, "sub_highlight_color": "#FFD400",  # ключевые слова другим цветом
     "cut_pauses": False, "pause_min": 0.45,  # вырезать паузы длиннее pause_min с и слова-паразиты
@@ -119,8 +124,45 @@ def duration(path):
 
 # ---------- поиск моментов ----------
 
-def audio_energy(path, start=0, end=0, cancel=None, progress=None, dur=None):
-    """Громкость по секундам (RMS), читаем поток ffmpeg, память почти не растёт."""
+FEATS = ("shot", "hit", "scream", "laugh")
+
+
+def _feat_block(x):
+    """Признаки звука по секундам из куска x [секунды, SR]: выстрел, удар, крик, смех (эвристики по спектру и резкости)."""
+    n = x.shape[0]
+    fr = x.reshape(n, 50, SR // 50)                       # кадры по 20 мс
+    e = np.sqrt((fr ** 2).mean(axis=2)) + 1.0
+    base = np.stack([e[:, max(0, k - 6):k].mean(axis=1) if k else e[:, 0] for k in range(50)], axis=1)
+    onset = e / base
+    k = onset.argmax(axis=1)
+    on = onset.max(axis=1)
+    pk = np.abs(x).max(axis=1) / 32768.0
+    loud = fr[np.arange(n), e.argmax(axis=1)]             # самый громкий кадр секунды
+    sp = np.abs(np.fft.rfft(loud, axis=1))
+    fq = np.fft.rfftfreq(loud.shape[1], 1 / SR)
+    cen = (sp * fq).sum(axis=1) / (sp.sum(axis=1) + 1e-6)
+    after = np.stack([e[i, k[i] + 1:k[i] + 6].mean() if k[i] < 49 else e[i, k[i]] for i in range(n)])
+    decay = after / e[np.arange(n), k]
+    sharp = np.clip((on - 3) / 7, 0, 1) * np.clip(pk * 2, 0, 1)
+    shot = sharp * (cen > 1500) * (decay < 0.5)
+    hit = sharp * (cen <= 1500)
+    full = np.abs(np.fft.rfft(x, axis=1)) ** 2
+    ff = np.fft.rfftfreq(SR, 1 / SR)
+    tot = full.sum(axis=1) + 1e-6
+    hi = full[:, (ff >= 1000) & (ff < 4000)].sum(axis=1) / tot
+    mid = full[:, (ff >= 300) & (ff < 3000)].sum(axis=1) / tot
+    rms = np.sqrt((x ** 2).mean(axis=1)) + 1.0
+    scream = np.clip((hi - 0.55) / 0.35, 0, 1) * np.clip(rms / (np.median(rms) * 2.5), 0, 2)
+    med = np.median(e)  # фон всего куска
+    mx = (e[:, 1:-1] > e[:, :-2]) & (e[:, 1:-1] >= e[:, 2:]) & (e[:, 1:-1] > med * 1.4)
+    peaks = mx.sum(axis=1)                                # хохот: много коротких всплесков за секунду
+    laugh = np.clip((peaks - 2) / 4, 0, 1) * np.clip((mid - 0.5) / 0.3, 0, 1) * np.clip(rms / (np.median(rms) * 1.5), 0, 1.5)
+    return {"shot": shot, "hit": hit, "scream": scream, "laugh": laugh}
+
+
+def audio_energy(path, start=0, end=0, cancel=None, progress=None, dur=None, feats=None):
+    """Громкость по секундам (RMS), читаем поток ffmpeg, память почти не растёт.
+    Если передан словарь feats, в него складываются признаки звука по секундам (выстрелы, удары, крики, смех)."""
     args = [ffmpeg_exe(), "-hide_banner", "-loglevel", "error"]
     if start:
         args += ["-ss", str(start)]
@@ -144,6 +186,9 @@ def audio_energy(path, start=0, end=0, cancel=None, progress=None, dur=None):
             full = n // SR * SR
             if full:
                 out.extend(np.sqrt(np.mean(x[:full].reshape(-1, SR) ** 2, axis=1)).tolist())
+                if feats is not None:
+                    for k_, v_ in _feat_block(x[:full].reshape(-1, SR)).items():
+                        feats.setdefault(k_, []).extend(v_.tolist())
             tail = b[full * 2:]
             if progress:
                 progress(len(out) / max(total, 1))
@@ -151,10 +196,41 @@ def audio_energy(path, start=0, end=0, cancel=None, progress=None, dur=None):
         if n:
             x = np.frombuffer(tail[: n * 2], dtype=np.int16).astype(np.float32)
             out.append(float(np.sqrt(np.mean(x * x))))
+            for k_ in (feats or {}):
+                feats[k_].append(0.0)
     finally:
         p.stdout.close()
         p.wait()
     return np.array(out, dtype=np.float32)
+
+
+def sound_score(feats, n, cfg):
+    """Добавка к оценке по ползункам «Что искать»: выстрелы, удары, крики, смех (каждый 0–10)."""
+    tot = np.zeros(n, np.float32)
+    for key, opt in (("shot", "find_shots"), ("hit", "find_hit"), ("scream", "find_scream"), ("laugh", "find_laugh")):
+        w = float(cfg.get(opt, 0) or 0) / 10
+        a = np.array(feats.get(key, []), np.float32)[:n]
+        if w <= 0 or a.size == 0 or not a.any():
+            continue
+        med = float(np.median(a))
+        sd = max(1.4826 * float(np.median(np.abs(a - med))), 0.5 * float(a.std()), 1e-3)
+        z = np.clip((a - med) / sd, 0, 6) / 3
+        tot[: z.size] += w * 2 * z
+    return tot
+
+
+WOW = ("ого", "вау", "жест", "офиге", "ахре", "охре", "капец", "пипец", "нифига", "невероят", "ничего себе", "ни фига", "ужас")
+
+
+def wow_times(words):
+    """Секунды, где сказаны восклицания и мат: «ого», «вау», «жесть», «ничего себе»…"""
+    out, prev = [], ""
+    for w, s_, _ in words:
+        t = re.sub(r"[^\w ]", "", w.lower())
+        if any(t.startswith(x) for x in WOW if " " not in x) or PROFANITY.search(t) or any((prev + " " + t).startswith(x) for x in WOW if " " in x):
+            out.append(s_)
+        prev = t
+    return out
 
 
 def common_ranges(a, b, win=20, thr=0.93, lo=10):
@@ -336,6 +412,9 @@ def pick_moments(score, cfg, extra_hits=(), avoid=()):
         t = off + i
         a = max(0.0, t - cfg["pre"])
         b = min(float(total), t + cfg["post"])
+        lm = float(cfg.get("len_min") or 0)
+        if b - a < lm:  # пик у края видео: добираем до минимальной длины с другой стороны
+            a, b = (0.0, min(float(total), lm)) if a <= 0 else (max(0.0, b - lm), b)
         res.append({"peak": t, "start": a, "end": b, "score": round(sc, 2)})
     return res
 
@@ -409,7 +488,7 @@ def _hex(c):
 
 def blur_prefix(cfg):
     """Размываем выбранные области исходного кадра до раскладки. Возвращает (граф, имя метки входа)."""
-    areas = cfg.get("blur_areas") or []
+    areas = (cfg.get("blur_areas") or []) if cfg.get("blur_on", True) else []
     if not areas:
         return "", "[0:v]"
     g, cur = "", "[0:v]"
@@ -585,10 +664,13 @@ def make_ass(words, cfg, label="", hook="", hi=None):
     style = cfg.get("sub_style") if cfg.get("sub_style") in SUB_STYLES else "classic"
     pc, sc, oc, bc, bold, bs, ol, sh, mv, k, up = _ST[style]
     f, n = ass_text(cfg["sub_font"]).replace(",", " "), int(cfg["sub_size"])
+    dy = max(-900, min(900, int(cfg.get("sub_dy") or 0)))
+    pos = cfg.get("sub_pos")
+    al, mv = (8, max(0, 200 + (-dy))) if pos == "top" else (2, max(0, 960 - int(n * .6) + dy)) if pos == "middle" else (2, max(0, mv + dy))
     label = ass_text(label)
     hn = max(10, int(n * .9))
     head = ("[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n\n[V4+ Styles]\n" + st +
-            f"Style: Default,{f},{int(n * k)},{pc},{sc},{oc},{bc},{bold},0,0,0,100,100,0,0,{bs},{ol},{sh},2,60,60,{mv},1\n"
+            f"Style: Default,{f},{int(n * k)},{pc},{sc},{oc},{bc},{bold},0,0,0,100,100,0,0,{bs},{ol},{sh},{al},60,60,{mv},1\n"
             f"Style: Top,{f},{int(n * .8)},&H0000E5FF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,6,2,8,60,60,160,1\n"
             f"Style: Hook,{f},{hn},&H00FFFFFF,&H000000FF,&H00000000,&HB4000000,-1,0,0,0,100,100,0,0,3,14,0,8,70,70,520,1\n\n"
             "[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n")
@@ -1046,8 +1128,9 @@ def run(source, out_dir, cfg, log, progress, cancel):
     name = re.sub(r"[^\w\-]+", "_", os.path.splitext(os.path.basename(source))[0])[:32]
     name += "_" + hashlib.md5(os.path.abspath(source).encode("utf8", "replace")).hexdigest()[:4]
     log(f"Видео {int(dur // 60)} мин. Ищу яркие моменты по звуку…")
-    rms = audio_energy(source, cfg["start"], end, cancel, lambda f: progress(0.2 + f * 0.3), dur)
-    need_words = cfg["subtitles"] or cfg["mask_profanity"] or cfg["skip_casino"]
+    feats = {}
+    rms = audio_energy(source, cfg["start"], end, cancel, lambda f: progress(0.2 + f * 0.3), dur, feats)
+    need_words = cfg["subtitles"] or cfg["mask_profanity"] or cfg["skip_casino"] or cfg["find_wow"] > 0
     model_err = None
     if (need_words or cfg["words"].strip()) and not model_ready(cfg["whisper_model"]):
         step = [-1]
@@ -1068,7 +1151,13 @@ def run(source, out_dir, cfg, log, progress, cancel):
         hits = phrase_boost(source, cfg["words"], cfg["whisper_model"], cfg["start"], end, cancel)
     if rms.size == 0 and cfg["mode"] != "parts":
         raise RuntimeError("В видео нет звука, по громкости искать нечего. Выбери режим «по частям»")
-    score = score_energy(rms)
+    score = score_energy(rms) * (float(cfg["find_loud"]) / 3) + sound_score(feats, rms.size, cfg)
+    if cfg["find_wow"] > 0 and not model_err:
+        off_ = cfg["start"]
+        for t_ in wow_times(transcript(source, cfg["whisper_model"], cfg["start"], end, cancel)):
+            i_ = int(t_) - off_
+            if 0 <= i_ < score.size:
+                score[max(0, i_ - 3): i_ + 4] += cfg["find_wow"] / 10 * cfg["word_boost"]
     for a_, b_ in cfg["skip_ranges"]:  # заставки и повторы из режима папки
         score[max(0, int(a_ - cfg["start"])): max(0, int(b_ - cfg["start"]))] = 0
     if cfg["phrase_only"]:

@@ -160,10 +160,11 @@ def poll(channels, st, delay=300, now=time.time, live=is_live, lst=latest):
 
 
 class Watcher(threading.Thread):
-    def __init__(self, get_cfg, run_job, log, every=60):
+    def __init__(self, get_cfg, run_job, log, every=60, presets=None):
         super().__init__(daemon=True)
         self.get_cfg, self.run_job, self.log, self.every = get_cfg, run_job, log, every
         self.stop = threading.Event()
+        self.presets = presets or (lambda: {})
 
     def run(self):
         while not self.stop.is_set():
@@ -181,7 +182,7 @@ class Watcher(threading.Thread):
         for ch, url, vid in poll(watch_list(cfg), st):
             self.log(f"Автонарезка: новая запись {ch}")
             try:
-                clips = self.run_job(url, publish.with_ad(cfg, ch))  # блокирует, пока режет; баннер связки уже в настройках
+                clips = self.run_job(url, publish.with_ad(cfg, ch, presets=self.presets()))  # блокирует, пока режет; баннер связки уже в настройках
             except Exception as e:  # не отмечаем запись просмотренной: попробуем в следующий раз, но не бесконечно
                 n = st.setdefault("fails", {}).get(vid, 0) + 1
                 st["fails"][vid] = n

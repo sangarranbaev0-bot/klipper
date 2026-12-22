@@ -11,9 +11,9 @@ class FakeResp:
 
 def test_update_check(monkeypatch):
     import requests
-    monkeypatch.setattr(requests, "get", lambda *a, **k: FakeResp(200, {"tag_name": "v1.2.0", "html_url": "u"}))
+    monkeypatch.setattr(requests, "get", lambda *a, **k: FakeResp(200, {"tag_name": "v9.0.0", "html_url": "u"}))
     r = server.check_update("me/klipper")
-    assert r["new"] is True and r["latest"] == "v1.2.0"
+    assert r["new"] is True and r["latest"] == "v9.0.0"
     monkeypatch.setattr(requests, "get", lambda *a, **k: FakeResp(200, {"tag_name": "v1.0.0", "html_url": "u"}))
     assert server.check_update("me/klipper")["new"] is False
     monkeypatch.setattr(requests, "get", lambda *a, **k: FakeResp(404, {}))

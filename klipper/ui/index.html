@@ -17,7 +17,7 @@ h1{font-size:24px;margin:0 0 var(--s2)}h2{font-size:22px;margin:0 0 var(--s2)}h3
 #nav b:hover{color:var(--tx)}#nav b.on{color:var(--tx);background:#6D7CFF22;border-color:var(--ac)}
 #gear{width:44px;padding:0;font-size:20px;background:transparent;color:var(--mut);border:1px solid var(--line);margin:0}
 main{padding:var(--s5)}
-.view{display:none;margin:0 auto;max-width:720px}.view.on{display:block}#v_clips{max-width:1100px}
+.view{display:none;margin:0 auto;max-width:720px}.view.on{display:block}#v_manual{max-width:1100px}.nz{display:grid;grid-template-columns:300px minmax(0,1fr);gap:var(--s5);align-items:start}#lp{margin:0;position:sticky;top:var(--s3)}#lp h4{margin:var(--s4) 0 var(--s2);font-size:13px;color:var(--mut,#9aa0b4);text-transform:uppercase;letter-spacing:.04em}#lp label{margin-top:var(--s2)}.seg{display:grid;grid-template-columns:1fr 1fr;gap:6px}.seg button{margin:0;min-height:40px;font-size:13px;background:var(--bg);color:var(--tx);border:2px solid var(--line)}.seg button.on{border-color:var(--ac)}.fs{display:grid;grid-template-columns:1fr 44px;align-items:center;gap:var(--s2);margin:0}.fs span{text-align:right;font-variant-numeric:tabular-nums;font-size:13px}.fs label{grid-column:1/-1;margin:var(--s2) 0 0}.r2{display:grid;grid-template-columns:1fr 1fr;gap:var(--s2)}.r2 input{padding-left:8px;padding-right:4px}#lp .r2 .r2{grid-template-columns:1fr 1fr}#sq{max-width:240px;margin:0}.hl2{outline:2px solid var(--ac);border-radius:6px}@media(max-width:860px){.nz{grid-template-columns:1fr}#lp{position:static}}#v_clips{max-width:1100px}
 .sub{color:var(--mut);margin:0 0 var(--s5)}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r2);padding:var(--s5);margin-bottom:var(--s4)}
 label{display:block;color:var(--mut);font-size:13px;margin:var(--s4) 0 var(--s1)}
@@ -147,7 +147,7 @@ dialog::backdrop{background:#000a}
 .spark{display:flex;align-items:flex-end;gap:2px;height:40px;margin:var(--s2) 0}.spark i{flex:1;background:currentColor;opacity:.55;border-radius:2px 2px 0 0;min-width:2px}
 </style></head><body>
 <header class="bar0"><span class="logo">Клиппер</span>
- <nav id="nav" aria-label="Разделы"><b data-v="auto" class="on" tabindex="0" role="button">Автопилот</b><b data-v="manual" tabindex="0" role="button">Вручную</b><b data-v="clips" tabindex="0" role="button">Клипы</b></nav>
+ <nav id="nav" aria-label="Разделы"><b data-v="auto" class="on" tabindex="0" role="button">Автопилот</b><b data-v="manual" tabindex="0" role="button">Нарезка</b><b data-v="clips" tabindex="0" role="button">Клипы</b></nav>
  <span class="sp"></span><button id="updb" class="sm sec" style="margin:0">Обновить</button>
  <button id="gear" aria-label="Настройки" title="Настройки (Ctrl+,)">⚙</button></header>
 <main>
@@ -177,20 +177,31 @@ dialog::backdrop{background:#000a}
  <button id="addlink" class="sec full" style="display:none">+ Добавить ещё связку</button>
 </section>
 <section class="view" id="v_manual">
- <h1>Вручную</h1><div class="sub">Длинное видео → вертикальные клипы 9:16</div>
+ <h1>Нарезка</h1><div class="sub">Длинное видео → вертикальные клипы 9:16</div>
+ <div class="nz"><aside id="lp" class="card" aria-label="Быстрые настройки">
+  <label style="margin-top:0">Пресет</label><select id="lpset"></select>
+  <label>Кадр</label><div class="seg" id="q_layout"><button type="button" data-v="facecam">С вебкой</button><button type="button" data-v="filler">Вебка + залипалки</button><button type="button" data-v="center">Без вебки</button><button type="button" data-v="blur">Весь кадр</button></div>
+  <h4>Клипы</h4>
+  <div class="r2"><div><label>Клипов</label><input class="q" data-k="clips" type="number" min="1" max="50"></div><div><label>Длина, сек</label><div class="r2"><input class="q" data-k="len_min" type="number" min="3" max="170" aria-label="От"><input class="q" data-k="len_max" type="number" min="5" max="180" aria-label="До"></div></div></div>
+  <label class="chk"><input class="q" data-k="skip_casino" type="checkbox"> Без казино</label>
+  <label class="chk"><input class="q" data-k="no_repeat" type="checkbox"> Не повторять моменты</label>
+  <h4>Что искать</h4><div id="q_find"></div>
+  <h4>Оформление</h4>
+  <label class="chk"><input class="q" data-k="subtitles" type="checkbox"> Субтитры</label>
+  <label class="chk"><input class="q" data-k="mask_profanity" type="checkbox"> Закрывать мат</label>
+  <label class="chk"><input class="q" data-k="blur_on" type="checkbox"> Размыть рекламу на стриме</label>
+  <label class="chk"><input id="q_ad" type="checkbox"> Реклама в середине клипа</label>
+  <label>Текст сверху</label><select id="q_top"><option value="none">Нет</option><option value="auto">Из фразы клипа</option><option value="own">Свой текст</option></select><input id="q_top_own" placeholder="Свой текст" style="display:none">
+  <button id="q_tr" class="sec full" style="margin-top:var(--s4)">Тест-рендер (6 секунд)</button>
+  <button id="q_all" class="full" style="margin-top:var(--s2)">Все настройки</button>
+ </aside><div>
  <div class="drop" id="drop">
   <div class="cap">Перетащите видео или вставьте ссылку</div>
   <input id="source" aria-label="Ссылка (YouTube, Twitch, VK…) или путь к файлу" placeholder="https://… или C:\Видео\stream.mp4">
   <div style="margin-top:var(--s2)"><button id="pickf" class="link" title="Ctrl+O">Выбрать файл</button><button id="pickd" class="link" title="Папка с сериями">Выбрать папку</button></div>
   <div class="hint" id="pickhint"></div>
  </div>
- <div class="card">
-  <label style="margin-top:0">Сколько клипов: <span id="s_cn">5</span></label><input id="s_clips" type="range" min="1" max="10" value="5">
-  <label class="chk" style="margin-top:var(--s3)"><input id="s_subs" type="checkbox"> Субтитры</label>
-  <label class="chk"><input id="s_smart" type="checkbox"> Умный монтаж (автозум, без пауз, заголовок-хук)</label>
-  <label>Стиль субтитров</label><select id="s_style"></select>
-  <div id="profw" style="display:none"><label>Куда публиковать</label><select id="prof"></select></div>
- </div>
+ <div id="profw" class="card" style="display:none"><label style="margin-top:0">Куда публиковать</label><select id="prof"></select></div>
  <button id="go" class="full big" title="Enter в поле ссылки" style="margin-top:0">Сделать клипы</button>
  <button id="stop" class="full sec" style="display:none">Остановить</button>
  <details class="more"><summary>Найти момент по фразе</summary><div class="pr"><input class="fq" aria-label="Фраза" placeholder="например: невероятно"><button class="sec fqb">Найти</button></div></details>
@@ -201,6 +212,7 @@ dialog::backdrop{background:#000a}
   <div class="bar"><i id="pb"></i></div><div id="eta"></div><div id="err" class="err"></div>
   <details class="more"><summary>Подробнее</summary><div id="log"></div></details>
  </div>
+ </div></div>
 </section>
 <section class="view" id="v_clips">
  <div class="vh"><h1>Клипы</h1><button id="open" class="link">Открыть папку с клипами</button></div>
@@ -215,13 +227,13 @@ dialog::backdrop{background:#000a}
 </section>
 </main>
 <div id="toasts" aria-live="polite"></div>
-<dialog id="set" aria-label="Настройки"><div class="sh"><h3>Настройки</h3><button class="sec" id="setx">Готово</button></div>
+<dialog id="set" aria-label="Настройки"><div class="sh"><h3>Все настройки</h3><input id="sq" type="search" placeholder="Найти настройку…" aria-label="Найти настройку" autocomplete="off"><button class="sec" id="setx">К клипам</button></div>
  <nav id="snav" aria-label="Разделы настроек"></nav><div id="panes"></div>
  <aside id="pv"><div class="hint" style="margin:0 0 6px">Так будет выглядеть клип <span id="pvs"></span></div><img id="pvi" alt="Предпросмотр кадра" style="width:100%;aspect-ratio:9/16;object-fit:contain;background:#000;border-radius:var(--r2);border:1px solid var(--line)"></aside></dialog>
 <dialog id="mini"><h3 id="mini_t"></h3><div id="mini_b"></div><div class="bt"><button id="mini_ok"></button><button class="sec" id="mini_x">Отмена</button></div></dialog>
 <dialog id="cmd" aria-label="Палитра команд"><input id="cmdq" placeholder="Что сделать? (Ctrl+K)" autocomplete="off"><ul id="cmdl"></ul></dialog>
 <dialog id="cheat"><h3>Горячие клавиши</h3><table>
- <tr><td><kbd>Ctrl+K</kbd></td><td>Палитра команд</td></tr><tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></td><td>Автопилот, Вручную, Клипы</td></tr>
+ <tr><td><kbd>Ctrl+K</kbd></td><td>Палитра команд</td></tr><tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></td><td>Автопилот, Нарезка, Клипы</td></tr>
  <tr><td><kbd>Ctrl+,</kbd></td><td>Настройки</td></tr><tr><td><kbd>Enter</kbd></td><td>В поле ссылки: сделать клипы</td></tr>
  <tr><td><kbd>Ctrl+O</kbd></td><td>Выбрать файл</td></tr><tr><td><kbd>Esc</kbd></td><td>Закрыть окно</td></tr><tr><td><kbd>?</kbd></td><td>Эта шпаргалка</td></tr></table>
  <button class="sec" id="cheatx" style="margin-top:var(--s3)">Закрыть</button></dialog>
@@ -247,19 +259,19 @@ const ls=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorag
 const bn=p=>String(p||'').split(/[\\/]/).pop();
 const STYLES=[['classic','Классика'],['yellow','Жёлтый'],['karaoke','Караоке'],['box','Подложка'],['neon','Неон'],['minimal','Минимал']];
 const PICK={music_file:'audio',intro_file:'video',outro_file:'video'};
-const LBL={'Нарезка':'Нарезка','Оформление':'Оформление','Уникализация':'Уникализация','Звук':'Звук','Публикация':'Публикация (общие)','Сервис':'Сервис'};
+const LBL={'Нарезка':'Поиск и нарезка','Оформление':'Оформление','Уникализация':'Уникализация','Звук':'Звук','Публикация':'Публикация (общие)','Сервис':'Общее'};
 // тип: n число, t текст, b флажок, s список, c вебка (4 числа), l через запятую, r строки; '+' — дальше идёт «Дополнительно»
 const TABS={
 'Нарезка':[
  ['mode','Что резать','s',[['best','Лучшие моменты'],['parts','Всё видео по частям']]],
- ['clips','Клипов','n'],['pre','Секунд до пика','n'],['post','Секунд после пика','n'],['no_repeat','Не повторять уже нарезанные моменты','b'],'+',
+ ['clips','Клипов','n'],['len_min','Минимальная длина клипа, сек','n'],['pre','Секунд до пика','n'],['post','Секунд после пика','n'],['no_repeat','Не повторять уже нарезанные моменты','b'],'+',
  ['min_gap','Мин. пауза между клипами, сек','n'],
  ['part_by','Делить на части','s',[['len','по длине'],['count','по числу']]],['part_len','Длина части, сек','n'],['parts_n','Частей','n'],
  ['skip_start','Пропустить начало, сек','n'],['skip_end','Пропустить конец, сек','n'],['start','Только отрезок: с, сек','n'],['end','до, сек (0 — до конца)','n'],
  ['words','Слова, которые искать (через запятую)','t'],
  ['use_chat','Учитывать чат Twitch (ссылка twitch.tv/videos/…)','b'],['chat_file','Или файл чата JSON (TwitchDownloader)','t'],
  ['twitch_hash','Хеш запроса чата Twitch (если чат перестал грузиться)','t'],['skip_intro','Режим папки: не брать заставки и «Ранее в сериале»','b'],
- ['chat_weight','Вес чата 0–1','n'],['audio_weight','Вес звука 0–1','n'],
+ ['find_shots','Искать выстрелы, 0–10','n'],['find_laugh','Искать смех, 0–10','n'],['find_scream','Искать крики, 0–10','n'],['find_hit','Искать удары, 0–10','n'],['find_loud','Громкость, 0–10','n'],['find_wow','Восклицания («ого», «вау»), 0–10','n'],['chat_weight','Вес чата 0–1','n'],['audio_weight','Вес звука 0–1','n'],
  ['skip_casino','Без казино, рулетки, ставок','b'],
  ['extend_start','Начинать клип раньше, если мысль началась до пика','b'],['hook_score','Оценивать «зацепку» в начале клипа','b']],
 'Оформление':[
@@ -270,11 +282,11 @@ const TABS={
  ['sub_emoji','Эмодзи в субтитрах','b'],['sub_highlight','Подсвечивать ключевые слова','b'],['sub_highlight_color','Цвет подсветки (например #ffd400)','t'],
  ['hook_secs','Сколько секунд показывать хук','n'],
  ['whisper_model','Модель Whisper','s',[['tiny'],['base'],['small'],['medium'],['large-v3-turbo']]],
- ['sub_font','Шрифт субтитров','t'],['sub_size','Размер субтитров','n'],['font_dir','Папка со своими шрифтами','t'],
+ ['sub_pos','Где субтитры','s',[['bottom','Снизу'],['middle','По центру'],['top','Сверху']]],['sub_dy','Субтитры ниже (+) или выше (−), пикселей','n'],['sub_font','Шрифт субтитров','t'],['sub_size','Размер субтитров','n'],['font_dir','Папка со своими шрифтами','t'],
  ['mask_profanity','Закрывать мат (звёздочки и тишина)','b'],
  ['filler_video','Свой ролик-залипалка (mp4)','t'],
  ['overlay_image','Картинка/лого внизу (png)','t'],['overlay_pos','Где картинка','s',[['bottom','Снизу'],['top','Сверху'],['center','По центру'],['top-right','Справа вверху'],['bottom-right','Справа внизу']]],['overlay_size','Ширина картинки, % кадра','n'],
- ['particles','Частицы поверх','s',[['','Нет'],['snow','Снег'],['sparks','Искры']]],
+ ['particles','Частицы поверх','s',[['','Нет'],['snow','Снег'],['sparks','Искры'],['embers','Огоньки']]],['blur_on','Размывать рекламу на стриме (области — кнопка «Выбрать вебку и размытие»)','b'],
  ['ad_file','Рекламная вставка (mp4) в клип','t'],['ad_when','Когда вставить','s',[['middle','В середине'],['end','В конце']]],
  ['part_text','Подпись части, напр. «Часть {n} из {total}»','t'],
  ['phrase_only','Резать только там, где сказаны мои слова','b']],
@@ -304,13 +316,16 @@ const api=(u,o={})=>fetch(u,{...o,headers:H(o.headers||{})});
 async function post(u,b){return (await api(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})})).json()}
 function toast(m,t){const d=document.createElement('div');d.className='toast '+(t||'ok');d.setAttribute('role','status');d.textContent=m;$('toasts').appendChild(d);setTimeout(()=>d.remove(),2500)}
 const fail=m=>toast(m,'err');
+const FIND=[['find_shots','Выстрелы',1],['find_laugh','Смех',1],['chat_weight','Чат',10],['find_scream','Крики',1],['find_hit','Удары',1],['find_loud','Громкость',1],['find_wow','Восклицания',1]];
+const findHtml=()=>`<div class="fs">${FIND.map(f=>`<label>${f[1]}</label><input class="q" data-k="${f[0]}" data-m="${f[2]}" type="range" min="0" max="10" step="1" aria-label="${f[1]}"><span>0</span>`).join('')}</div><div class="hint">Крики и удары ищутся по звуку, восклицания («ого», «вау», «жесть») по словам. Ползунок 0 выключает.</div>`;
 const F={};let cur=Object.keys(TABS)[0],inited=false,shown='';
 // --- разделы ---
 const VIEWS=['auto','manual','clips'];let view='auto';
 function go(v){view=v;VIEWS.forEach(x=>$('v_'+x).classList.toggle('on',x==v));document.querySelectorAll('#nav b').forEach(b=>b.classList.toggle('on',b.dataset.v==v))}
 document.querySelectorAll('#nav b').forEach(b=>{b.onclick=()=>go(b.dataset.v);b.onkeydown=e=>{if(e.key=='Enter'||e.key==' '){e.preventDefault();go(b.dataset.v)}}});
 // --- настройки: поля из TABS остаются в DOM, даже когда окно закрыто ---
-function pre(k){if(k=='Оформление')return `<label>Стиль субтитров</label><div class="sgrid" id="sgrid">${STYLES.map(s=>`<button type="button" class="scard" data-s="${s[0]}"><img alt=""><span>${s[1]}</span></button>`).join('')}</div><div class="hint">Миниатюры строятся по видео из вкладки «Вручную».</div>`;
+function pre(k){if(k=='Нарезка')return '<h4 style="margin:0">Что искать</h4>'+findHtml();
+ if(k=='Оформление')return `<label>Стиль субтитров</label><div class="sgrid" id="sgrid">${STYLES.map(s=>`<button type="button" class="scard" data-s="${s[0]}"><img alt=""><span>${s[1]}</span></button>`).join('')}</div><div class="hint">Миниатюры строятся по видео из вкладки «Нарезка».</div>`;
  if(k=='Звук')return `<label class="chk"><input id="snd" type="checkbox"> Звук и уведомление, когда клипы готовы</label>`;return ''}
 function fld(f){F[f[0]]=f;const id='f_'+f[0],t=f[2];
  if(t=='b')return `<label class="chk"><input id="${id}" type="checkbox"> ${f[1]}</label>`;
@@ -329,7 +344,7 @@ function extra(k){
  if(k=='Оформление')return ['',`<label>Пресеты оформления</label><div class="row"><select id="pset"></select><input id="pname" placeholder="Название нового"></div>
   <div class="row"><button class="sec sm" id="pload" style="margin-top:6px">Применить</button><button class="sec sm" id="psave" style="margin-top:6px">Сохранить текущие</button></div>
   <button class="sec sm" id="pdel" style="margin-top:6px">Удалить пресет</button>
-  <button class="sec sm" id="pick" style="margin-top:10px">Выбрать вебку и размытие на кадре</button><div class="hint">Нужен видеофайл на диске (путь в поле на вкладке «Вручную»).</div>
+  <button class="sec sm" id="pick" style="margin-top:10px">Выбрать вебку и размытие на кадре</button><div class="hint">Нужен видеофайл на диске (путь в поле на вкладке «Нарезка»).</div>
   <label>Генератор залипалок</label><div class="row"><select id="fstyle"></select><input id="fsec" type="number" value="45" min="10" max="300"></div>
   <button class="sec sm" id="fgen" style="margin-top:6px">Создать ролик и подставить</button><div class="hint" id="fhint"></div>`];
  if(k=='Публикация')return ['',`<button id="tgc" class="sec full">Найти id чата по токену (сначала нажми «Старт» в своём боте)</button><div class="hint">Токены хранятся только у тебя на компьютере. Связки «стример → канал» настраиваются на вкладке «Автопилот».</div>`];
@@ -383,7 +398,7 @@ async function thumbs(){const g=$('sgrid'),src=$('source').value.trim();if(!g||!
   try{const r=await post('/api/preview',{source:src,settings:{...read(),sub_style:b.dataset.s,subtitles:true}});if(my!==tN||r.error||!r.file)continue;
    const rs=await fetch(r.file);if(!rs.ok)continue;const im=b.querySelector('img'),o=im.src;im.src=URL.createObjectURL(await rs.blob());im.classList.add('ok');if(o.startsWith('blob:'))URL.revokeObjectURL(o)}catch(e){}}}
  finally{tBusy=false;if(my===tN&&PV.has(cur))pvGo()}}
-function styleSync(){const v=($('f_sub_style')||{}).value;if(!v)return;$('s_style').value=v;document.querySelectorAll('.scard').forEach(b=>b.classList.toggle('on',b.dataset.s==v))}
+function styleSync(){const v=($('f_sub_style')||{}).value;if(!v)return;document.querySelectorAll('.scard').forEach(b=>b.classList.toggle('on',b.dataset.s==v))}
 function bind(){bindPick();
  const on=(i,f)=>{const e=$(i);if(e)e.onclick=f};
  on('pload',()=>{const p=pr[$('pset').value];if(p){last={...read(),...p};fill(last)}});
@@ -392,8 +407,8 @@ function bind(){bindPick();
  on('mdl',async()=>{const r=await post('/api/model/download',{name:$('f_whisper_model').value});if(r&&r.error)$('mhint').textContent=r.error});
  on('fgen',async()=>{$('fhint').textContent='Рисую…';const r=await post('/api/filler',{style:$('fstyle').value,seconds:+$('fsec').value});
   if(r.error){$('fhint').textContent=r.error;return}$('f_filler_video').value=r.file;$('f_layout').value='filler';$('fhint').textContent='Готово: '+r.file});
- on('tr',async()=>{const src=$('source').value.trim();if(!src){fail('Укажи видеофайл на вкладке «Вручную»');return}toast('Рендерю тест…','info');const r=await post('/api/test_render',{source:src,settings:read(),t:30});if(r.error){fail(r.error);return}toast('Тест готов');const v=$('trv');v.style.display='block';v.src=r.file;v.play()});
- on('qadd',async()=>{const src=$('source').value.trim();if(!src){fail('Укажи видео на вкладке «Вручную»');return}const r=await post('/api/queue',{source:src,settings:read()});$('qhint').textContent='В очереди: '+r.queued});
+ on('tr',async()=>{const src=$('source').value.trim();if(!src){fail('Укажи видеофайл на вкладке «Нарезка»');return}toast('Рендерю тест…','info');const r=await post('/api/test_render',{source:src,settings:read(),t:30});if(r.error){fail(r.error);return}toast('Тест готов');const v=$('trv');v.style.display='block';v.src=r.file;v.play()});
+ on('qadd',async()=>{const src=$('source').value.trim();if(!src){fail('Укажи видео на вкладке «Нарезка»');return}const r=await post('/api/queue',{source:src,settings:read()});$('qhint').textContent='В очереди: '+r.queued});
  on('upd',async()=>{const r=await post('/api/update',{});$('uhint').textContent=r.error||(r.new?'Есть новая версия '+r.latest+': '+r.url:'У тебя последняя версия '+r.current)});
  on('rep',async()=>{const r=await post('/api/report',{});$('rhint').textContent=r.error||'Готово: '+r.file});
  on('hclr',()=>post('/api/history/clear'));
@@ -412,7 +427,7 @@ function bind(){bindPick();
 let pr={},watching=false,G={ready:true,bundled:false},Y={};
 // --- Автопилот: связки «стример → мой канал» = профили публикации ---
 const PL=()=>(last.profiles=last.profiles||[]);
-const KICK='Kick в автопилоте пока не поддерживается, вставь ссылку на запись во вкладке Вручную';
+const KICK='Kick в автопилоте пока не поддерживается, вставь ссылку на запись во вкладке Нарезка';
 const newId=()=>Math.random().toString(36).slice(2,10);
 let wizPid=null,wizPlat='twitch',gPid=null;
 const PLN={twitch:'Twitch',youtube:'YouTube',kick:'Kick'};
@@ -494,7 +509,7 @@ async function loadStats(pid,fresh){const box=$('stbox');if(!box||box.dataset.id
   box.className='';box.innerHTML=`<div class="tiles">${t(nf(r.subs),'Подписчики',(g>=0?'+':'')+nf(g)+' '+per)}${t(nf(r.views),'Просмотры '+per,'всего '+nf(r.total_views))}${t(nf(r.hours),'Часы просмотра '+per)}${t(nf(r.likes),'Лайки '+per)}${t(nf(r.comments),'Комментарии '+per)}${t(nf(r.videos),'Видео на канале')}</div><div class="hint">YouTube присылает статистику с задержкой в 1–2 дня.</div>`}
  catch(e){if(box.isConnected)box.textContent='Не удалось загрузить статистику'}}
 function schedHtml(p){const t=(p.publish_times||[]).join(', ');
- return `<div class="ad"><b>Когда и сколько выкладывать</b>
+ return `<div class="ad"><b>Оформление этой связки</b><label>Пресет<select class="lps"><option value="">Как в «Нарезке»</option>${Object.keys(pr||{}).map(k=>`<option ${k==p.preset?'selected':''}>${esc(k)}</option>`).join('')}</select></label></div><div class="ad"><b>Когда и сколько выкладывать</b>
   <div class="row"><label>Время выкладки (каждый день, через запятую)<input class="sch" data-k="times" value="${esc(t)}" placeholder="12:00, 18:00" autocomplete="off"></label>
   <label>Клипов с одной записи<input class="sch" data-k="max" type="number" min="0" max="50" value="${+p.max_clips||0}"></label></div>
   <div class="hint">${t?'Клипы встают в очередь на эти часы по одному.':'Время пустое: клипы выкладываются сразу после нарезки.'} 0 клипов — выкладывать все. Лучшие идут первыми.</div></div>`}
@@ -548,7 +563,8 @@ function mini(title,html,okText,onOk){$('mini_t').textContent=title;$('mini_b').
 $('mini_ok').onclick=async()=>{if(window._miniOk&&(await window._miniOk())===false)return;$('mini').close()};$('mini_x').onclick=()=>$('mini').close();
 $('ltabs').addEventListener('click',e=>{const t=e.target.closest('.chip');if(t){selLink=t.dataset.id;apRender(window._s,true)}});
 $('ltabs').addEventListener('keydown',e=>{if(e.key=='Enter'||e.key==' '){const t=e.target.closest('.chip');if(t){e.preventDefault();t.click()}}});
-$('links').addEventListener('change',async e=>{if(e.target.classList.contains('sch')){const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id);if(!p)return;
+$('links').addEventListener('change',async e=>{if(e.target.classList.contains('lps')){const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id);if(!p)return;p.preset=e.target.value;await saveAll();toast('Пресет связки сохранён','info');return}
+ if(e.target.classList.contains('sch')){const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id);if(!p)return;
   if(e.target.dataset.k=='times')p.publish_times=e.target.value.split(/[,; ]+/).map(x=>x.trim()).filter(x=>/^([01]?\d|2[0-3]):[0-5]\d$/.test(x)).map(x=>x.padStart(5,'0'));else p.max_clips=Math.max(0,Math.min(50,+e.target.value||0));
   await saveAll();toast('Расписание сохранено','info');apRender(window._s,true);return}
  if(e.target.id=='stdays'){ls('klipper-stdays',e.target.value);loadStats(e.target.closest('.link-c').dataset.id);return}
@@ -601,7 +617,7 @@ function card(c){const n=bn(c.file),cl=c.rating>=8?'':c.rating>=5?'w':'l',rt=Mat
  <div class="b"><button class="sm pri" data-a="${d}">${d=='telegram'?'В Telegram':'На YouTube'}</button><button class="sm sec" data-a="edit">Править</button>
  <details class="mn"><summary aria-label="Ещё">⋯</summary><div class="pop"><button data-a="folder">Открыть папку</button><button class="danger" data-a="discard">Отбраковать</button></div></details></div></div>`}
 function drawClips(){$('ctb').classList.toggle('on',CL.length>0);$('sigw').classList.toggle('on',$('sigw').classList.contains('on')&&CL.length>0);
- $('clips').innerHTML=CL.length?sorted().map(card).join(''):`<div class="empty">${RUN?'Клипы появятся здесь, когда нарезка закончится':'Пока нет клипов. Открой «Вручную», вставь ссылку на видео и нажми «Сделать клипы». Клипы автопилота выходят сразу на YouTube.'}</div>`}
+ $('clips').innerHTML=CL.length?sorted().map(card).join(''):`<div class="empty">${RUN?'Клипы появятся здесь, когда нарезка закончится':'Пока нет клипов. Открой «Нарезка», вставь ссылку на видео и нажми «Сделать клипы». Клипы автопилота выходят сразу на YouTube.'}</div>`}
 const cardOf=f=>[...document.querySelectorAll('#clips .clip')].find(x=>decodeURIComponent(x.dataset.f)==f);
 $('sort').onchange=drawClips;$('dest').onchange=drawClips;
 $('best').onclick=()=>{const n=Math.max(1,+$('bestn').value||1);KEEP.clear();CL.slice().sort((a,b)=>(b.rating||0)-(a.rating||0)).slice(0,n).forEach(c=>KEEP.add(c.file));drawClips()};
@@ -669,12 +685,12 @@ function updUi(u){const b=$('updb');if(!b||!u)return;const i=u.info;b.title='';
 let wasRun=false,lastErr='',profKey='';
 async function tick(){try{const s=await (await api('/api/state')).json();window._s=s;updUi(s.update);
  pr=s.presets;watching=!!s.watching;G=s.google||{ready:true,bundled:false};Y=s.yt||{};
- if(!inited){mk();fill(s.settings);bind();inited=true;syncSimple(true);styleSync()}
+ if(!inited){mk();fill(s.settings);bind();inited=true;qSync()}
  else if(!saving)last.profiles=(s.settings.profiles||[]).map(p=>wizPid&&p.id==wizPid?{...p,...(PL().find(x=>x.id==wizPid)||{}),yt_ok:p.yt_ok,yt_channel:p.yt_channel}:p);
  {const k=JSON.stringify(PL().map(p=>[p.id,p.name]));if(k!==profKey){profKey=k;profSel()}}
- {const ks=Object.keys(pr).join('\n');if(ks!==window._pks){window._pks=ks;const v=$('pset').value;$('pset').innerHTML=Object.keys(pr).map(k=>`<option>${esc(k)}</option>`).join('');if(v)$('pset').value=v}};
+ {const ks=Object.keys(pr).join('\n');if(ks!==window._pks){window._pks=ks;const v=$('pset').value;$('pset').innerHTML=Object.keys(pr).map(k=>`<option>${esc(k)}</option>`).join('');if(v)$('pset').value=v;$('lpset').innerHTML='<option value="">— выбрать —</option>'+Object.keys(pr).map(k=>`<option>${esc(k)}</option>`).join('');apRender(window._s,true)}};
  const fs=$('fstyle');if(fs&&!fs.options.length)fs.innerHTML=Object.entries(s.styles||{}).map(([k,v])=>`<option value="${esc(k)}">${esc(v)}</option>`).join('');
- modelUi(s.model);syncSimple();stageUi(s);RUN=s.running;apRender(s);linkProg(s);
+ modelUi(s.model);qSync();stageUi(s);RUN=s.running;apRender(s);linkProg(s);
  $('go').disabled=s.running;$('stop').style.display=s.running?'block':'none';
  $('prog').style.display=(s.running||s.error)?'':'none';
  $('pb').style.width=(s.progress*100)+'%';$('log').textContent=s.log.join('\n');$('log').scrollTop=1e9;
@@ -691,21 +707,35 @@ async function tick(){try{const s=await (await api('/api/state')).json();window.
   $('plan').querySelectorAll('button[data-o]').forEach(b=>b.onclick=()=>post('/api/plan/'+b.dataset.o,{id:b.dataset.i}));if($('pcd'))$('pcd').onclick=()=>post('/api/plan/clear_done',{})}
  $('hist').innerHTML=(s.history||[]).slice(0,15).map(h=>`<div>${esc(h.when)} · ${esc(String(h.source).slice(0,40))} · ${h.error?'⚠ '+esc(h.error):esc(h.clips)+' клипов'}</div>`).join('')||'Пока пусто';
 }catch(e){}setTimeout(tick,1500)}
-// --- «Вручную»: простые поля, выбор файла, этапы, модель ---
-$('s_style').innerHTML=STYLES.map(s=>`<option value="${s[0]}">${s[1]}</option>`).join('');
+// --- «Нарезка»: простые поля, выбор файла, этапы, модель ---
+$('q_find').innerHTML=findHtml();
 const smartOn=()=>{const g=k=>($('f_'+k)||{});return !!(g('fx_autozoom').checked&&g('cut_pauses').checked)};
-function syncSimple(force){const c=$('f_clips'),s=$('f_subtitles');if(!c||!s)return;
- if(!force&&document.activeElement===$('s_clips'))return;
- if(force||!c.dataset.s){c.dataset.s=1;$('s_clips').value=Math.min(10,Math.max(1,+c.value||5));$('s_cn').textContent=$('s_clips').value;$('s_subs').checked=s.checked}
- if(document.activeElement!==$('s_smart'))$('s_smart').checked=smartOn();styleSync()}
-$('s_clips').oninput=e=>{$('s_cn').textContent=e.target.value;if($('f_clips'))$('f_clips').value=e.target.value};
-$('s_subs').onchange=e=>{if($('f_subtitles'))$('f_subtitles').checked=e.target.checked};
-$('s_style').onchange=e=>setField('sub_style',e.target.value);
-$('s_smart').onchange=e=>{const on=e.target.checked;setField('fx_autozoom',on);setField('cut_pauses',on);
- const h=$('f_hook_text');if(h){if(on&&!h.value)setField('hook_text','auto');else if(!on&&h.value=='auto')setField('hook_text','')}};
-document.addEventListener('input',e=>{if(e.target.id=='f_clips'){$('s_clips').value=Math.min(10,+e.target.value||1);$('s_cn').textContent=$('s_clips').value}if(e.target.id=='f_subtitles')$('s_subs').checked=e.target.checked});
-document.addEventListener('change',e=>{if(e.target.id=='f_subtitles')$('s_subs').checked=e.target.checked;
- if(['f_sub_style','f_fx_autozoom','f_cut_pauses'].includes(e.target.id)){$('s_smart').checked=smartOn();styleSync()}});
+const qs=()=>document.querySelectorAll('.q');
+function qSync(){const a=document.activeElement,g=k=>$('f_'+k);if(!g('clips'))return;
+ qs().forEach(e=>{if(e===a)return;const k=e.dataset.k;
+  if(k=='len_max'){e.value=(+g('pre').value||0)+(+g('post').value||0);return}
+  const f=g(k);if(!f)return;
+  if(e.type=='checkbox')e.checked=f.checked;else{const m=+e.dataset.m||1;e.value=m==1?f.value:Math.round((+f.value||0)*m);if(e.type=='range'&&e.nextElementSibling)e.nextElementSibling.textContent=e.value}});
+ const l=g('layout').value;document.querySelectorAll('#q_layout button').forEach(b=>b.classList.toggle('on',b.dataset.v==l));
+ if(a!==$('q_top')&&a!==$('q_top_own')){const h=g('hook_text').value,t=g('top_text').value,m=h=='auto'?'auto':(t||h)?'own':($('q_top').value=='own'?'own':'none');$('q_top').value=m;$('q_top_own').style.display=m=='own'?'':'none';if(m=='own')$('q_top_own').value=t||h}
+ $('q_ad').checked=!!g('ad_file').value&&g('ad_when').value=='middle';styleSync()}
+let qT=0;const qSave=()=>{clearTimeout(qT);qT=setTimeout(saveAll,600)};
+function qSet(e){const k=e.dataset.k,g=x=>$('f_'+x);
+ if(k=='len_max'){const mn=+g('len_min').value||10,v=Math.max(mn,+e.value||mn),pre=Math.round(v*.62);setField('pre',pre);setField('post',v-pre);return}
+ if(e.type=='checkbox')setField(k,e.checked);else{const m=+e.dataset.m||1,v=+e.value;setField(k,m==1?e.value:v/m);if(e.type=='range'&&e.nextElementSibling)e.nextElementSibling.textContent=e.value}}
+document.addEventListener('input',e=>{if(e.target.classList&&e.target.classList.contains('q')){qSet(e.target);qSave()}});
+document.addEventListener('change',e=>{if(e.target.classList&&e.target.classList.contains('q')){qSet(e.target);qSave()}
+ else if(e.target.id&&e.target.id.startsWith('f_'))qSync()});
+document.querySelectorAll('#q_layout button').forEach(b=>b.onclick=()=>{setField('layout',b.dataset.v);qSave()});
+function topSet(){const m=$('q_top').value,o=$('q_top_own').value;$('q_top_own').style.display=m=='own'?'':'none';
+ setField('hook_text',m=='auto'?'auto':'');setField('top_text',m=='own'?o:'');qSave()}
+$('q_top').onchange=topSet;$('q_top_own').oninput=topSet;
+$('q_ad').onchange=e=>{if(e.target.checked){if(!$('f_ad_file').value){e.target.checked=false;toast('Сначала выбери рекламный ролик во «Все настройки» → Оформление','info');return}setField('ad_when','middle')}else setField('ad_file','');qSave()};
+$('lpset').onchange=e=>{const p=pr[e.target.value];if(p){last={...read(),...p};fill(last);qSync();qSave()}};
+$('q_all').onclick=()=>openSet();$('q_tr').onclick=()=>$('tr').click();
+$('sq').oninput=()=>{const q=$('sq').value.trim().toLowerCase();document.querySelectorAll('.hl2').forEach(x=>x.classList.remove('hl2'));if(!q)return;
+ const l=[...document.querySelectorAll('#panes label,#panes h4')].find(x=>x.textContent.toLowerCase().includes(q));if(!l)return;
+ const t=l.closest('.tab');if(t)secGo(t.dataset.k);const d=l.closest('details');if(d)d.open=true;l.classList.add('hl2');l.scrollIntoView({block:'center'})};
 document.addEventListener('click',e=>{const b=e.target.closest('.scard');if(b)setField('sub_style',b.dataset.s);
  const p=e.target.closest('button[data-pick]');if(p){const i=p.previousElementSibling;if(noWin()){toast('В браузере вставь путь к файлу вручную','info');return}
   window.pywebview.api.pick_media(p.dataset.pick).then(v=>{if(v){i.value=v;i.dispatchEvent(new Event('change',{bubbles:true}))}}).catch(()=>fail('Не удалось открыть выбор'))}});
@@ -747,7 +777,7 @@ function done(){if(!snd())return;beep();try{if('Notification' in window&&Notific
 function setSnd(on){ls('klipper-snd',on?'1':'0');if($('snd'))$('snd').checked=on;
  if(on){beep();try{if('Notification' in window&&Notification.permission=='default')Notification.requestPermission()}catch(e){}}}
 // --- палитра команд и горячие клавиши ---
-const acts=()=>[{t:'Автопилот',k:'1',f:()=>go('auto')},{t:'Вручную',k:'2',f:()=>go('manual')},{t:'Клипы',k:'3',f:()=>go('clips')},
+const acts=()=>[{t:'Автопилот',k:'1',f:()=>go('auto')},{t:'Нарезка',k:'2',f:()=>go('manual')},{t:'Клипы',k:'3',f:()=>go('clips')},
  {t:watching?'Выключить автопилот':'Включить автопилот',f:()=>{go('auto');$('apsw').click()}},
  {t:'Добавить связку',f:()=>{go('auto');$('addlink').style.display!='none'?$('addlink').click():$('wz_src').focus()}},
  {t:'Сделать клипы',k:'Enter',f:()=>{go('manual');$('go').click()}},{t:'Открыть папку с клипами',f:()=>$('open').click()},{t:'Выбрать файл',k:'Ctrl+O',f:()=>pickWith('pick_file')},

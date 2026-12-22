@@ -58,7 +58,7 @@ def test_wizard_creates_link_and_kick_hint(ui):
     open_page(pg, url)
     # Kick: понятная подсказка, связка не создаётся
     pg.fill("#wz_src", "https://kick.com/someone")
-    assert "Kick в автопилоте пока не поддерживается" in pg.inner_text("#wz_h1") and "Вручную" in pg.inner_text("#wz_h1")
+    assert "Kick в автопилоте пока не поддерживается" in pg.inner_text("#wz_h1") and "Нарезка" in pg.inner_text("#wz_h1")
     assert pg.locator("#wz_plat .chip").count() == 2
     pg.click("#wz_yt")
     pg.wait_for_timeout(300)
@@ -205,15 +205,27 @@ def test_manual_and_clips_tabs(ui):
     pg, url, errs = ui
     open_page(pg, url)
     pg.click("#nav b[data-v=manual]")
-    for s in ("#drop", "#source", "#s_clips", "#s_subs", "#s_smart", "#s_style", "#go"):
+    for s in ("#drop", "#source", "#lp", "#q_layout", "#q_all", "#go"):
         assert pg.is_visible(s), s
+    assert pg.locator("#q_find input[type=range]").count() == 7
     assert not pg.is_visible("#prog") and not pg.is_visible("#wiz")
-    pg.check("#s_smart")
-    assert pg.evaluate("$('f_fx_autozoom').checked && $('f_cut_pauses').checked && $('f_hook_text').value") == "auto"
-    pg.select_option("#s_style", "box")
-    assert pg.input_value("#f_sub_style") == "box"
-    pg.fill("#s_clips", "4")
+    pg.click("#q_layout [data-v=blur]")
+    assert pg.input_value("#f_layout") == "blur" and "on" in pg.get_attribute("#q_layout [data-v=blur]", "class")
+    pg.fill("#lp [data-k=clips]", "4")
     assert pg.input_value("#f_clips") == "4"
+    pg.fill("#lp [data-k=len_max]", "50")
+    assert pg.evaluate("+$('f_pre').value + +$('f_post').value") == 50
+    pg.evaluate("const e=document.querySelector('#q_find [data-k=find_shots]');e.value=3;e.dispatchEvent(new Event('input',{bubbles:true}))")
+    assert pg.input_value("#f_find_shots") == "3"
+    pg.select_option("#q_top", "auto")
+    assert pg.input_value("#f_hook_text") == "auto"
+    pg.select_option("#q_top", "own"); pg.fill("#q_top_own", "Привет")
+    assert pg.input_value("#f_top_text") == "Привет" and pg.input_value("#f_hook_text") == ""
+    pg.click("#q_all")
+    assert pg.is_visible("#set")
+    pg.fill("#sq", "частицы")
+    assert pg.evaluate("document.querySelector('#snav b.on').dataset.k") == "Оформление"
+    pg.click("#setx")
     pg.click("#nav b[data-v=clips]")
     assert "Пока нет клипов" in pg.inner_text("#clips")
     # палитра
@@ -252,7 +264,7 @@ def test_style_cards_in_settings(ui):
     pg.click("#snav b[data-k=Оформление]")
     assert pg.locator(".scard").count() == 6 and pg.locator("#f_sub_style option").count() == 6
     pg.click(".scard[data-s=neon]")
-    assert pg.input_value("#f_sub_style") == "neon" and pg.input_value("#s_style") == "neon"
+    assert pg.input_value("#f_sub_style") == "neon"
     assert "on" in pg.get_attribute(".scard[data-s=neon]", "class")
     pg.evaluate("toast('Готово','ok');toast('Плохо','err')")
     assert pg.locator(".toast.err[role=status]").is_visible()

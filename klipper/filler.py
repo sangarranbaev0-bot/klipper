@@ -116,8 +116,8 @@ def generate(style, out, seconds=45, seed=None):
 
 
 def particles_file(kind):
-    if kind not in ("snow", "sparks"):
-        raise ValueError("Частицы: snow или sparks")
+    if kind not in ("snow", "sparks", "embers"):
+        raise ValueError("Частицы: snow, sparks или embers")
     """Зацикленный ролик 1080×1920 на чёрном фоне: снег или искры. Кладётся поверх экраном (чёрное не видно)."""
     out = os.path.join(os.path.expanduser("~"), f".klipper_particles_{kind}.mp4")
     if os.path.exists(out):
@@ -126,7 +126,7 @@ def particles_file(kind):
     n = 160
     x, y = rng.uniform(0, 1080, n), rng.uniform(0, 1920, n)
     r = rng.uniform(1.5, 5, n)
-    vy = rng.uniform(80, 200, n) * (1 if kind == "snow" else -1.6)   # снег падает, искры летят вверх
+    vy = rng.uniform(80, 200, n) * (1 if kind == "snow" else -1.6 if kind == "sparks" else -0.6)   # снег падает, искры быстро и огоньки медленно летят вверх
     vx = rng.uniform(-30, 30, n)
     sec = 8  # (1920+400)/vy не обязательно целое: зацикливание по краю экрана, шов почти не виден
 
@@ -137,7 +137,7 @@ def particles_file(kind):
             y = (y + vy / 30) % 1920
             img = np.zeros((1920, 1080, 3), np.uint8)
             for i in range(n):
-                c = (255, 255, 255) if kind == "snow" else (60, 170, 255)
+                c = (255, 255, 255) if kind == "snow" else (60, 170, 255) if kind == "sparks" else (40, 120, 255)
                 cv2.circle(img, (int(x[i]), int(y[i])), int(r[i]), c, -1, cv2.LINE_AA)
             yield cv2.GaussianBlur(img, (0, 0), 1.2)
     p = subprocess.Popen([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24",
