@@ -335,13 +335,21 @@ def bg_check():
         pass  # нет интернета или репозитория: молчим, это не ошибка программы
 
 
+def run_install():
+    """Запуск в потоке: любая ошибка попадает в состояние, иначе кнопка молчит."""
+    try:
+        install_update()
+    except Exception as e:
+        UPD.update(state="error", err=str(e))
+
+
 def install_update():
+    """Скачивает установщик последней версии и запускает его. Windows — Klipper-Setup.exe, Mac — Klipper.dmg."""
     if UPD["state"] == "download":
         return  # уже качается
     if job.get("running"):
         UPD.update(state="error", err="Идёт нарезка: дождись конца и повтори, иначе она оборвётся")
         return
-    """Скачивает установщик последней версии и запускает его. Windows — Klipper-Setup.exe, Mac — Klipper.dmg."""
     import requests, tempfile
     info = UPD["info"]
     if not info or not info["new"]:
@@ -358,14 +366,27 @@ def install_update():
     path = os.path.join(tempfile.mkdtemp(), want)
     UPD.update(state="download", pct=0, err="")
     try:
-        with requests.get(url, stream=True, timeout=30) as r:
-            r.raise_for_status()
-            total, got = int(r.headers.get("Content-Length", 0)) or 1, 0
-            with open(path, "wb") as f:
-                for ch in r.iter_content(1 << 20):
-                    f.write(ch)
-                    got += len(ch)
-                    UPD["pct"] = int(got * 100 / total)
+        got, total, tries = 0, 0, 0
+        while True:  # обрыв связи: докачиваем с того же места, до 8 раз
+            try:
+                with requests.get(url, stream=True, timeout=(15, 60), headers={"Range": f"bytes={got}-"} if got else {}) as r:
+                    r.raise_for_status()
+                    if got and r.status_code != 206:
+                        got = 0  # сервер не умеет докачку: начинаем заново
+                    cl = int(r.headers.get("Content-Length", 0))
+                    total = got + cl if cl else 0
+                    with open(path, "ab" if got else "wb") as f:
+                        for ch in r.iter_content(1 << 20):
+                            f.write(ch)
+                            got += len(ch)
+                            UPD.update(pct=int(got * 100 / total) if total else 0, mb=got >> 20, tot=total >> 20)
+                if not total or got >= total:
+                    break
+            except requests.RequestException:
+                tries += 1
+                if tries > 8:
+                    raise
+                time.sleep(min(2 * tries, 10))
         import hashlib
         want_sha = requests.get(sha_url, timeout=30).text.split()[0].lower()
         hs = hashlib.sha256()
@@ -602,7 +623,7 @@ class H(BaseHTTPRequestHandler):
             threading.Thread(target=ai_install, daemon=True).start()
             return self.send_json({"ok": True})
         if self.path == "/api/update/install":
-            threading.Thread(target=install_update, daemon=True).start()
+            threading.Thread(target=run_install, daemon=True).start()
             return self.send_json({"ok": True})
         if self.path == "/api/update":
             UPD["info"] = check_update(UPDATE_REPO)

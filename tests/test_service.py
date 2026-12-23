@@ -287,3 +287,10 @@ def test_watch_list_merges_profile_sources_and_kick_is_skipped():
     assert watcher.kind("kick.com/k")[0] == "kick"
     seen = {"seen": {}, "live": {}}
     assert watcher.poll(["kick.com/k"], seen, lst=lambda *a: 1 / 0, live=lambda u: 1 / 0) == []  # Kick не уходит на Twitch
+
+
+def test_run_install_reports_error_instead_of_silence():
+    from klipper import server
+    server.UPD.update(info=None, state="idle", err="")
+    server.run_install()
+    assert server.UPD["state"] == "error" and "Новой версии" in server.UPD["err"]
