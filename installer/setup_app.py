@@ -9,6 +9,17 @@ NAME = "Клиппер"
 UNINST_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Klipper"
 
 
+LOG = os.path.join(os.environ.get("TEMP", "."), "klipper-setup.log")
+
+
+def log(m):
+    try:
+        with open(LOG, "a", encoding="utf8") as f:
+            f.write(time.strftime("%H:%M:%S ") + m + "\n")
+    except OSError:
+        pass
+
+
 def target_dir():
     return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Programs" / "Klipper"
 
@@ -29,9 +40,13 @@ def safe_extract(zpath, dest, cb):
                 continue
             p.parent.mkdir(parents=True, exist_ok=True)
             with z.open(i) as src, open(p, "wb") as out:
-                shutil.copyfileobj(src, out, 1 << 20)
-            done += i.file_size
-            cb(done / total)
+                while True:  # прогресс по кускам: большие файлы (модель речи) не должны выглядеть зависшими
+                    ch = src.read(1 << 20)
+                    if not ch:
+                        break
+                    out.write(ch)
+                    done += len(ch)
+                    cb(min(done / total, 1.0))
 
 
 def q(p):
@@ -113,9 +128,11 @@ class Api:
 
     def _run(self, ai):
         st = self.st
-        w_unpack = 0.15 if ai else 0.95
+        w_unpack = 0.35 if ai else 0.95
         try:
             st.update(step=0, text="Закрываю запущенный Клиппер…")
+            log("старая установка")
+            st.update(text="Проверяю старую версию…")
             old_inno()
             subprocess.run(["taskkill", "/F", "/IM", "Klipper.exe"], capture_output=True, creationflags=0x08000000)
             for _ in range(25):  # ждём, пока процесс отпустит файлы
@@ -123,13 +140,19 @@ class Api:
                                                         creationflags=0x08000000).stdout:
                     break
                 time.sleep(0.2)
-            shutil.rmtree(self.app / "_internal", ignore_errors=True)  # старые библиотеки не должны оставаться
-            st.update(text="Распаковываю программу…")
-            safe_extract(HERE / "payload.zip", self.app, lambda f: st.update(pct=int(f * w_unpack * 100)))
+            if (self.app / "_internal").exists():
+                st.update(text="Убираю старые файлы…")
+                shutil.rmtree(self.app / "_internal", ignore_errors=True)  # старые библиотеки не должны оставаться
+            log("распаковка")
+            st.update(text="Распаковываю программу (антивирус может замедлить)…")
+            safe_extract(HERE / "payload.zip", self.app,
+                         lambda f: st.update(pct=int(f * w_unpack * 100), text=f"Распаковываю программу: {int(f * 100)}%"))
+            log("ярлыки")
             st.update(step=1, text="Создаю ярлыки…", pct=int((w_unpack + 0.02) * 100))
             from klipper import VERSION
             shortcuts_and_registry(self.app, VERSION)
             if ai:
+                log("ИИ")
                 st.update(step=2, text="Проверяю ИИ…")
                 from klipper import aisetup
                 try:
@@ -138,7 +161,8 @@ class Api:
                     st["ai_note"] = "ИИ не установился: " + str(e) + ". Его можно поставить позже в программе."
             st.update(step=3, pct=100, text="Готово", phase="done")
         except Exception as e:
-            st.update(phase="error", err=str(e))
+            log("ошибка: " + repr(e))
+            st.update(phase="error", err=f"{e} (подробности: {LOG})")
 
     def launch(self):
         subprocess.Popen([str(self.app / "Klipper.exe")], cwd=str(self.app), creationflags=0x00000008 | 0x00000200,

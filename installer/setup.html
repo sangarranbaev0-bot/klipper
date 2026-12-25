@@ -63,13 +63,13 @@ button.big:hover{transform:translateY(-1px);filter:brightness(1.08)}button.big:f
 <script>
 const $=i=>document.getElementById(i),A=()=>window.pywebview&&window.pywebview.api;
 const show=n=>['w','p','d','e'].forEach(x=>$('s_'+x).classList.toggle('on',x==n));
-let poll=0;
+let poll=0,t0=Date.now();
 async function ready(){for(let i=0;i<100&&!A();i++)await new Promise(r=>setTimeout(r,100));
  const i=await A().info();$('dir').textContent='Папка: '+i.dir;
  if(i.update)$('pt').textContent='Обновляю Клиппер';
  start()}
 function tick(){A().progress().catch(()=>{}).then(s=>{if(!s)return;
- const p=Math.max(0,Math.min(100,s.pct||0));$('pc').textContent=p+'%';$('ring').style.strokeDashoffset=408.4*(1-p/100);$('st').textContent=s.text||'';
+ const p=Math.max(0,Math.min(100,s.pct||0));$('pc').textContent=p+'%';$('ring').style.strokeDashoffset=408.4*(1-p/100);const sec=Math.floor((Date.now()-t0)/1000);$('st').textContent=(s.text||'')+'  ·  прошло '+Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
  [...document.querySelectorAll('.steps div')].forEach((e,i)=>{e.className=i<s.step?'ok':i==s.step?'on':''});
  if(s.phase=='done'){clearInterval(poll);let n=s.ai_note?12:5;if(s.ai_note){$('note').textContent=s.ai_note;$('note').style.display=''}show('d');const t=setInterval(()=>{$('cnt').textContent='Открою сам через '+n+' с';if(n--<=0){clearInterval(t);A().launch()}},1000)}
  else if(s.phase=='error'){clearInterval(poll);$('em').textContent=s.err;show('e')}})}
