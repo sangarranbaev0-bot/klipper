@@ -1,5 +1,6 @@
 """Свой установщик Клиппера для Windows: окно на pywebview, внутри архив с программой.
 Шаги: распаковка, ярлыки и запись об удалении, по желанию ИИ (Ollama и модель). Всё, что внутри, не докачивается."""
+import re
 import os, shutil, subprocess, sys, threading, time, zipfile
 from pathlib import Path
 
@@ -20,11 +21,32 @@ def log(m):
         pass
 
 
+class Act:
+    """Живая строка «что качается/пишется»: объём, скорость и сколько секунд нет движения."""
+
+    def __init__(self):
+        self.d = {"label": "", "mb": 0, "tot": 0, "speed": 0.0}
+        self.t = self.t0 = time.time()
+        self.b0 = 0
+
+    def set(self, label, done, total):
+        now = time.time()
+        if done != self.b0:  # байты реально идут
+            if now - self.t0 >= 1:
+                self.d["speed"] = round((done - self.b0) / (now - self.t0) / 1048576, 1) if done > self.b0 else 0.0
+                self.t0, self.b0 = now, done
+            self.t = now
+        self.d.update(label=label, mb=done >> 20, tot=total >> 20)
+
+    def snap(self):
+        return dict(self.d, idle=int(time.time() - self.t))
+
+
 def target_dir():
     return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Programs" / "Klipper"
 
 
-def safe_extract(zpath, dest, cb):
+def safe_extract(zpath, dest, cb, act=None):
     """Распаковка с долей готовности; пути вне папки назначения отвергаются."""
     dest = Path(dest).resolve()
     with zipfile.ZipFile(zpath) as z:
@@ -46,6 +68,8 @@ def safe_extract(zpath, dest, cb):
                         break
                     out.write(ch)
                     done += len(ch)
+                    if act:
+                        act.set("Записываю: " + i.filename.split("/")[-1], done, total)
                     cb(min(done / total, 1.0))
 
 
@@ -106,6 +130,7 @@ def old_inno():
 
 class Api:
     def __init__(self):
+        self.act = Act()
         self.st = {"phase": "welcome", "pct": 0, "text": "", "step": 0, "err": "", "ai_note": ""}
         self.app = target_dir()
         self.win = None
@@ -118,11 +143,12 @@ class Api:
         return {"version": VERSION, "dir": str(self.app), "update": (self.app / "Klipper.exe").exists()}
 
     def progress(self):
-        return self.st
+        return dict(self.st, act=self.act.snap())
 
     def install(self, ai):
         if self.st["phase"] == "work":
             return
+        self.act = Act()
         self.st.update(phase="work", pct=0, err="")
         threading.Thread(target=self._run, args=(bool(ai),), daemon=True).start()
 
@@ -146,7 +172,8 @@ class Api:
             log("распаковка")
             st.update(text="Распаковываю программу (антивирус может замедлить)…")
             safe_extract(HERE / "payload.zip", self.app,
-                         lambda f: st.update(pct=int(f * w_unpack * 100), text=f"Распаковываю программу: {int(f * 100)}%"))
+                         lambda f: st.update(pct=int(f * w_unpack * 100), text=f"Распаковываю программу: {int(f * 100)}%"),
+                         self.act)
             log("ярлыки")
             st.update(step=1, text="Создаю ярлыки…", pct=int((w_unpack + 0.02) * 100))
             from klipper import VERSION
@@ -156,7 +183,12 @@ class Api:
                 st.update(step=2, text="Проверяю ИИ…")
                 from klipper import aisetup
                 try:
-                    aisetup.install_all(lambda f, t: st.update(pct=int((w_unpack + 0.02 + f * 0.83) * 100), text=t))
+                    def ai_cb(f, t):
+                        m = re.search(r"(\d+) из (\d+) МБ", t)
+                        if m:  # «Скачиваю … X из Y МБ» → в живую строку
+                            self.act.set(t.split(":")[0], int(m[1]) << 20, int(m[2]) << 20)
+                        st.update(pct=int((w_unpack + 0.02 + f * 0.83) * 100), text=t)
+                    aisetup.install_all(ai_cb)
                 except Exception as e:  # программа ставится и без ИИ
                     st["ai_note"] = "ИИ не установился: " + str(e) + ". Его можно поставить позже в программе."
             st.update(step=3, pct=100, text="Готово", phase="done")

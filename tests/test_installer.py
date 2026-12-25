@@ -19,3 +19,15 @@ def test_safe_extract_progress_and_traversal(tmp_path):
     with pytest.raises(RuntimeError):
         setup_app.safe_extract(bad, tmp_path / "out2", lambda f: None)
     assert not (tmp_path / "evil.txt").exists()
+
+
+def test_act_idle_and_label():
+    import sys, time
+    sys.path.insert(0, "installer")
+    import setup_app as sa
+    a = sa.Act()
+    a.set("Записываю: a.dll", 5 << 20, 10 << 20)
+    d = a.snap()
+    assert d["mb"] == 5 and d["tot"] == 10 and d["idle"] == 0 and "a.dll" in d["label"]
+    a.t -= 20  # движения не было 20 с
+    assert a.snap()["idle"] >= 20

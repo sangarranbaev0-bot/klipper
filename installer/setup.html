@@ -42,7 +42,7 @@ button.big:hover{transform:translateY(-1px);filter:brightness(1.08)}button.big:f
 .note{margin-top:14px;padding:12px 14px;border-radius:12px;background:#ffb02022;color:#ffd58a;font-size:13px;user-select:text}
 .err{color:#ff8a8a;margin-bottom:14px;user-select:text}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
-</style></head><body>
+.live{display:flex;align-items:center;gap:8px;justify-content:center;margin-top:10px;font-size:13px;color:#aab0d6;min-height:20px}.live i{width:9px;height:9px;border-radius:50%;background:#3DD68C;animation:pl 1s infinite}.live.stall i{background:#FFB020;animation:none}@keyframes pl{50%{opacity:.25}}</style></head><body>
 <aside class="side"><div class="logo"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4l12 8-12 8z" fill="#fff" fill-opacity=".2"/><path d="M4 4v16"/></svg></div>
 <h1>Клиппер</h1><p>Режет стримы и видео на вертикальные клипы сам.</p>
 <ul><li>Всё нужное внутри установщика</li><li>Субтитры и ИИ на вашем компьютере</li><li>Выкладка на YouTube и в Telegram</li></ul></aside>
@@ -54,6 +54,7 @@ button.big:hover{transform:translateY(-1px);filter:brightness(1.08)}button.big:f
 <section class="scr on" id="s_p"><h2 id="pt">Устанавливаю Клиппер</h2><div class="sub" id="psub">Ничего делать не нужно: всё установится само, программа откроется сама.</div>
 <div class="ring"><svg width="150" height="150" viewBox="0 0 150 150"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6D7CFF"/><stop offset="1" stop-color="#B56BFF"/></linearGradient></defs><circle class="t" cx="75" cy="75" r="65"/><circle class="p" id="ring" cx="75" cy="75" r="65" stroke-dasharray="408.4" stroke-dashoffset="408.4"/></svg><span id="pc">0%</span></div>
 <div class="stt" id="st" aria-live="polite"></div>
+<div class="live" id="lv"><i id="dot"></i><span id="lt">Готовлюсь…</span></div>
 <div class="steps"><div>Файлы</div><div>Ярлыки</div><div>ИИ</div><div>Готово</div></div></section>
 <section class="scr done" id="s_d"><div class="ck"><svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="#3DD68C" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
 <h2>Всё готово</h2><div class="sub">Клиппер установлен. Ярлык лежит на рабочем столе.</div><div class="note" id="note" style="display:none"></div>
@@ -69,10 +70,12 @@ async function ready(){for(let i=0;i<100&&!A();i++)await new Promise(r=>setTimeo
  if(i.update)$('pt').textContent='Обновляю Клиппер';
  start()}
 function tick(){A().progress().catch(()=>{}).then(s=>{if(!s)return;
- const p=Math.max(0,Math.min(100,s.pct||0));$('pc').textContent=p+'%';$('ring').style.strokeDashoffset=408.4*(1-p/100);const sec=Math.floor((Date.now()-t0)/1000);$('st').textContent=(s.text||'')+'  ·  прошло '+Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
+ const p=Math.max(0,Math.min(100,s.pct||0));$('pc').textContent=p+'%';$('ring').style.strokeDashoffset=408.4*(1-p/100);const sec=Math.floor((Date.now()-t0)/1000);live(s.act);$('st').textContent=(s.text||'')+'  ·  прошло '+Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
  [...document.querySelectorAll('.steps div')].forEach((e,i)=>{e.className=i<s.step?'ok':i==s.step?'on':''});
  if(s.phase=='done'){clearInterval(poll);let n=s.ai_note?12:5;if(s.ai_note){$('note').textContent=s.ai_note;$('note').style.display=''}show('d');const t=setInterval(()=>{$('cnt').textContent='Открою сам через '+n+' с';if(n--<=0){clearInterval(t);A().launch()}},1000)}
  else if(s.phase=='error'){clearInterval(poll);$('em').textContent=s.err;show('e')}})}
+function live(a){if(!a)return;const L=$('lv'),st=a.idle>=15;L.classList.toggle('stall',st);
+ $('lt').textContent=!a.label?'Готовлюсь…':a.label+(a.tot?' · '+a.mb+' из '+a.tot+' МБ':'')+(!st&&a.speed?' · '+a.speed+' МБ/с':'')+(st?' · нет движения '+a.idle+' с (антивирус или сеть)':' · идёт')}
 function start(){try{show('p');A().install($('ai').checked);poll=setInterval(tick,300)}catch(e){$('em').textContent=String(e);show('e')}}
 $('retry').onclick=start;$('run').onclick=()=>A().launch();$('x').onclick=()=>{if(poll&&document.getElementById('s_p').classList.contains('on')&&!confirm('Установка ещё идёт. Закрыть окно?'))return;A().close()};$('min').onclick=()=>A().minimize();
 ready();
