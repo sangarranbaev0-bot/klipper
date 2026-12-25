@@ -56,19 +56,11 @@ def _download(url, dest, cb):
     u = urlparse(url)
     if u.scheme != "https" or not _host_ok(u.hostname or ""):
         raise RuntimeError("Скачивание только с github.com")
-    with urllib.request.urlopen(url, timeout=30) as r:
-        h = urlparse(r.geturl()).hostname or ""
-        if not _host_ok(h):
-            raise RuntimeError("Неожиданный адрес загрузки: " + h)
-        total, got = int(r.headers.get("Content-Length") or 0), 0
-        with open(dest, "wb") as f:
-            while True:
-                ch = r.read(1 << 20)
-                if not ch:
-                    break
-                f.write(ch)
-                got += len(ch)
-                cb(got / total if total else 0, f"Скачиваю Ollama: {got >> 20} из {total >> 20} МБ" if total else f"Скачиваю Ollama: {got >> 20} МБ")
+    from . import fastget
+
+    def prog(got, total):
+        cb(got / total if total else 0, f"Скачиваю Ollama: {got >> 20} из {total >> 20} МБ" if total else f"Скачиваю Ollama: {got >> 20} МБ")
+    fastget.download(url, dest, prog, check=lambda x: urlparse(x).scheme == "https" and _host_ok(urlparse(x).hostname or ""))
 
 
 def _verify_win(path):

@@ -73,7 +73,12 @@ def test_install_update_downloads_and_launches(monkeypatch, tmp_path):
         def __exit__(self, *a): pass
         def raise_for_status(self): pass
         def iter_content(self, n): yield b"abc"; yield b"def"
-    monkeypatch.setattr(requests, "get", lambda *a, **k: R())
+    monkeypatch.setattr(requests, "get", lambda *a, **k: R())  # только для файла .sha256
+    from klipper import fastget
+
+    def fake(url, dest, cb, check=None):
+        open(dest, "wb").write(b"abcdef"); cb(6, 6)
+    monkeypatch.setattr(fastget, "download", fake)
     started = []
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(server.subprocess, "Popen", lambda cmd: started.append(cmd))

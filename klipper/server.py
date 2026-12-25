@@ -1,4 +1,5 @@
 """Локальный сервер: интерфейс в браузере/окне + JSON-API. Только stdlib."""
+from urllib.parse import urlparse
 import json
 import shutil
 import hmac, re, mimetypes, secrets, os, subprocess, sys, threading, time, urllib.parse
@@ -366,27 +367,11 @@ def install_update():
     path = os.path.join(tempfile.mkdtemp(), want)
     UPD.update(state="download", pct=0, err="")
     try:
-        got, total, tries = 0, 0, 0
-        while True:  # обрыв связи: докачиваем с того же места, до 8 раз
-            try:
-                with requests.get(url, stream=True, timeout=(15, 60), headers={"Range": f"bytes={got}-"} if got else {}) as r:
-                    r.raise_for_status()
-                    if got and r.status_code != 206:
-                        got = 0  # сервер не умеет докачку: начинаем заново
-                    cl = int(r.headers.get("Content-Length", 0))
-                    total = got + cl if cl else 0
-                    with open(path, "ab" if got else "wb") as f:
-                        for ch in r.iter_content(1 << 20):
-                            f.write(ch)
-                            got += len(ch)
-                            UPD.update(pct=int(got * 100 / total) if total else 0, mb=got >> 20, tot=total >> 20)
-                if not total or got >= total:
-                    break
-            except requests.RequestException:
-                tries += 1
-                if tries > 8:
-                    raise
-                time.sleep(min(2 * tries, 10))
+        from . import fastget
+
+        def prog(got, total):
+            UPD.update(pct=int(got * 100 / total) if total else 0, mb=got >> 20, tot=total >> 20)
+        fastget.download(url, path, prog, check=lambda x: x.startswith("https://") and any((urlparse(x).hostname or "") == d or (urlparse(x).hostname or "").endswith("." + d) for d in ("github.com", "githubusercontent.com")))
         import hashlib
         want_sha = requests.get(sha_url, timeout=30).text.split()[0].lower()
         hs = hashlib.sha256()
