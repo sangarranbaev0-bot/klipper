@@ -315,19 +315,19 @@ def test_ai_improve_only_local(monkeypatch):
 
     class R:
         def raise_for_status(s): pass
-        def json(s): return {"response": json.dumps({"title": "Новый", "description": "а\nб"})}
+        def json(s): return {"response": json.dumps({"title": "Новый", "description": "а\nб", "tags": ["#Стрим", "мой тег"]})}
 
     def post(url, **k):
         seen.append((url, k["timeout"]))
         return R()
     monkeypatch.setattr(requests, "post", post)
-    assert extras.ai_improve("t", "d", "text", core.DEFAULTS) == ("Новый", "а\nб")
-    assert seen == [("http://127.0.0.1:11434/api/generate", 20)]
-    assert extras.ai_improve("t", "d", "x", {**core.DEFAULTS, "ollama_url": "http://evil.example.com:11434"}) is None
-    assert extras.ai_improve("t", "d", "x", {**core.DEFAULTS, "ollama_url": "http://127.0.0.1.evil.com"}) is None
+    assert extras.ai_improve("text", core.DEFAULTS) == ("Новый", "а\nб", ["#стрим", "#мойтег", "#shorts"])
+    assert seen == [("http://127.0.0.1:11434/api/generate", 180)]
+    assert extras.ai_improve("x", {**core.DEFAULTS, "ollama_url": "http://evil.example.com:11434"}) is None
+    assert extras.ai_improve("x", {**core.DEFAULTS, "ollama_url": "http://127.0.0.1.evil.com"}) is None
     assert len(seen) == 1
     monkeypatch.setattr(requests, "post", lambda *a, **k: (_ for _ in ()).throw(OSError("нет")))
-    assert extras.ai_improve("t", "d", "x", core.DEFAULTS) is None
+    assert extras.ai_improve("x", core.DEFAULTS) is None
 
 
 def fake_run(tmp_path, monkeypatch, **over):

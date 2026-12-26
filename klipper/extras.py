@@ -335,24 +335,27 @@ def make_tags(words, title="", n=8):
     return tags[:n]
 
 
-def ai_improve(title, desc, text, cfg):
-    """Улучшает заголовок и описание через локальную Ollama. Любая ошибка или чужой адрес: None."""
+def ai_improve(text, cfg):
+    """(название, описание, хештеги) от локальной Ollama по расшифровке клипа. Нет ответа: None."""
     try:
-        from urllib.parse import urlparse
         import requests
-        u = urlparse(str(cfg.get("ollama_url") or ""))
-        if u.scheme not in ("http", "https") or u.hostname not in ("127.0.0.1", "localhost"):
+        base = _ollama(cfg)
+        if not base or not text.strip():
             return None
-        prompt = ("Улучши заголовок и описание короткого видео. Верни ТОЛЬКО JSON {\"title\":\"до 80 символов\","
-                  "\"description\":\"2-3 строки\"}. Язык тот же, что у текста.\nТекст: " + text[:1500] +
-                  f"\nСейчас заголовок: {title}\nОписание: {desc}")
-        r = requests.post(f"{u.scheme}://{u.hostname}:{u.port or 11434}/api/generate", timeout=20,
+        prompt = ("Это расшифровка короткого вертикального видео из стрима. Придумай цепляющее название, простое "
+                  "описание и хештеги по содержанию. Пиши на языке расшифровки, не выдумывай того, чего в ней нет. "
+                  "Верни ТОЛЬКО JSON {\"title\":\"до 80 символов\",\"description\":\"1-2 предложения\","
+                  "\"tags\":[\"5-8 слов без решётки\"]}.\nРасшифровка: " + text[:1500])
+        r = requests.post(base + "/api/generate", timeout=180,  # первый ответ ждёт загрузку модели в память
                           json={"model": str(cfg.get("ollama_model") or "qwen2.5:3b"), "prompt": prompt,
-                                "stream": False, "format": "json"})
+                                "stream": False, "format": "json", "keep_alive": "10m"})
         r.raise_for_status()
         d = json.loads(r.json()["response"])
-        t, de = re.sub(r"\s+", " ", str(d["title"])).strip()[:80], "\n".join(str(d["description"]).splitlines()[:3]).strip()
-        return (t, de) if t and de else None
+        t = re.sub(r"\s+", " ", str(d["title"])).strip()[:80]
+        de = "\n".join(str(d["description"]).splitlines()[:3]).strip()[:500]
+        tags = ["#" + x for x in (re.sub(r"\W+", "", str(x)).lower() for x in d.get("tags") or []) if x]
+        tags = list(dict.fromkeys(tags + ["#shorts"]))[:8]
+        return (t, de, tags) if t and de else None
     except Exception:
         return None
 

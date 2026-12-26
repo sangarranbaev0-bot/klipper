@@ -136,6 +136,25 @@ def clip_meta(f):
             "words": d.get("words", []), "dur": dur}
 
 
+def ai_meta(f):
+    """Для клипа без названия от ИИ: придумывает и запоминает."""
+    c = find_clip(f)
+    path = Path(c["file"]).resolve()
+    if not path.is_file() or not path.is_relative_to(OUT_DIR().resolve()):
+        raise ValueError("Файл клипа не найден")
+    meta = Path(c.get("meta") or "")
+    meta = str(meta) if meta.is_file() and meta.resolve().is_relative_to(OUT_DIR().resolve()) else ""
+    cfg = load_settings()
+    cfg = {**core.DEFAULTS, **cfg}
+    try:
+        got = exclusive(lambda: core.ai_meta(str(path), meta, cfg))
+    finally:
+        core.release(cfg) if not job["running"] else None
+    c.update(got)
+    watcher.made_add([c])
+    return got
+
+
 def exclusive(fn):
     """Тяжёлая операция вне основной нарезки: пока идёт нарезка, отказываем, чтобы не делить процессор и данные."""
     with lock:
@@ -650,6 +669,8 @@ class H(BaseHTTPRequestHandler):
             watcher.made_import(OUT_DIR())
             with watcher.PLAN_LOCK:
                 return self.send_json({"clips": watcher.unpublished(watcher.load(), OUT_DIR())})
+        if self.path == "/api/aimeta":
+            return self.send_json(ai_meta(str(body.get("file") or "")))
         if self.path == "/api/plan/add":
             root = OUT_DIR().resolve()
             with watcher.PLAN_LOCK:

@@ -5,7 +5,7 @@
 """
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
-import gc, json, math, os, random, re, shutil, subprocess, sys, tempfile, threading, time
+import gc, json, math, os, random, re, shutil, subprocess, sys, tempfile, threading, time, wave
 import numpy as np
 from . import chat, extras, safe
 
@@ -93,7 +93,7 @@ DEFAULTS = {
     "extend_start": True,   # начало клипа сдвигается к началу фразы, если оно с середины мысли
     "hook_score": True,     # бонус моментам с сильным первым отрезком
     "export_srt": False,    # .srt рядом с клипом
-    "ai_text": False, "ai_pick": True, "ollama_url": "http://127.0.0.1:11434", "ollama_model": "qwen2.5:3b",  # улучшение заголовка локальной Ollama
+    "ai_text": True,  "ai_pick": True, "ollama_url": "http://127.0.0.1:11434", "ollama_model": "qwen2.5:3b",  # улучшение заголовка локальной Ollama
 }
 SUB_STYLES = ["classic", "yellow", "karaoke", "box", "neon", "minimal"]
 SUB_STYLE_NAMES = {"classic": "Классика", "yellow": "Жёлтый", "karaoke": "Караоке", "box": "Подложка",
@@ -313,7 +313,7 @@ def transcript(path, model, start=0, end=0, cancel=None, progress=None):
     out = []
     wav = _wav(path, start, end - start if end else 0)
     try:
-        segs, _ = _whisper(model).transcribe(wav, vad_filter=True, word_timestamps=True)
+        segs, _ = _whisper(model).transcribe(_samples(wav), vad_filter=True, word_timestamps=True)
         for s in segs:
             if cancel and cancel.is_set():
                 raise InterruptedError
@@ -755,10 +755,16 @@ def snap_to_phrases(words, start, end, dur, cfg):
     return start, end
 
 
+def _samples(wav):
+    """Звук для распознавания массивом: тогда faster-whisper не открывает файл библиотекой av (av 19 ломает это чтение)."""
+    with wave.open(wav, "rb") as f:
+        return np.frombuffer(f.readframes(f.getnframes()), np.int16).astype(np.float32) / 32768
+
+
 def transcribe_clip(src, a, b, cfg):
     wav = _wav(src, a, b - a)
     try:
-        segs, _ = _whisper(cfg["whisper_model"]).transcribe(wav, vad_filter=True, word_timestamps=True)
+        segs, _ = _whisper(cfg["whisper_model"]).transcribe(_samples(wav), vad_filter=True, word_timestamps=True)
         return [(w.word.strip(), w.start, w.end) for s in segs for w in (s.words or []) if w.word.strip()]
     finally:
         os.unlink(wav)
@@ -889,6 +895,34 @@ _NO_SAVE = {"tg_token", "tg_chat", "yt_secrets", "profiles", "channels", "twitch
             "yt_title", "yt_desc", "yt_tags", "caption", "delete_days", "update_repo", "chat_file", "skip_ranges"}
 
 
+def describe(words, cfg):
+    """(название, описание, хештеги) клипа: пишет ИИ, без него простые правила по речи."""
+    title = extras.make_title(words)
+    desc = extras.make_description(words, title)
+    if cfg["ai_text"] and words and _ollama_up(cfg):
+        got = extras.ai_improve(extras._text(words), cfg)
+        if got:
+            return got
+    return title, desc, extras.make_tags(words, title)
+
+
+def ai_meta(clip, meta, cfg):
+    """Название и текст для уже нарезанного клипа. Нет слов в sidecar: распознаёт речь самого клипа."""
+    words = []
+    try:
+        d = json.load(open(meta, encoding="utf8"))
+        words = [(w["w"], w["s"], w["e"]) for w in d.get("words") or []]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    words = words or transcribe_clip(clip, 0, duration(clip), cfg)
+    if not words:
+        raise RuntimeError("В клипе не слышно речи: название придумать не из чего")
+    title, desc, tags = describe(words, cfg)
+    if meta:
+        _patch_meta(meta, title=title, description=desc, tags=tags)
+    return {"title": title, "description": desc, "tags": tags}
+
+
 def meta_path_for(out):
     return os.path.splitext(out)[0] + ".klipper.json"
 
@@ -897,13 +931,8 @@ def _finalize(src, out, m, raw, words, x, cfg, rm, warn):
     """Заголовок, описание, теги, обложка, srt и sidecar-json клипа. words — слова на времени готового клипа."""
     from .safe import write_json
     base = os.path.splitext(out)[0]
-    title = extras.make_title(words)
-    desc = extras.make_description(words, title)
-    if cfg["ai_text"]:
-        got = extras.ai_improve(title, desc, extras._text(words), cfg)
-        if got:
-            title, desc = got
-    res = {"title": title, "description": desc, "tags": extras.make_tags(words, title), "thumb": "", "srt": "",
+    title, desc, tags = describe(words, cfg)
+    res = {"title": title, "description": desc, "tags": tags, "thumb": "", "srt": "",
            "meta": meta_path_for(out)}
     peak = 0.0
     if x.size:

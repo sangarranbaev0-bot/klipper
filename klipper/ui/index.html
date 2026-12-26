@@ -385,7 +385,7 @@ const TABS={
 'Звук':[
  ['norm_audio','Выровнять громкость','b'],['music_file','Фоновая музыка (файл)','t'],['music_vol','Громкость музыки 0–1','n'],['sfx','Звуковые эффекты на акцентах','b']],
 'Публикация':[
- ['ai_text','ИИ-заголовок, описание и теги для клипа','b'],['export_srt','Сохранять файл субтитров .srt рядом с клипом','b'],['caption','Подпись к клипу','t'],'+',
+ ['ai_text','ИИ пишет название, описание и хештеги','b'],['export_srt','Сохранять файл субтитров .srt рядом с клипом','b'],['caption','Подпись к клипу','t'],'+',
  ['tg_token','Telegram: токен своего бота (от @BotFather)','t'],['tg_chat','Telegram: id чата','t'],
  ['tg_auto','Сами слать клипы в Telegram по плану','b'],['tg_as_file','Слать файлом без сжатия','b'],
  ['yt_secrets','YouTube: путь к client_secret.json','t'],['yt_auto','Сами выкладывать на YouTube Shorts','b'],
@@ -689,8 +689,12 @@ const fmt=t=>{t=Math.floor(t);const h=Math.floor(t/3600),m=Math.floor(t%3600/60)
 let CL=[],KEEP=new Set(),dead=new Set(),repl={},ver={},RUN=false;
 const dest=()=>$('dest').value;
 const localDt=d=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,16);
-const postText=c=>[c.title||'',(c.tags&&c.tags.length?c.tags.map(t=>'#'+String(t).replace(/^#+/,'')):['#shorts']).join(' ')].filter(Boolean).join('\n\n');
-function planDlg(L,target){const one=L.length==1?L[0]:null,yt=target=='youtube',pv=($('f_yt_privacy')||{}).value||'private';
+const postText=c=>[c.description||c.title||'',(c.tags&&c.tags.length?c.tags.map(t=>'#'+String(t).replace(/^#+/,'')):['#shorts']).join(' ')].filter(Boolean).join('\n\n');
+async function planDlg(L,target){
+ const bare=L.filter(c=>!c.title||c.title=='Яркий момент');
+ for(let i=0;i<bare.length;i++){toast(`ИИ придумывает название ${i+1} из ${bare.length}…`,'info');
+  try{const r=await post('/api/aimeta',{file:bare[i].file});if(r.error){fail(r.error);break}Object.assign(bare[i],r)}catch(e){break}}
+ const one=L.length==1?L[0]:null,yt=target=='youtube',pv=($('f_yt_privacy')||{}).value||'private';
  mini(one?'Когда опубликовать':'Расписание для '+L.length+' клипов',
   `<label>${one?'Дата и время':'Первый выйдет'}<input type="datetime-local" id="pl_when" value="${localDt(new Date(Date.now()+36e5))}"></label>`+
   (one?`<label>Название<input id="pl_title" maxlength="100" value="${esc(one.title||'')}"></label><label>Описание и хештеги<textarea id="pl_desc" rows="4">${esc(postText(one))}</textarea></label>`

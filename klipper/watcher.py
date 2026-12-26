@@ -25,12 +25,12 @@ PUB_LOCK = threading.Lock()  # публикует кто-то один: инач
 def post_text(c, extra=""):
     """Простое описание ролика: название и хештеги клипа."""
     tags = " ".join("#" + str(t).lstrip("#") for t in c.get("tags") or []) or "#shorts"
-    return "\n\n".join(x for x in (c.get("title") or "", extra, tags) if x)
+    return "\n\n".join(x for x in (c.get("description") or c.get("title") or "", extra, tags) if x)
 
 
 def made_add(clips):
     """Запоминает нарезанные клипы: вкладка «Публикация» показывает их и после перезапуска."""
-    keys = ("file", "title", "rating", "start", "end", "tags", "thumb", "srt", "meta")
+    keys = ("file", "title", "description", "rating", "start", "end", "tags", "thumb", "srt", "meta")
     with PLAN_LOCK:
         st = load()
         new = {c["file"]: {k: c.get(k) for k in keys} for c in clips if c.get("file")}
@@ -50,7 +50,7 @@ def made_import(root):
                 continue
             try:
                 d = json.loads(m.read_text("utf8"))
-                found.append({"file": base + ".mp4", "title": d.get("title"), "tags": d.get("tags"), "meta": str(m),
+                found.append({"file": base + ".mp4", "title": d.get("title"), "description": d.get("description"), "tags": d.get("tags"), "meta": str(m),
                               "start": d.get("start"), "end": d.get("end"),
                               "thumb": base + ".jpg" if os.path.isfile(base + ".jpg") else ""})
             except (OSError, ValueError, AttributeError):

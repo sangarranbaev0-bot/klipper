@@ -1,0 +1,25 @@
+import json
+
+from conftest import make_video
+
+from klipper import core, extras
+
+
+class Model:
+    def transcribe(self, audio, **kw):
+        assert audio.dtype.name == "float32" and audio.size > 16000  # массив, а не путь: av не нужен
+        class W: word, start, end = " привет", 0.1, 0.5
+        class S: words = [W()]
+        return [S()], None
+
+
+def test_old_clip_gets_ai_text(tmp_path, monkeypatch):
+    clip = make_video(str(tmp_path / "a.mp4"), [0.2, 0.2, 0.2])
+    meta = tmp_path / "a.klipper.json"
+    meta.write_text(json.dumps({"words": []}), "utf8")
+    monkeypatch.setattr(core, "_whisper", lambda name: Model())
+    monkeypatch.setattr(core, "_ollama_up", lambda cfg: True)
+    monkeypatch.setattr(extras, "ai_improve", lambda text, cfg: ("Т " + text, "О", ["#а"]))
+    got = core.ai_meta(clip, str(meta), dict(core.DEFAULTS))
+    assert got == {"title": "Т привет", "description": "О", "tags": ["#а"]}
+    assert json.loads(meta.read_text("utf8"))["title"] == "Т привет"
