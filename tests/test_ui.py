@@ -25,7 +25,7 @@ def test_structure_and_manual_run(tmp_path, monkeypatch):
         pg.goto(url)
         pg.wait_for_selector("#f_clips", state="attached")
         # верхняя панель: 3 вкладки, шестерёнка; старых переключателей нет
-        assert pg.locator("#nav b").all_inner_texts() == ["Автопилот", "Нарезка", "Клипы"]
+        assert pg.locator("#nav b").all_inner_texts() == ["Автопилот", "Нарезка", "Клипы", "Публикация"]
         assert pg.is_visible("#gear") and pg.locator("#modes, #tabs, #onb").count() == 0
         assert pg.evaluate("document.querySelector('#nav b.on').dataset.v") == "auto"
         assert pg.is_visible("#wiz") and pg.is_visible("#wz_src") and not pg.is_visible("#source")

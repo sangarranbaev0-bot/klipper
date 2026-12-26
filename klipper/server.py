@@ -2,7 +2,8 @@
 from urllib.parse import urlparse
 import json
 import shutil
-import hmac, re, mimetypes, secrets, os, subprocess, sys, threading, time, urllib.parse
+import hmac, re, mimetypes, secrets, os, subprocess, sys, threading, time, urllib.parse, uuid
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -107,12 +108,12 @@ def save_settings(cfg):
 
 
 def find_clip(f):
-    """Клип из текущей нарезки по полному пути или имени. Чужие файлы не принимаются."""
+    """Клип из текущей или прошлой нарезки по полному пути или имени. Чужие файлы не принимаются."""
     key = os.path.basename(str(f))
-    for c in job["clips"]:
+    for c in job["clips"] + [c for c in watcher.load().get("made", [])[::-1] if c["file"] == str(f)]:
         if c.get("file") and os.path.basename(c["file"]) == key:
             return c
-    raise ValueError("Клип не из текущей нарезки")
+    raise ValueError("Клип не из этой программы")
 
 
 def meta_path(c):
@@ -156,6 +157,7 @@ def rerender_clip(body):
         raise ValueError("Неверные правки")
     new = exclusive(lambda: core.rerender(str(mp), float(body["start"]), float(body["end"]), edits, cfg))
     job["clips"] = [new if x is c else x for x in job["clips"]]
+    watcher.made_add([new])
     return {"clip": new}
 
 
@@ -168,6 +170,11 @@ def discard_clip(f):
         if p.is_file() and p.resolve().is_relative_to(OUT_DIR().resolve()):
             shutil.move(str(p), str(d / p.name))  # не удаляем насовсем, можно достать
     job["clips"] = [x for x in job["clips"] if x is not c]
+    with watcher.PLAN_LOCK:  # и из расписания, и из вкладки «Публикация»
+        st = watcher.load()
+        st["made"] = [x for x in st.get("made", []) if x["file"] != c["file"]]
+        st["plan"] = [p for p in st["plan"] if p["done"] or p["file"] != c["file"]]
+        watcher.save(st)
     return {"ok": True}
 
 
@@ -193,6 +200,7 @@ def start_job(body):
                 log_line("Ищу свежую запись канала…")
                 src = watcher.latest_url(src)
             job["clips"] = core.run(src, str(out), cfg, log_line, lambda f: job.update(progress=max(job.get("progress") or 0, f)), cancel)
+            watcher.made_add(job["clips"])
             if pid:
                 with watcher.PLAN_LOCK:
                     st = watcher.load()
@@ -232,6 +240,7 @@ def run_blocking(url, cfg):
     try:
         job["clips"] = core.run(url, str(OUT_DIR() / cfg.get("out_sub", "")), cfg, log_line,
                                 lambda f: job.update(progress=max(job.get("progress") or 0, f)), cancel)
+        watcher.made_add(job["clips"])
         return job["clips"]
     except Exception as e:
         job["error"] = safe.redact(e)
@@ -637,6 +646,38 @@ class H(BaseHTTPRequestHandler):
             out = Path.home() / ".klipper_test.mp4"
             core.test_render(src, merge_settings(body.get("settings", {})), body.get("t", 5), str(out))
             return self.send_json({"file": "/test/" + str(int(time.time()))})
+        if self.path == "/api/ready":
+            watcher.made_import(OUT_DIR())
+            with watcher.PLAN_LOCK:
+                return self.send_json({"clips": watcher.unpublished(watcher.load(), OUT_DIR())})
+        if self.path == "/api/plan/add":
+            root = OUT_DIR().resolve()
+            with watcher.PLAN_LOCK:
+                st = watcher.load()
+                known = {str(Path(c["file"]).resolve()): c["file"] for c in
+                         job["clips"] + st.get("made", []) +
+                         [c for L in st.get("lib", {}).values() for c in L] if c.get("file")}
+                new = []
+                for it in body.get("items") or []:
+                    f = Path(str(it["file"])).resolve()
+                    if f.suffix.lower() != ".mp4" or str(f) not in known or not f.is_relative_to(root):
+                        raise ValueError("Можно отправлять только клипы из этой программы")
+                    if body.get("target") not in ("youtube", "telegram"):
+                        raise ValueError("Неизвестно, куда публиковать")
+                    when = datetime.fromisoformat(it["when"]) if it.get("when") else datetime.now()
+                    item = {"file": known[str(f)], "target": body["target"], "done": False, "id": uuid.uuid4().hex[:10],
+                            "when": when.replace(tzinfo=None).isoformat(), "caption": str(it.get("title") or "")[:100],
+                            "desc": str(it.get("desc") or "")[:4000]}
+                    if it.get("privacy") in ("private", "unlisted", "public"):
+                        item["privacy"] = it["privacy"]
+                    if body.get("profile"):
+                        item["profile"] = str(body["profile"])
+                    new.append(item)
+                again = {(p["file"], p["target"]) for p in new}  # новое время заменяет старое, а не добавляет второй выход
+                st["plan"] = [p for p in st["plan"] if p["done"] or (p["file"], p["target"]) not in again] + new
+                watcher.save(st)
+            threading.Thread(target=publish_tick, daemon=True).start()  # то, что «сейчас», уходит сразу
+            return self.send_json({"ok": True, "added": len(new)})
         if self.path.startswith("/api/plan/"):
             op, now = self.path.rsplit("/", 1)[1], False
             with watcher.PLAN_LOCK:
@@ -817,6 +858,24 @@ class H(BaseHTTPRequestHandler):
             open_folder(d)
             return self.send_json({"ok": True})
         self.send_error(404)
+
+
+def publish_tick():
+    """Выкладывает то, чему пришло время, и удаляет давно вышедшее. Работает и без автопилота."""
+    cfg = load_settings()
+    watcher.Watcher(load_settings, run_blocking, log_line).publish_due(cfg)
+    if not job["running"]:
+        for f in watcher.cleanup(cfg, {OUT_DIR(), OUT}):
+            log_line("Удалён вышедший клип: " + Path(f).name)
+
+
+def scheduler(every=60):
+    while True:
+        try:
+            publish_tick()
+        except Exception as e:
+            log_line("Расписание: " + safe.redact(e))
+        time.sleep(every)
 
 
 def serve(port=0):

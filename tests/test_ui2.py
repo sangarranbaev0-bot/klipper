@@ -332,16 +332,20 @@ def test_send_single_and_bulk(ui, monkeypatch):
     add_profile()
     mock_clips(pg, url, monkeypatch)
     sent = []
-    pg.route("**/api/publish", lambda r: (sent.append(json.loads(r.request.post_data)), r.fulfill(json={"ok": True})))
+    pg.route("**/api/plan/add", lambda r: (sent.append(json.loads(r.request.post_data)), r.fulfill(json={"ok": True, "added": 1})))
     pg.click(".clip:has-text('Лучший') button[data-a=youtube]")
+    assert "#shorts" in pg.input_value("#pl_desc")
+    pg.fill("#pl_when", "2030-01-02T12:30"); pg.select_option("#pl_pv", "public"); pg.click("#mini_ok")
     pg.wait_for_timeout(300)
-    assert sent[0]["file"] == "/out/b.mp4" and sent[0]["target"] == "youtube" and sent[0]["profile"] == "p1"
+    it = sent[0]["items"][0]
+    assert (it["file"], it["when"], it["privacy"]) == ("/out/b.mp4", "2030-01-02T12:30", "public")
+    assert sent[0]["target"] == "youtube" and sent[0]["profile"] == "p1"
     pg.select_option("#dest", "telegram")
     assert pg.locator(".clip button[data-a=telegram]").count() == 3
     pg.fill("#bestn", "2"); pg.click("#best"); pg.click("#sendsel")
-    pg.wait_for_function("document.querySelector('#sendsel').disabled===false")
+    pg.fill("#pl_when", "2030-01-02T12:00"); pg.fill("#pl_step", "2"); pg.click("#mini_ok")
     pg.wait_for_timeout(300)
-    assert [(s["file"], s["target"]) for s in sent[1:]] == [("/out/b.mp4", "telegram"), ("/out/a.mp4", "telegram")]
+    assert [(i["file"], i["when"]) for i in sent[1]["items"]] == [("/out/b.mp4", "2030-01-02T12:00"), ("/out/a.mp4", "2030-01-02T14:00")]
 
 
 def test_editor_rerender(ui, monkeypatch):

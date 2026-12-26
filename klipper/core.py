@@ -73,6 +73,7 @@ DEFAULTS = {
     "profiles": [],         # профили публикации: свой канал/чат для каждого источника
     "channels": [],         # автонарезка: каналы Twitch/Kick/YouTube
     "publish_times": ["12:00", "18:00"],
+    "delete_days": 3,       # через сколько дней после публикации удалять клип (0 = не удалять)
     "caption": "",
     "tg_token": "", "tg_chat": "", "tg_auto": False, "tg_as_file": False,
     "yt_secrets": "", "yt_auto": False, "yt_privacy": "private", "yt_title": "", "yt_desc": "", "yt_tags": "",
@@ -885,7 +886,7 @@ def _cut_clip(src, m, out, cfg, words, work):
 
 
 _NO_SAVE = {"tg_token", "tg_chat", "yt_secrets", "profiles", "channels", "twitch_client", "twitch_hash",
-            "yt_title", "yt_desc", "yt_tags", "caption", "update_repo", "chat_file", "skip_ranges"}
+            "yt_title", "yt_desc", "yt_tags", "caption", "delete_days", "update_repo", "chat_file", "skip_ranges"}
 
 
 def meta_path_for(out):

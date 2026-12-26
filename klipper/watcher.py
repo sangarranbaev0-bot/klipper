@@ -19,6 +19,95 @@ STATE = Path.home() / ".klipper_state.json"
 
 
 PLAN_LOCK = threading.RLock()  # любое «прочитал план, поменял, записал» идёт под этим замком
+PUB_LOCK = threading.Lock()  # публикует кто-то один: иначе расписание и автопилот зальют ролик дважды
+
+
+def post_text(c, extra=""):
+    """Простое описание ролика: название и хештеги клипа."""
+    tags = " ".join("#" + str(t).lstrip("#") for t in c.get("tags") or []) or "#shorts"
+    return "\n\n".join(x for x in (c.get("title") or "", extra, tags) if x)
+
+
+def made_add(clips):
+    """Запоминает нарезанные клипы: вкладка «Публикация» показывает их и после перезапуска."""
+    keys = ("file", "title", "rating", "start", "end", "tags", "thumb", "srt", "meta")
+    with PLAN_LOCK:
+        st = load()
+        new = {c["file"]: {k: c.get(k) for k in keys} for c in clips if c.get("file")}
+        st["made"] = ([x for x in st.get("made", []) if x["file"] not in new] + list(new.values()))[-500:]
+        save(st)
+
+
+def made_import(root):
+    """Один раз подбирает клипы, нарезанные до появления вкладки «Публикация»."""
+    with PLAN_LOCK:
+        if load().get("imported"):
+            return
+        found = []
+        for m in sorted(Path(root).rglob("*.klipper.json"), key=lambda p: p.stat().st_mtime):
+            base = str(m)[: -len(".klipper.json")]
+            if "_discarded" in m.parts or not os.path.isfile(base + ".mp4"):
+                continue
+            try:
+                d = json.loads(m.read_text("utf8"))
+                found.append({"file": base + ".mp4", "title": d.get("title"), "tags": d.get("tags"), "meta": str(m),
+                              "start": d.get("start"), "end": d.get("end"),
+                              "thumb": base + ".jpg" if os.path.isfile(base + ".jpg") else ""})
+            except (OSError, ValueError, AttributeError):
+                continue
+        made_add(found)
+        st = load()
+        st["imported"] = True
+        save(st)
+
+
+def unpublished(st, root):
+    """Клипы, которые ещё нигде не вышли: свежие первыми, с ближайшим назначенным временем."""
+    root, out = Path(root).resolve(), []
+    sent = {p["file"] for p in st["plan"] if p["done"] and not p.get("error")} | set(st.get("trash", {}))
+    for c in st.get("made", [])[::-1]:
+        f = Path(c["file"]).resolve()
+        if c["file"] in sent or not f.is_file() or not f.is_relative_to(root):
+            continue
+        mine = [p for p in st["plan"] if p["file"] == c["file"]]
+        wait = sorted(p["when"] for p in mine if not p["done"])
+        out.append(dict(c, rel=f.relative_to(root).as_posix(), when=wait[0] if wait else "",
+                        error=next((p["error"] for p in reversed(mine) if p.get("error")), "")))
+    return out
+
+
+def cleanup(cfg, roots, now=None):
+    """Удаляет клипы через `delete_days` дней после выхода. Только те, что вышли везде, куда были запланированы."""
+    days = float(cfg.get("delete_days") or 0)
+    if days <= 0:
+        return []
+    now = now or time.time()
+    gone = []
+    with PLAN_LOCK:
+        st = load()
+        trash = st.get("trash", {})
+        for f, when in list(trash.items()):
+            if now - when < days * 86400 or any(p["file"] == f and (not p["done"] or p.get("error")) for p in st["plan"]):
+                continue
+            path = Path(f).resolve()
+            if path.suffix.lower() == ".mp4" and any(path.is_relative_to(Path(r).resolve()) for r in roots):
+                base = path.with_suffix("")
+                extra = [Path(f"{base}{x}") for x in (".jpg", ".srt", ".klipper.json")]
+                try:  # кусок стрима, из которого сделан клип, после удаления клипа не нужен
+                    src = Path(json.loads(extra[-1].read_text("utf8"))["source"]).resolve()
+                    if src.parent.name == "_отрезки" and src.parent.parent == path.parent:
+                        extra.append(src)
+                except Exception:
+                    pass
+                try:
+                    for x in [path, *extra]:
+                        x.unlink(missing_ok=True)
+                except OSError:
+                    continue  # файл открыт в плеере: попробуем в следующий раз
+                gone.append(f)
+            del trash[f]
+        save(st)
+    return gone
 
 
 def load():
@@ -231,12 +320,20 @@ class Watcher(threading.Thread):
             for c, when in zip(send, slots):  # лучшие клипы первыми, в ближайшие слоты
                 for t in targets:
                     item = {"file": c["file"], "target": t, "when": when, "done": False, "id": uuid.uuid4().hex[:10],
-                            "caption": p.get("caption", "")}
+                            "caption": p.get("caption") or c.get("title") or "", "desc": post_text(c, p.get("yt_desc", ""))}
                     if p["id"]:
                         item["profile"] = p["id"]
                     st["plan"].append(item)
 
     def publish_due(self, cfg):
+        if not PUB_LOCK.acquire(blocking=False):
+            return  # уже публикуется: остальное уйдёт на следующем обходе
+        try:
+            self._publish_due(cfg)
+        finally:
+            PUB_LOCK.release()
+
+    def _publish_due(self, cfg):
         """Публикует созданное по расписанию. Сеть работает без замка, результат записывается по id."""
         with PLAN_LOCK:
             due = [dict(p) for p in load()["plan"] if not p["done"] and p["when"] <= dt.datetime.now().isoformat()]
@@ -252,6 +349,8 @@ class Watcher(threading.Thread):
                 st = load()
                 if vid and p.get("profile"):
                     lib_set_vid(st, p["profile"], p["file"], vid)
+                if not err:
+                    st.setdefault("trash", {})[p["file"]] = time.time()
                 for q in st["plan"]:
                     if q["id"] == p["id"]:
                         q["done"] = True

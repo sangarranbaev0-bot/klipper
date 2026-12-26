@@ -1,0 +1,49 @@
+import json, time
+
+from klipper import publish, watcher
+
+
+def test_publish_text_then_delete_later(tmp_path, monkeypatch):
+    monkeypatch.setattr(watcher, "STATE", tmp_path / "state.json")
+    out = tmp_path / "out"; (out / "_отрезки").mkdir(parents=True)
+    clip, part = out / "a.mp4", out / "_отрезки" / "v.10.mp4"
+    keep = out / "b.mp4"
+    for f in (clip, part, keep, out / "a.jpg"):
+        f.write_bytes(b"x")
+    (out / "a.klipper.json").write_text(json.dumps({"source": str(part)}), "utf8")
+    sent = []
+    monkeypatch.setattr(publish, "publish_one", lambda cfg, p: sent.append(p))
+    watcher.save({"seen": {}, "live": {}, "plan": [
+        {"id": "1", "file": str(clip), "target": "youtube", "when": "2000-01-01T00:00:00", "done": False},
+        {"id": "2", "file": str(keep), "target": "youtube", "when": "2999-01-01T00:00:00", "done": False}]})
+    watcher.Watcher(dict, None, lambda s: None).publish_due({})
+    assert [p["id"] for p in sent] == ["1"]
+    assert watcher.cleanup({"delete_days": 3}, [out]) == [] and clip.exists()  # ещё рано
+    assert watcher.cleanup({"delete_days": 0}, [out], time.time() + 10 ** 7) == []
+    assert watcher.cleanup({"delete_days": 3}, [out], time.time() + 4 * 86400) == [str(clip)]
+    assert not clip.exists() and not part.exists() and not (out / "a.jpg").exists() and keep.exists()
+
+
+def test_post_text():
+    assert watcher.post_text({"title": "Момент", "tags": ["#стрим", "клип"]}) == "Момент\n\n#стрим #клип"
+    assert watcher.post_text({}) == "#shorts"
+
+
+def test_unpublished_list(tmp_path, monkeypatch):
+    monkeypatch.setattr(watcher, "STATE", tmp_path / "state.json")
+    a, b = tmp_path / "a.mp4", tmp_path / "b.mp4"
+    a.write_bytes(b"x"); b.write_bytes(b"x")
+    watcher.made_add([{"file": str(a), "title": "А"}, {"file": str(b)}, {"file": str(tmp_path / "gone.mp4")}])
+    st = watcher.load()
+    st["plan"] = [{"file": str(b), "done": True, "when": "2000-01-01T00:00:00"},
+                  {"file": str(a), "done": False, "when": "2030-01-01T10:00:00"}]
+    assert [(c["rel"], c["when"]) for c in watcher.unpublished(st, tmp_path)] == [("a.mp4", "2030-01-01T10:00:00")]
+
+
+def test_import_old_clips(tmp_path, monkeypatch):
+    monkeypatch.setattr(watcher, "STATE", tmp_path / "state.json")
+    (tmp_path / "old.mp4").write_bytes(b"x")
+    (tmp_path / "old.klipper.json").write_text(json.dumps({"title": "Старый", "tags": ["#a"]}), "utf8")
+    watcher.made_import(tmp_path)
+    watcher.made_import(tmp_path)
+    assert [c["title"] for c in watcher.unpublished(watcher.load(), tmp_path)] == ["Старый"]

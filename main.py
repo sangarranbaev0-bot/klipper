@@ -1,5 +1,5 @@
 """Запуск: python main.py  — откроется окно (pywebview) или вкладка браузера."""
-import os, socket, sys, time, webbrowser
+import os, socket, sys, threading, time, webbrowser
 from pathlib import Path
 from klipper import server
 
@@ -60,6 +60,7 @@ if __name__ == "__main__":
         except OSError:
             pass  # файла нет или устарел — запускаем новый
     srv, url = server.serve()
+    threading.Thread(target=server.scheduler, daemon=True).start()  # публикации по времени
     try:
         PORT_FILE.write_text(url, "utf8")
     except OSError:

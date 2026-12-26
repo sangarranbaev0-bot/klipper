@@ -185,7 +185,7 @@ def yt_upload(secrets_file, path, title, desc="", tags=(), privacy="private", na
     from googleapiclient.discovery import build
     from googleapiclient.http import MediaFileUpload
     yt = build("youtube", "v3", credentials=_creds(secrets_file, name))
-    body = {"snippet": {"title": title[:100], "description": desc + "\n#Shorts", "tags": list(tags)},
+    body = {"snippet": {"title": title[:100], "description": desc if "#shorts" in desc.lower() else desc + "\n#Shorts", "tags": list(tags)},
             "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False}}
     req = yt.videos().insert(part="snippet,status", body=body, media_body=MediaFileUpload(path, resumable=True))
     resp = None
@@ -242,15 +242,18 @@ def publish_one(cfg, item):
     if item["target"] == "telegram":
         if not cfg.get("tg_token") or not cfg.get("tg_chat"):
             raise RuntimeError("Не заполнены токен и чат Telegram" + (f" в профиле «{cfg.get('name')}»" if name else ""))
-        tg_send(cfg["tg_token"], cfg["tg_chat"], item["file"], item.get("caption", ""), cfg.get("tg_as_file", False))
+        tg_send(cfg["tg_token"], cfg["tg_chat"], item["file"], item.get("desc") or item.get("caption", ""),
+                cfg.get("tg_as_file", False))
     elif item["target"] == "youtube":
         if name and not yt_ok(name):
             raise RuntimeError(f"YouTube не подключён в профиле «{cfg.get('name')}»")
         if not google_client_path(cfg.get("yt_secrets", "")):
             raise RuntimeError("Нет файла доступа Google для YouTube")
         tags = [t.strip() for t in cfg.get("yt_tags", "").split(",") if t.strip()]
-        return yt_upload(cfg.get("yt_secrets", ""), item["file"], item.get("caption") or cfg.get("yt_title", "Клип"),
-                         cfg.get("yt_desc", ""), tags, cfg.get("yt_privacy", "private"), name)
+        desc = item.get("desc") or cfg.get("yt_desc", "")
+        tags = list(dict.fromkeys(tags + re.findall(r"#(\w+)", desc)))[:15]
+        return yt_upload(cfg.get("yt_secrets", ""), item["file"], item.get("caption") or cfg.get("yt_title") or "Клип",
+                         desc, tags, item.get("privacy") or cfg.get("yt_privacy", "private"), name)
     else:
         raise ValueError("неизвестная цель: " + item["target"])
 
