@@ -336,12 +336,15 @@ class Watcher(threading.Thread):
     def _publish_due(self, cfg):
         """Публикует созданное по расписанию. Сеть работает без замка, результат записывается по id."""
         with PLAN_LOCK:
-            due = [dict(p) for p in load()["plan"] if not p["done"] and p["when"] <= dt.datetime.now().isoformat()]
+            now = dt.datetime.now().isoformat()
+            due = [dict(p) for p in load()["plan"] if not p["done"] and (p["when"] <= now or publish.ahead(cfg, p))]
         for p in due:
             err = vid = None
+            later = publish.ahead(cfg, p)  # уйдёт на YouTube заранее, с временем выхода
             try:
                 vid = publish.publish_one(cfg, p)
-                self.log(f"Опубликовано: {os.path.basename(p['file'])} → {p['target']}")
+                done = f"Загружено на YouTube, выйдет {p['when'][:16].replace('T', ' ')}" if later else "Опубликовано"
+                self.log(f"{done}: {os.path.basename(p['file'])} → {p['target']}")
             except Exception as e:
                 err = redact(e)  # не повторяем бесконечно, ошибка видна в плане
                 self.log(f"Не вышло опубликовать {os.path.basename(p['file'])}: {err}")
@@ -350,7 +353,10 @@ class Watcher(threading.Thread):
                 if vid and p.get("profile"):
                     lib_set_vid(st, p["profile"], p["file"], vid)
                 if not err:
-                    st.setdefault("trash", {})[p["file"]] = time.time()
+                    # срок до удаления клипа считается от выхода ролика, а не от загрузки
+                    st.setdefault("trash", {})[p["file"]] = dt.datetime.fromisoformat(p["when"]).timestamp() if later else time.time()
+                if later and not err:  # дальше ролик ведёт YouTube, в программе его не держим
+                    st["plan"] = [q for q in st["plan"] if q["id"] != p["id"]]
                 for q in st["plan"]:
                     if q["id"] == p["id"]:
                         q["done"] = True

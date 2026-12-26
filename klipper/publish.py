@@ -180,13 +180,15 @@ def yt_connect(secrets_file="", name=""):
     return title
 
 
-def yt_upload(secrets_file, path, title, desc="", tags=(), privacy="private", name=""):
+def yt_upload(secrets_file, path, title, desc="", tags=(), privacy="private", name="", publish_at=""):
     """Нужен свой OAuth-клиент Google (client_secret.json)."""
     from googleapiclient.discovery import build
     from googleapiclient.http import MediaFileUpload
     yt = build("youtube", "v3", credentials=_creds(secrets_file, name))
     body = {"snippet": {"title": title[:100], "description": desc if "#shorts" in desc.lower() else desc + "\n#Shorts", "tags": list(tags)},
             "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False}}
+    if publish_at:  # отложенный выход: YouTube требует «private» и сам открывает ролик в это время
+        body["status"].update(privacyStatus="private", publishAt=publish_at)
     req = yt.videos().insert(part="snippet,status", body=body, media_body=MediaFileUpload(path, resumable=True))
     resp = None
     while resp is None:
@@ -233,6 +235,15 @@ def plan_slots(n, times, taken, now=None):
     return out
 
 
+def ahead(cfg, item):
+    """Открытый ролик на будущее: его сразу отдаём YouTube с временем выхода."""
+    if item["target"] != "youtube" or item.get("when", "") <= (dt.datetime.now() + dt.timedelta(minutes=1)).isoformat():
+        return False
+    if item.get("profile"):
+        cfg = next((p for p in cfg.get("profiles") or [] if p["id"] == item["profile"]), {})
+    return (item.get("privacy") or cfg.get("yt_privacy")) == "public"
+
+
 def publish_one(cfg, item):
     """item: {file, caption, target, profile?}. С профилем берутся только его ключи и каналы, общие настройки не подмешиваются."""
     name = ""
@@ -252,8 +263,11 @@ def publish_one(cfg, item):
         tags = [t.strip() for t in cfg.get("yt_tags", "").split(",") if t.strip()]
         desc = item.get("desc") or cfg.get("yt_desc", "")
         tags = list(dict.fromkeys(tags + re.findall(r"#(\w+)", desc)))[:15]
+        at = ""
+        if ahead(cfg, item):
+            at = dt.datetime.fromisoformat(item["when"]).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         return yt_upload(cfg.get("yt_secrets", ""), item["file"], item.get("caption") or cfg.get("yt_title") or "Клип",
-                         desc, tags, item.get("privacy") or cfg.get("yt_privacy", "private"), name)
+                         desc, tags, item.get("privacy") or cfg.get("yt_privacy", "private"), name, at)
     else:
         raise ValueError("неизвестная цель: " + item["target"])
 

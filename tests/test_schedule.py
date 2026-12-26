@@ -47,3 +47,21 @@ def test_import_old_clips(tmp_path, monkeypatch):
     watcher.made_import(tmp_path)
     watcher.made_import(tmp_path)
     assert [c["title"] for c in watcher.unpublished(watcher.load(), tmp_path)] == ["Старый"]
+
+
+def test_future_youtube_goes_up_at_once_with_publish_time(tmp_path, monkeypatch):
+    import datetime as dt
+    monkeypatch.setattr(watcher, "STATE", tmp_path / "state.json")
+    when = (dt.datetime.now() + dt.timedelta(days=1)).replace(microsecond=0).isoformat()
+    item = {"file": "a.mp4", "target": "youtube", "when": when, "done": False, "id": "x", "privacy": "public"}
+    assert publish.ahead({}, item) and not publish.ahead({}, {**item, "privacy": "private"})
+    assert not publish.ahead({}, {**item, "target": "telegram"})
+    st = watcher.load()
+    st["plan"], st["trash"] = [item], {}
+    watcher.save(st)
+    sent = []
+    monkeypatch.setattr(publish, "publish_one", lambda cfg, p: sent.append(p) or "VID")
+    watcher.Watcher(lambda: {}, None, lambda s: None).publish_due({})
+    st = watcher.load()
+    assert len(sent) == 1 and st["plan"] == []
+    assert st["trash"]["a.mp4"] == dt.datetime.fromisoformat(when).timestamp()

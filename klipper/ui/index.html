@@ -695,13 +695,13 @@ async function planDlg(L,target){
  const bare=L.filter(c=>!c.title||c.title=='Яркий момент');
  for(let i=0;i<bare.length;i++){toast(`ИИ придумывает название ${i+1} из ${bare.length}…`,'info');
   try{const r=await post('/api/aimeta',{file:bare[i].file});if(r.error){fail(r.error);continue}Object.assign(bare[i],r);if(!r.ai)fail(NOAI)}catch(e){}}
- const one=L.length==1?L[0]:null,yt=target=='youtube',pv=($('f_yt_privacy')||{}).value||'private';
+ const one=L.length==1?L[0]:null,yt=target=='youtube',pv='public';
  mini(one?'Когда опубликовать':'Расписание для '+L.length+' клипов',
   `<label>${one?'Дата и время':'Первый выйдет'}<input type="datetime-local" id="pl_when" value="${localDt(new Date(Date.now()+36e5))}"></label>`+
   (one?`<button type="button" class="sec sm" id="pl_ai">✨ Придумать заново</button><label>Название<input id="pl_title" maxlength="100" value="${esc(one.title||'')}"></label><label>Описание и хештеги<textarea id="pl_desc" rows="4">${esc(postText(one))}</textarea></label>`
       :`<label>Следующие через, часов<input type="number" id="pl_step" min="0" step="0.5" value="4"></label><p>Название, описание и хештеги возьмутся из каждого клипа.</p>`)+
   (yt?`<label>Кто увидит<select id="pl_pv">${[['public','Все'],['unlisted','По ссылке'],['private','Только я']].map(([v,t])=>`<option value="${v}"${v==pv?' selected':''}>${t}</option>`).join('')}</select></label>`:'')+
-  `<p>В назначенное время Клиппер должен быть открыт. Если закрыт, клип выйдет при следующем запуске.</p>`,
+  `<p>${yt?'Открытый ролик («Все») сразу загрузится на YouTube и сам выйдет в это время, из программы он пропадёт. Менять время потом нужно в студии YouTube. Остальные ждут в Клиппере, он должен быть открыт.':'В назначенное время Клиппер должен быть открыт. Если закрыт, клип выйдет при следующем запуске.'}</p>`,
   'Запланировать',async()=>{const t0=$('pl_when').value?new Date($('pl_when').value):new Date(),step=one?0:Math.max(0,+$('pl_step').value||0);
    const items=L.map((c,i)=>({file:c.file,when:localDt(new Date(+t0+i*step*36e5)),title:one?$('pl_title').value:c.title||'',desc:one?$('pl_desc').value:postText(c),privacy:yt?$('pl_pv').value:''}));
    try{const r=await post('/api/plan/add',{items,target,profile:$('prof').value});if(r.error){fail(r.error);return}toast('Запланировано: '+r.added);loadReady()}catch(e){fail('Не удалось запланировать')}});
