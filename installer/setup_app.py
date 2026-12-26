@@ -162,6 +162,8 @@ class Api:
 
     def _run(self, ai):
         st = self._st
+        upd = (self._app / "Klipper.exe").exists()  # обновление: только файлы, без ярлыков на экране и без ИИ
+        ai = ai and not upd
         w_unpack = 0.2 if ai else 0.95  # с ИИ основное время: 4 ГБ из интернета
         try:
             st.update(step=0, text="Закрываю запущенный Клиппер…")

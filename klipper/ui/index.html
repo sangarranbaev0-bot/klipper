@@ -470,7 +470,7 @@ function bind(){bindPick();
  $('updb').onclick=async()=>{const b=$('updb');if(b.disabled)return;b.disabled=true;b.textContent='Проверяю…';
  try{const r=await post('/api/update',{});if(r.error){fail(r.error);return}
   if(!r.new){toast('У тебя последняя версия '+r.current,'info');return}
-  if(confirm('Есть версия '+r.latest+'. Скачать и установить? Программа закроется на время установки.')){const i=await post('/api/update/install',{});if(i&&i.error)fail(i.error)}}
+  mini('Вышла версия '+esc(r.latest).replace(/^v/,''),'<p>Скачаю и установлю сам. Программа закроется и откроется заново.</p>','Обновить',async()=>{const i=await post('/api/update/install',{});if(i&&i.error)fail(i.error)})}
  catch(e){fail('Не удалось проверить обновление')}finally{b.disabled=false;updUi(window._s?window._s.update:{})}};
  $('panes').addEventListener('input',()=>{if(PV.has(cur)&&setOpen()){clearTimeout(pvT);pvT=setTimeout(pvGo,800)}});
  $('panes').addEventListener('change',()=>{if(PV.has(cur)&&setOpen()){clearTimeout(pvT);pvT=setTimeout(pvGo,300)}});
