@@ -1258,6 +1258,10 @@ def run(source, out_dir, cfg, log, progress, cancel):
         z = chat.activity(times, rms.size, cfg["start"], cfg["chat_delay"])
         score = cfg["audio_weight"] * score + cfg["chat_weight"] * z
         log(f"Чат: {len(times)} сообщений учтено вместе со звуком")
+    if cfg.get("_on_signal") and score.size:  # ≤240 столбиков для дорожки в интерфейсе
+        step = max(1, math.ceil(score.size / 240))
+        pk = np.array([score[i:i + step].max() for i in range(0, score.size, step)], float).clip(0)
+        cfg["_on_signal"]({"dur": float(score.size), "off": cfg["start"], "score": (pk / (pk.max() or 1)).round(3).tolist()})
     used = []
     if cfg["mode"] == "parts":
         total = end or dur

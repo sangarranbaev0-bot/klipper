@@ -45,7 +45,7 @@ def log_line(s):
     with open(LOG, "a", encoding="utf8") as f:
         f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + s + "\n")
 
-job = {"running": False, "log": [], "progress": 0.0, "clips": [], "error": None}
+job = {"running": False, "log": [], "progress": 0.0, "clips": [], "error": None, "signal": None}
 cancel = threading.Event()
 lock = threading.Lock()
 
@@ -181,8 +181,9 @@ def start_job(body):
         if pid and not publish.find_profile(cfg, pid):
             return {"error": "Такой связки нет"}
         cfg = publish.with_ad(cfg, pid=pid, presets=presets()) if pid else cfg  # баннер связки ложится поверх клипов
-        job.update(running=True, log=[], progress=0.0, clips=[], error=None, link=cfg.get("link", ""), t0=time.time())
+        job.update(running=True, log=[], progress=0.0, clips=[], error=None, signal=None, link=cfg.get("link", ""), t0=time.time())
         cancel.clear()
+        cfg = {**cfg, "_on_signal": lambda g: job.update(signal=g)}  # дорожка стрима для интерфейса
 
     def work():
         try:
@@ -222,10 +223,11 @@ def run_blocking(url, cfg):
     while True:
         with lock:
             if not job["running"]:
-                job.update(running=True, log=[], progress=0.0, clips=[], error=None, link=cfg.get("link", ""), t0=time.time())
+                job.update(running=True, log=[], progress=0.0, clips=[], error=None, signal=None, link=cfg.get("link", ""), t0=time.time())
                 break
         time.sleep(5)
     cancel.clear()
+    cfg = {**cfg, "_on_signal": lambda g: job.update(signal=g)}
     try:
         job["clips"] = core.run(url, str(OUT_DIR() / cfg.get("out_sub", "")), cfg, log_line,
                                 lambda f: job.update(progress=max(job.get("progress") or 0, f)), cancel)

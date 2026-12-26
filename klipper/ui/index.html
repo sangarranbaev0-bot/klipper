@@ -145,55 +145,77 @@ dialog::backdrop{background:#000a}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 .cs{margin-top:var(--s2)}.cs summary{cursor:pointer;font-size:13px;color:var(--ac,inherit)}
 .spark{display:flex;align-items:flex-end;gap:2px;height:40px;margin:var(--s2) 0}.spark i{flex:1;background:currentColor;opacity:.55;border-radius:2px 2px 0 0;min-width:2px}
-/* ===== тема «монтажный стол»: боковое меню, дорожка прогресса ===== */
-:root{--bg:#111322;--panel:#1A1D31;--line:#2D3150;--tx:#F1F2FA;--mut:#9CA1C2;--ac:#6F5CF6;--ac-t:#B4A8FF;--mark:#FFC453;--ok:#43D9A0;--err:#FF6B7D;--warn:#FFC453;--r1:10px;--r2:14px;--side:220px;
- --sans:"Segoe UI Variable Text","Segoe UI",-apple-system,"SF Pro Text",system-ui,Roboto,sans-serif;color-scheme:dark}
-h1,h2,.lt,.logo,#status{font-family:"Segoe UI Variable Display",var(--sans);letter-spacing:-.015em}
-h1{font-size:30px;line-height:1.15}h2{font-size:23px;line-height:1.25}
-::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:var(--line);border-radius:6px;border:2px solid var(--bg)}
-/* боковое меню */
-.bar0{position:fixed;inset:0 auto 0 0;width:var(--side);flex-direction:column;align-items:stretch;gap:var(--s1);padding:var(--s5) var(--s3) var(--s4);background:#0C0E1A;border:0;border-right:1px solid var(--line)}
-.logo{display:flex;align-items:center;gap:var(--s3);font-size:20px;padding:0 var(--s2) var(--s5)}
-.logo::before{content:"";width:20px;height:32px;border-radius:6px;background:linear-gradient(var(--mark),var(--mark)) center/100% 3px no-repeat,var(--ac)}
-#nav{flex-direction:column}
-#nav b{gap:var(--s3);padding:0 var(--s3);border:0}#nav b:hover{background:#ffffff0d}
-#nav b.on{background:var(--panel);border:0;box-shadow:inset 3px 0 0 var(--mark)}
-#nav b::before{content:"";width:19px;height:19px;flex:none;background:currentColor;-webkit-mask:var(--ico) center/contain no-repeat;mask:var(--ico) center/contain no-repeat}
+/* ===== тема «монтажка» ===== */
+[hidden]{display:none!important}
+:root{--bg:#17181C;--panel:#1E2025;--line:#2A2C33;--fld:#26282F;--tx:#ECEDEF;--mut:#8D9099;--ac:#FF6B3D;--on:#1B0D07;--ac-t:#FF8A65;--ok:#4ED49A;--err:#FF6B76;--warn:#FFC453;--r1:8px;--r2:12px;--rail:84px;
+ --sans:Inter,"Segoe UI Variable Text","Segoe UI",-apple-system,system-ui,Roboto,sans-serif;color-scheme:dark}
+body{font-size:14px}h1{font-size:22px}h2{font-size:19px}
+::-webkit-scrollbar{width:9px;height:9px}::-webkit-scrollbar-thumb{background:#3a3d46;border-radius:6px}
+/* рейка слева */
+.bar0{position:fixed;inset:0 auto 0 0;width:var(--rail);flex-direction:column;align-items:center;gap:6px;padding:14px 8px;background:var(--panel);border:0;border-right:1px solid var(--line)}
+.logo{font-size:0;padding:0 0 12px}.logo::before{content:"";display:block;width:20px;height:32px;border-radius:6px;background:linear-gradient(var(--on),var(--on)) center/100% 3px no-repeat,var(--ac)}
+#nav{flex-direction:column;gap:6px;width:100%}
+#nav b{flex-direction:column;justify-content:center;gap:5px;min-height:58px;padding:6px 0;font-size:11px;border:0;border-radius:10px}
+#nav b.on{background:#2B2E36;color:#fff;border:0}
+#nav b::before,#gear::before{content:"";width:20px;height:20px;background:currentColor;-webkit-mask:var(--ico) center/contain no-repeat;mask:var(--ico) center/contain no-repeat}
 #nav b[data-v=auto]{--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M13 2 4 14h7l-1 8 10-13h-7z'/%3E%3C/svg%3E")}
 #nav b[data-v=manual]{--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='6' cy='6' r='3'/%3E%3Ccircle cx='6' cy='18' r='3'/%3E%3Cpath d='M8.5 8 20 18M8.5 16 20 6'/%3E%3C/svg%3E")}
 #nav b[data-v=clips]{--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 3h7v18H4zM13 3h7v18h-7z'/%3E%3C/svg%3E")}
-#updb{width:100%}#gear{width:100%;display:flex;align-items:center;justify-content:center;gap:var(--s2);margin-top:var(--s2)!important}#gear::after{content:"Настройки";font-size:14px}
-main{margin-left:var(--side);padding:var(--s6) var(--s5)}
-.view{max-width:780px}
-/* поверхности и кнопки */
-.card,.apb{border-color:transparent;box-shadow:inset 0 1px 0 #ffffff0d}
-input,select,textarea{background:#14172A}
-button{transition:filter .15s,background .15s}
-button.sec{background:#272B47}
-#go,#wz_go{min-height:56px;font-size:18px}
+#updb,#gear{width:100%;min-height:0;padding:8px 0;font-size:11px;background:transparent;color:var(--mut);border:0;margin:0!important;overflow:hidden;text-overflow:ellipsis}
+#gear{display:flex;flex-direction:column;align-items:center;gap:5px;font-size:0;--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M4 7h10M18 7h2M4 17h2M10 17h10'/%3E%3Ccircle cx='16' cy='7' r='2.4'/%3E%3Ccircle cx='8' cy='17' r='2.4'/%3E%3C/svg%3E")}
+#gear::after{content:"Настройки";font-size:11px}
+#updb:hover,#gear:hover{color:var(--tx)}
+main{margin-left:var(--rail);padding:28px}
+.view{max-width:760px}#v_clips{max-width:1200px}
+/* общие элементы */
+.card,.apb{border:1px solid var(--line);background:var(--panel)}
+input,select,textarea{background:var(--fld);border-color:#363A44;min-height:40px}
+button{color:var(--on);font-weight:700;min-height:40px}
+button.sec{background:var(--fld);color:var(--tx);border:1px solid #363A44}button.danger{color:var(--err)}
 button.link,.cs summary{color:var(--ac-t)}
-.apb{padding:var(--s4) var(--s5)}
-.step .n{background:var(--line);color:var(--tx)}
-.chip.on,.seg button.on,.scard.on{border-color:var(--ac);background:#6F5CF62e}
-#lp h4{text-transform:none;letter-spacing:0;font-size:15px;color:var(--tx);margin-top:var(--s5);padding-top:var(--s4);border-top:1px solid var(--line)}
-/* ползунки */
-input[type=range]{-webkit-appearance:none;appearance:none;background:transparent;border:0;padding:0;min-height:28px}
-input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:var(--line)}
-input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:22px;margin-top:-8px;border-radius:5px;background:var(--tx);border:0;cursor:grab}
+.chip.on,.seg button.on,.scard.on{border-color:var(--ac);background:#FF6B3D1f}
+.step .n{background:var(--fld);color:var(--tx)}
+.apb[aria-checked=true] i{background:var(--ac)}
+input[type=range]{-webkit-appearance:none;appearance:none;background:transparent;border:0;padding:0;min-height:22px}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:#353943}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;background:var(--ac);border:0;cursor:grab}
 input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
-/* зона перетаскивания */
-.drop{border:1px solid var(--line);background:var(--panel);padding:var(--s6) var(--s5)}
-.drop::before{content:"";display:block;width:36px;height:64px;margin:0 auto var(--s4);border:2px solid var(--ac-t);border-radius:8px;background:linear-gradient(var(--mark),var(--mark)) center/100% 2px no-repeat}
-.drop.over{border-color:var(--ac);background:#6F5CF622}.drop .cap{font-size:20px;font-weight:600}
-/* прогресс: монтажная дорожка с делениями и головкой */
-.bar,.lprog .pbar{position:relative;height:26px;border-radius:6px;background:repeating-linear-gradient(90deg,#ffffff1f 0 1px,transparent 1px 5%),#14172A}
-.bar i,.lprog .pbar i{position:relative;background:#6F5CF6aa;border-right:3px solid var(--mark)}
-#status{font-size:19px}#eta,#lpeta{font-variant-numeric:tabular-nums;color:var(--tx)!important;font-size:14px}
-.clip{border:0}.badge{color:#111322}.empty{border-style:solid}
-dialog{box-shadow:0 30px 90px #000a}
-#snav b.on{background:var(--line);box-shadow:inset 3px 0 0 var(--mark)}
-@media(max-width:860px){.bar0{position:sticky;inset:auto;top:0;width:auto;flex-direction:row;flex-wrap:wrap;align-items:center;padding:var(--s3);border-right:0;border-bottom:1px solid var(--line)}
- .logo{padding:0}#nav{flex-direction:row}#nav b::before{display:none}#nav b.on{box-shadow:inset 0 -3px 0 var(--mark)}#updb,#gear{width:auto}#gear{margin-top:0!important}#gear::after{content:none}main{margin-left:0;padding:var(--s3)}}
+.bar,.lprog .pbar{height:8px;border-radius:4px;background:#353943}.bar i,.lprog .pbar i{background:var(--ac)}
+.lprog{background:#FF6B3D14;border-color:#FF6B3D55}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 #FF6B3D80}50%{box-shadow:0 0 0 6px #FF6B3D00}}
+.clip.hl{box-shadow:0 0 0 2px #FF6B3D77}.badge{color:#111}
+#snav b.on{background:#2B2E36}#cmd li.on{background:#FF6B3D26}
+/* монтажный стол */
+#v_manual{max-width:none;margin:-28px}#v_manual.on{display:grid;grid-template-rows:56px minmax(0,1fr) 168px;height:100vh}
+.top{display:flex;align-items:center;gap:12px;padding:0 16px;border-bottom:1px solid var(--line)}.top h1{margin:0;font-size:17px;flex:1}
+.top button{margin:0;width:auto}#go{min-height:38px;font-size:14px;padding:0 22px;margin:0}
+.nz{display:grid;grid-template-columns:290px minmax(0,1fr) 280px;gap:0;min-height:0;align-items:stretch}
+.src{grid-column:1;grid-row:1;overflow:auto;padding:14px;background:var(--panel);border-right:1px solid var(--line);min-width:0}
+.stage{grid-column:2;grid-row:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:16px;background:#111215;min-height:0;min-width:0}
+#lp{grid-column:3;grid-row:1;position:static;overflow:auto;margin:0;border:0;border-left:1px solid var(--line);border-radius:0;padding:14px;box-shadow:none}
+#lp h4{text-transform:none;letter-spacing:0;font-size:13px;color:var(--tx);margin:18px 0 8px;padding-top:14px;border-top:1px solid var(--line)}
+#lp .chk{min-height:34px}
+.drop{border:1.5px dashed #454954;border-radius:var(--r2);padding:16px 12px;margin-bottom:12px;background:none}.drop::before{content:none}
+.drop .cap{font-size:14px;color:var(--mut);margin-bottom:10px;font-weight:500}#source{font-size:13px}
+.drop.over{border-color:var(--ac);background:#FF6B3D14}
+.src .card{padding:12px}.stages{flex-direction:column;gap:6px}.stages li{flex:none}
+.src h3{font-size:13px;margin:16px 0 8px}
+#moms button{display:flex;gap:10px;align-items:center;width:100%;text-align:left;margin:0 0 8px;padding:8px;background:var(--fld);color:var(--tx);border:1px solid transparent;font-weight:600}
+#moms button.on{border-color:var(--ac)}#moms video,#moms img{width:34px;height:58px;object-fit:cover;border-radius:5px;background:#000;flex:none}
+#moms span{min-width:0;overflow:hidden}#moms b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#moms small{color:var(--mut);font-weight:500}
+.frame{flex:1;min-height:0;aspect-ratio:9/16;max-width:100%;border-radius:16px;overflow:hidden;background:#000;outline:1px solid #33363F;display:grid;place-items:center}
+.frame>*{width:100%;height:100%;object-fit:contain;min-height:0}.frame [hidden]{display:none}
+#stcap{color:var(--mut);font-size:13px;display:flex;gap:12px;align-items:center;min-height:32px}#stcap button{margin:0;min-height:32px}
+#tl{border-top:1px solid var(--line);background:#1B1D22;padding:12px 16px;min-width:0}
+.tc{display:flex;justify-content:space-between;color:var(--mut);font-size:12px;margin-bottom:6px;font-variant-numeric:tabular-nums}
+#tlw{position:relative;height:96px}#tlbars{display:flex;align-items:center;gap:1px;height:100%}#tlbars i{flex:1;min-width:0;background:#4A4F5B;border-radius:2px}
+#tlm button{position:absolute;top:0;bottom:0;min-height:0;min-width:14px;margin:0;padding:2px 3px;border:2px solid var(--ac);background:#FF6B3D22;color:var(--tx);border-radius:7px;font-size:11px;text-align:left;vertical-align:top;overflow:hidden;display:flex;align-items:flex-start}
+#tlm button.on{background:#FF6B3D55}
+#tle{position:absolute;inset:0;display:grid;place-items:center;color:var(--mut);font-size:13px;text-align:center}
+@media(max-width:1100px){.nz{grid-template-columns:230px minmax(0,1fr) 240px}}
+@media(max-width:899px){#v_manual.on{display:block;height:auto}.top{height:56px}.nz{grid-template-columns:minmax(0,1fr)}.src,.stage,#lp{grid-column:1;grid-row:auto;border:0}.frame{flex:none;height:420px}}
+@media(max-width:700px){.bar0{position:sticky;inset:auto;top:0;width:auto;flex-direction:row;flex-wrap:wrap;padding:8px;border-right:0;border-bottom:1px solid var(--line)}
+ .logo{padding:0}#nav{flex-direction:row;width:auto}#nav b{min-height:44px;padding:0 10px;font-size:13px}#nav b::before,#gear::before{content:none}#updb,#gear{width:auto;padding:8px}#gear{font-size:0}main{margin-left:0;padding:14px}#v_manual{margin:-14px}}
 </style></head><body>
 <header class="bar0"><span class="logo">Клиппер</span>
  <nav id="nav" aria-label="Разделы"><b data-v="auto" class="on" tabindex="0" role="button">Автопилот</b><b data-v="manual" tabindex="0" role="button">Нарезка</b><b data-v="clips" tabindex="0" role="button">Клипы</b></nav>
@@ -226,8 +248,27 @@ dialog{box-shadow:0 30px 90px #000a}
  <button id="addlink" class="sec full" style="display:none">+ Добавить ещё связку</button>
 </section>
 <section class="view" id="v_manual">
- <h1>Нарезка</h1><div class="sub">Длинное видео → вертикальные клипы 9:16</div>
- <div class="nz"><aside id="lp" class="card" aria-label="Быстрые настройки">
+ <div class="top"><h1>Нарезка</h1><button id="stop" class="sec" style="display:none">Остановить</button><button id="go" title="Enter в поле ссылки">Сделать клипы</button></div>
+ <div class="nz"><div class="src">
+ <div class="drop" id="drop">
+  <div class="cap">Перетащите видео или вставьте ссылку</div>
+  <input id="source" aria-label="Ссылка (YouTube, Twitch, VK…) или путь к файлу" placeholder="https://… или C:\Видео\stream.mp4">
+  <div style="margin-top:var(--s2)"><button id="pickf" class="link" title="Ctrl+O">Выбрать файл</button><button id="pickd" class="link" title="Папка с сериями">Выбрать папку</button></div>
+  <div class="hint" id="pickhint"></div>
+ </div>
+ <div id="profw" class="card" style="display:none"><label style="margin-top:0">Куда публиковать</label><select id="prof"></select></div>
+ <details class="more"><summary>Найти момент по фразе</summary><div class="pr"><input class="fq" aria-label="Фраза" placeholder="например: невероятно"><button class="sec fqb">Найти</button></div></details>
+ <div id="sres"></div>
+ <div class="card" id="prog" style="display:none;margin-top:var(--s4)">
+  <div id="status">Готов к работе</div>
+  <ol class="stages" id="stages"><li>Загрузка</li><li>Распознавание</li><li>Поиск моментов</li><li>Рендер</li></ol>
+  <div class="bar"><i id="pb"></i></div><div id="eta"></div><div id="err" class="err"></div>
+  <details class="more"><summary>Подробнее</summary><div id="log"></div></details>
+ </div>
+ <h3 id="momh" hidden>Найденные моменты</h3><div id="moms"></div>
+ </div>
+ <div class="stage"><div class="frame"><img id="stimg" alt="Кадр будущего клипа" hidden><video id="stv" controls playsinline hidden></video></div><div id="stcap"></div></div>
+ <aside id="lp" class="card" aria-label="Быстрые настройки">
   <label style="margin-top:0">Пресет</label><select id="lpset"></select>
   <label>Кадр</label><div class="seg" id="q_layout"><button type="button" data-v="facecam">С вебкой</button><button type="button" data-v="filler">Вебка + залипалки</button><button type="button" data-v="center">Без вебки</button><button type="button" data-v="blur">Весь кадр</button></div>
   <h4>Клипы</h4>
@@ -245,25 +286,9 @@ dialog{box-shadow:0 30px 90px #000a}
   <label>Текст сверху</label><select id="q_top"><option value="none">Нет</option><option value="auto">Из фразы клипа</option><option value="own">Свой текст</option></select><input id="q_top_own" placeholder="Свой текст" style="display:none">
   <button id="q_tr" class="sec full" style="margin-top:var(--s4)">Тест-рендер (6 секунд)</button>
   <button id="q_all" class="full" style="margin-top:var(--s2)">Все настройки</button>
- </aside><div>
- <div class="drop" id="drop">
-  <div class="cap">Перетащите видео или вставьте ссылку</div>
-  <input id="source" aria-label="Ссылка (YouTube, Twitch, VK…) или путь к файлу" placeholder="https://… или C:\Видео\stream.mp4">
-  <div style="margin-top:var(--s2)"><button id="pickf" class="link" title="Ctrl+O">Выбрать файл</button><button id="pickd" class="link" title="Папка с сериями">Выбрать папку</button></div>
-  <div class="hint" id="pickhint"></div>
+ </aside>
  </div>
- <div id="profw" class="card" style="display:none"><label style="margin-top:0">Куда публиковать</label><select id="prof"></select></div>
- <button id="go" class="full big" title="Enter в поле ссылки" style="margin-top:0">Сделать клипы</button>
- <button id="stop" class="full sec" style="display:none">Остановить</button>
- <details class="more"><summary>Найти момент по фразе</summary><div class="pr"><input class="fq" aria-label="Фраза" placeholder="например: невероятно"><button class="sec fqb">Найти</button></div></details>
- <div id="sres"></div>
- <div class="card" id="prog" style="display:none;margin-top:var(--s4)">
-  <div id="status">Готов к работе</div>
-  <ol class="stages" id="stages"><li>Загрузка</li><li>Распознавание</li><li>Поиск моментов</li><li>Рендер</li></ol>
-  <div class="bar"><i id="pb"></i></div><div id="eta"></div><div id="err" class="err"></div>
-  <details class="more"><summary>Подробнее</summary><div id="log"></div></details>
- </div>
- </div></div>
+ <div id="tl"><div class="tc" id="tlc"></div><div id="tlw"><div id="tlbars"></div><div id="tlm"></div><div id="tle">Здесь появится дорожка стрима: пики звука и чата, из которых получатся клипы</div></div></div>
 </section>
 <section class="view" id="v_clips">
  <div class="vh"><h1>Клипы</h1><button id="open" class="link">Открыть папку с клипами</button></div>
@@ -372,7 +397,7 @@ const findHtml=()=>`<div class="fs">${FIND.map(f=>`<label>${f[1]}</label><input 
 const F={};let cur=Object.keys(TABS)[0],inited=false,shown='';
 // --- разделы ---
 const VIEWS=['auto','manual','clips'];let view='auto';
-function go(v){view=v;document.querySelectorAll('#nav b').forEach(b=>b.setAttribute('aria-current',b.dataset.v==v?'page':'false'));VIEWS.forEach(x=>$('v_'+x).classList.toggle('on',x==v));document.querySelectorAll('#nav b').forEach(b=>b.classList.toggle('on',b.dataset.v==v))}
+function go(v){view=v;document.querySelectorAll('#nav b').forEach(b=>b.setAttribute('aria-current',b.dataset.v==v?'page':'false'));VIEWS.forEach(x=>$('v_'+x).classList.toggle('on',x==v));document.querySelectorAll('#nav b').forEach(b=>b.classList.toggle('on',b.dataset.v==v));if(v=='manual'&&!SEL)stPreview()}
 document.querySelectorAll('#nav b').forEach(b=>{b.onclick=()=>go(b.dataset.v);b.onkeydown=e=>{if(e.key=='Enter'||e.key==' '){e.preventDefault();go(b.dataset.v)}}});
 // --- настройки: поля из TABS остаются в DOM, даже когда окно закрыто ---
 function pre(k){if(k=='Нарезка')return '<h4 style="margin:0">Что искать</h4>'+findHtml();
@@ -663,11 +688,11 @@ function card(c){const n=bn(c.file),cl=c.rating>=8?'':c.rating>=5?'w':'l',rt=Mat
  const poster=c.thumb?` poster="${esc(clipUrl(c.thumb,c.file))}"`:'';
  return `<div class="clip" data-f="${f}"><div class="th"><video src="${esc(clipUrl(c.file,c.file))}"${poster} muted loop playsinline preload="metadata"></video><span class="badge ${cl}">${rt}/10${c.label?' · '+esc(c.label):''}</span></div>
  <div class="ti" title="${esc(c.description||'')}">${esc(c.title||n)}</div><div class="meter"><i style="width:${rt*10}%"></i></div>
- <div class="m">${fmt(c.start)}–${fmt(c.end)} · ${fmt(Math.max(0,c.end-c.start))}${c.tags&&c.tags.length?' · '+c.tags.slice(0,3).map(t=>'#'+esc(t)).join(' '):''}</div>
+ <div class="m">${fmt(c.start)}–${fmt(c.end)} · ${fmt(Math.max(0,c.end-c.start))}${c.tags&&c.tags.length?' · '+c.tags.slice(0,3).map(t=>'#'+esc(String(t).replace(/^#+/,''))).join(' '):''}</div>
  <label class="chk keep"><input type="checkbox" class="kp"${KEEP.has(c.file)?' checked':''}> Оставить</label>
  <div class="b"><button class="sm pri" data-a="${d}">${d=='telegram'?'В Telegram':'На YouTube'}</button><button class="sm sec" data-a="edit">Править</button>
  <details class="mn"><summary aria-label="Ещё">⋯</summary><div class="pop"><button data-a="folder">Открыть папку</button><button class="danger" data-a="discard">Отбраковать</button></div></details></div></div>`}
-function drawClips(){$('ctb').classList.toggle('on',CL.length>0);$('sigw').classList.toggle('on',$('sigw').classList.contains('on')&&CL.length>0);
+function drawClips(){moments();$('ctb').classList.toggle('on',CL.length>0);$('sigw').classList.toggle('on',$('sigw').classList.contains('on')&&CL.length>0);
  $('clips').innerHTML=CL.length?sorted().map(card).join(''):`<div class="empty">${RUN?'Клипы появятся здесь, когда нарезка закончится':'Пока нет клипов. Открой «Нарезка», вставь ссылку на видео и нажми «Сделать клипы». Клипы автопилота выходят сразу на YouTube.'}</div>`}
 const cardOf=f=>[...document.querySelectorAll('#clips .clip')].find(x=>decodeURIComponent(x.dataset.f)==f);
 $('sort').onchange=drawClips;$('dest').onchange=drawClips;
@@ -683,6 +708,26 @@ $('clips').addEventListener('click',e=>{const b=e.target.closest('button[data-a]
 $('clips').addEventListener('change',e=>{if(!e.target.classList.contains('kp'))return;const f=decodeURIComponent(e.target.closest('.clip').dataset.f);e.target.checked?KEEP.add(f):KEEP.delete(f)});
 $('clips').addEventListener('mouseover',e=>{const t=e.target.closest('.th');if(!t)return;const v=t.querySelector('video');v.muted=true;if(v.paused){const p=v.play();if(p&&p.catch)p.catch(()=>{})}});
 $('clips').addEventListener('mouseout',e=>{const t=e.target.closest('.th');if(!t||t.contains(e.relatedTarget))return;const v=t.querySelector('video');v.pause();try{v.currentTime=0}catch(x){}});
+// --- монтажный стол: кадр, моменты, дорожка ---
+let SEL='',stT=0,stN=0,tlKey='';
+function stPreview(){clearTimeout(stT);stT=setTimeout(async()=>{if(SEL||view!='manual'||tBusy)return;const n=++stN;$('stcap').textContent='Обновляю кадр…';
+ try{const r=await post('/api/preview',{source:$('source').value.trim(),settings:read()});if(n!==stN||SEL)return;
+  if(r.error){$('stcap').textContent=r.error;return}$('stimg').src=r.file;$('stimg').hidden=false;$('stv').hidden=true;$('stcap').textContent='Так будет выглядеть клип'}catch(e){$('stcap').textContent=''}},700)}
+function pick(f){const c=CL.find(x=>x.file==f);SEL=c?f:'';
+ if(!c){$('stv').hidden=true;$('stv').removeAttribute('src');stPreview()}else{$('stimg').hidden=true;$('stv').hidden=false;$('stv').src=clipUrl(c.file,c.file);
+  $('stv').poster=c.thumb?clipUrl(c.thumb,c.file):'';
+  $('stcap').innerHTML=`${fmt(c.start)}–${fmt(c.end)} · оценка ${esc(c.rating||0)} <button type="button" class="sm sec" id="sted">Править</button>`;$('sted').onclick=()=>openEd(c.file)}
+ document.querySelectorAll('[data-sel]').forEach(b=>b.classList.toggle('on',b.dataset.sel==encodeURIComponent(SEL)))}
+function moments(){const L=sorted();$('momh').hidden=!L.length;
+ $('moms').innerHTML=L.map(c=>`<button type="button" data-sel="${encodeURIComponent(c.file)}">${c.thumb?`<img src="${esc(clipUrl(c.thumb,c.file))}" alt="">`:`<video src="${esc(clipUrl(c.file,c.file))}#t=0.5" muted preload="metadata"></video>`}<span><b>${esc(c.title||bn(c.file))}</b><small>${fmt(c.start)} · оценка ${esc(c.rating||0)}</small></span></button>`).join('');
+ pick(CL.some(c=>c.file==SEL)?SEL:(L[0]?L[0].file:''));tlKey='';timeline(window._s||{})}
+function timeline(s){const g=s.signal,key=JSON.stringify([g&&g.dur,g&&g.score.length,CL.map(c=>[c.file,c.start,c.end])]);if(key==tlKey)return;tlKey=key;
+ const dur=g?+g.dur:0,off=g?+g.off||0:0;$('tle').hidden=!!g;$('tlbars').innerHTML=g?g.score.map(v=>`<i style="height:${Math.round(6+v*90)}%"></i>`).join(''):'';
+ $('tlc').innerHTML=g?[0,.25,.5,.75,1].map(k=>`<span>${fmt(off+dur*k)}</span>`).join(''):'<span>0:00</span>';
+ $('tlm').innerHTML=g&&dur?CL.map(c=>`<button type="button" data-sel="${encodeURIComponent(c.file)}" style="left:${Math.max(0,Math.min(99,(c.start-off)/dur*100))}%;width:${Math.max(0,(c.end-c.start)/dur*100)}%" title="${fmt(c.start)}" class="${c.file==SEL?'on':''}">${esc(c.rating||'')}</button>`).join(''):''}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-sel]');if(b)pick(decodeURIComponent(b.dataset.sel))});
+$('lp').addEventListener('change',()=>{if(!SEL)stPreview()});$('lp').addEventListener('click',e=>{if(!SEL&&e.target.closest('#q_layout button'))stPreview()});
+$('source').addEventListener('change',()=>{SEL='';stPreview()});
 // --- редактор клипа ---
 let EDF='',EDM=null;
 const edSync=(a,b)=>{$(a).oninput=()=>{$(b).value=$(a).value};$(b).oninput=()=>{$(a).value=$(b).value}};
@@ -746,9 +791,9 @@ async function tick(){try{const s=await (await api('/api/state')).json();window.
  $('prog').style.display=(s.running||s.error)?'':'none';
  $('pb').style.width=(s.progress*100)+'%';$('log').textContent=s.log.join('\n');$('log').scrollTop=1e9;
  $('status').textContent=s.running?stageText(s):s.error?'Ошибка':s.clips.length?'Готово: '+s.clips.length+' клипов':'Готов к работе';
- $('err').textContent=s.error||'';
+ window._s=s;timeline(s);$('err').textContent=s.error||'';
  if(s.error&&s.error!==lastErr)fail(s.error);lastErr=s.error||'';
- if(wasRun&&!s.running&&!s.error){toast(s.clips.length?'Готово: '+s.clips.length+' клипов':'Нарезка завершена');done();if(view=='manual'&&s.clips.length)go('clips')}
+ if(wasRun&&!s.running&&!s.error){toast(s.clips.length?'Готово: '+s.clips.length+' клипов':'Нарезка завершена');done();}
  wasRun=s.running;
  const key=JSON.stringify([s.running,s.clips.map(c=>[c.file,c.start,c.end,c.title,c.rating,c.thumb])]);
  if(!s.running&&shown!=key){shown=key;CL=s.clips.map(c=>repl[c.file]||c).filter(c=>!dead.has(c.file));drawClips()}

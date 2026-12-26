@@ -39,7 +39,8 @@ def test_structure_and_manual_run(tmp_path, monkeypatch):
         pg.click("#go")
         pg.wait_for_selector("#clips video", state="attached", timeout=90000)
         assert pg.locator("#clips video").count() >= 1
-        pg.wait_for_selector("#v_clips.on", timeout=8000)  # после готовности открываются «Клипы»
+        pg.wait_for_selector("#moms button", timeout=8000)  # моменты остаются на столе вместе с дорожкой
+        assert pg.locator("#tlm button").count() >= 1 and pg.is_visible("#stv")
         assert "Готово" in pg.inner_text("#status") or pg.locator(".clip").count() >= 1
         b.close()
     srv.shutdown()
