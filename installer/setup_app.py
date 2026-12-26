@@ -42,6 +42,11 @@ class Act:
         return dict(self.d, idle=int(time.time() - self.t))
 
 
+def ai_pct(f, start):
+    """Этап ИИ занимает остаток шкалы после start; 100% только когда всё готово."""
+    return int((start + min(f, 1.0) * (0.99 - start)) * 100)
+
+
 def target_dir():
     return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Programs" / "Klipper"
 
@@ -157,7 +162,7 @@ class Api:
 
     def _run(self, ai):
         st = self._st
-        w_unpack = 0.35 if ai else 0.95
+        w_unpack = 0.2 if ai else 0.95  # с ИИ основное время: 4 ГБ из интернета
         try:
             st.update(step=0, text="Закрываю запущенный Клиппер…")
             log("старая установка")
@@ -190,7 +195,7 @@ class Api:
                         m = re.search(r"(\d+) из (\d+) МБ", t)
                         if m:  # «Скачиваю … X из Y МБ» → в живую строку
                             self._act.set(t.split(":")[0], int(m[1]) << 20, int(m[2]) << 20)
-                        st.update(pct=int((w_unpack + 0.02 + f * 0.83) * 100), text=t)
+                        st.update(pct=ai_pct(f, w_unpack + 0.02), text=t)
                     aisetup.install_all(ai_cb)
                 except Exception as e:  # программа ставится и без ИИ
                     st["ai_note"] = "ИИ не установился: " + str(e) + ". Его можно поставить позже в программе."

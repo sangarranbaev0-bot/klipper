@@ -122,13 +122,17 @@ def start_server():
 def pull(model, cb):
     req = urllib.request.Request(BASE + "/api/pull", data=json.dumps({"name": model}).encode(),
                                  headers={"Content-Type": "application/json"})
+    layers, best = {}, 0.0  # модель качается слоями: считаем все вместе, а не каждый с нуля
     with _LOCAL.open(req, timeout=600) as r:
         for line in r:
             d = json.loads(line)
             if d.get("error"):
                 raise RuntimeError("Модель не скачалась: " + str(d["error"]))
-            t, c = d.get("total") or 0, d.get("completed") or 0
-            cb(c / t if t else 0, f"Скачиваю ИИ-модель: {c >> 20} из {t >> 20} МБ" if t else str(d.get("status", "")))
+            if d.get("total"):
+                layers[d.get("digest", "")] = (d.get("completed") or 0, d["total"])
+            c, t = (sum(x) for x in zip(*layers.values())) if layers else (0, 0)
+            best = max(best, c / t if t else 0)
+            cb(best, f"Скачиваю ИИ-модель: {c >> 20} из {t >> 20} МБ" if d.get("total") else str(d.get("status", "")))
 
 
 def install_all(cb, model=MODEL):

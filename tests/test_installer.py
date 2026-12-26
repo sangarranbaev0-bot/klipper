@@ -41,3 +41,21 @@ def test_api_exposes_only_methods():
     a = sa.Api()
     bad = [n for n in dir(a) if not n.startswith("_") and not callable(getattr(a, n))]
     assert bad == [], bad
+
+
+def test_ai_percent_never_overflows():
+    import sys
+    sys.path.insert(0, "installer")
+    import setup_app as sa
+    assert sa.ai_pct(0, 0.22) == 22 and sa.ai_pct(1, 0.22) == 99 and sa.ai_pct(0.5, 0.22) == 60
+
+
+def test_pull_percent_over_layers_only_grows(monkeypatch):
+    import io, json
+    from klipper import aisetup
+    lines = [{"digest": "a", "total": 2000 << 20, "completed": 1000 << 20}, {"digest": "a", "total": 2000 << 20, "completed": 2000 << 20},
+             {"digest": "b", "total": 1 << 20, "completed": 0}, {"status": "verifying sha256 digest"}]
+    monkeypatch.setattr(aisetup._LOCAL, "open", lambda *a, **k: io.BytesIO(b"".join(json.dumps(x).encode() + b"\n" for x in lines)))
+    seen = []
+    aisetup.pull("m", lambda f, t: seen.append(f))
+    assert seen == sorted(seen) and seen[0] == 0.5 and seen[-1] == 1.0
