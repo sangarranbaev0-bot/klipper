@@ -300,11 +300,11 @@ def test_title_description_tags_ru_en():
     t = extras.make_title(ru)
     assert t == "Ты вообще видел этот секрет?" and len(t) <= 80
     d = extras.make_description(ru, t)
-    assert 2 <= len(d.splitlines()) <= 3 and "подписывайся" in d
+    assert 2 <= len(d.splitlines()) <= 3 and d.startswith(t)
     tags = extras.make_tags(ru, t)
     assert 5 <= len(tags) <= 8 and all(x.startswith("#") for x in tags)
     en = [("This", 0, .3), ("is", .4, .5), ("the", .6, .7), ("craziest", .8, 1.2), ("moment", 1.3, 1.8), ("ever.", 1.9, 2.3)]
-    assert extras.make_title(en).startswith("This is the craziest") and "subscribe" in extras.make_description(en)
+    assert extras.make_title(en).startswith("This is the craziest") and extras.make_description(en).count("\n") >= 1
     assert extras.make_title([] ) == "Яркий момент" and len(extras.make_title([("а" * 200, 0, 1), ("б", 1, 2)])) <= 80
     assert 5 <= len(extras.make_tags([])) <= 8
 

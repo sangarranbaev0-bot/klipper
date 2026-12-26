@@ -902,8 +902,8 @@ def describe(words, cfg):
     if cfg["ai_text"] and words and _ollama_up(cfg):
         got = extras.ai_improve(extras._text(words), cfg)
         if got:
-            return got
-    return title, desc, extras.make_tags(words, title)
+            return (*got, True)
+    return title, desc, extras.make_tags(words, title), False
 
 
 def ai_meta(clip, meta, cfg):
@@ -917,10 +917,10 @@ def ai_meta(clip, meta, cfg):
     words = words or transcribe_clip(clip, 0, duration(clip), cfg)
     if not words:
         raise RuntimeError("В клипе не слышно речи: название придумать не из чего")
-    title, desc, tags = describe(words, cfg)
+    title, desc, tags, ai = describe(words, cfg)
     if meta:
         _patch_meta(meta, title=title, description=desc, tags=tags)
-    return {"title": title, "description": desc, "tags": tags}
+    return {"title": title, "description": desc, "tags": tags, "ai": ai}
 
 
 def meta_path_for(out):
@@ -931,7 +931,7 @@ def _finalize(src, out, m, raw, words, x, cfg, rm, warn):
     """Заголовок, описание, теги, обложка, srt и sidecar-json клипа. words — слова на времени готового клипа."""
     from .safe import write_json
     base = os.path.splitext(out)[0]
-    title, desc, tags = describe(words, cfg)
+    title, desc, tags, _ = describe(words, cfg)
     res = {"title": title, "description": desc, "tags": tags, "thumb": "", "srt": "",
            "meta": meta_path_for(out)}
     peak = 0.0

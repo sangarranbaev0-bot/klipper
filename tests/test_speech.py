@@ -21,5 +21,23 @@ def test_old_clip_gets_ai_text(tmp_path, monkeypatch):
     monkeypatch.setattr(core, "_ollama_up", lambda cfg: True)
     monkeypatch.setattr(extras, "ai_improve", lambda text, cfg: ("Т " + text, "О", ["#а"]))
     got = core.ai_meta(clip, str(meta), dict(core.DEFAULTS))
-    assert got == {"title": "Т привет", "description": "О", "tags": ["#а"]}
+    assert got == {"title": "Т привет", "description": "О", "tags": ["#а"], "ai": True}
     assert json.loads(meta.read_text("utf8"))["title"] == "Т привет"
+
+
+def test_gpu_failure_falls_back_to_cpu(monkeypatch):
+    import requests
+    seen = []
+
+    class R:
+        def __init__(s, code): s.status_code = code
+        def raise_for_status(s): assert s.status_code == 200
+        def json(s): return {"response": json.dumps({"title": "Т", "description": "О", "tags": []})}
+
+    def post(url, json=None, timeout=0):
+        seen.append(json["options"].get("num_gpu"))
+        return R(500 if len(seen) == 1 else 200)
+
+    monkeypatch.setattr(requests, "post", post)
+    assert extras.ai_improve("текст", core.DEFAULTS) == ("Т", "О", ["#shorts"])
+    assert seen == [None, 0]

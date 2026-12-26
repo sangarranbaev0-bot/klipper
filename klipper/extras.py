@@ -307,8 +307,9 @@ def make_description(words, title=""):
     lines = [first]
     if quote and quote.lower().strip(".!?…") != first.lower().strip(".!?…"):
         lines.append("«" + quote[:140] + "»")
-    lines.append("Смотри до конца и подписывайся, чтобы не пропустить новые моменты." if ru
-                 else "Watch till the end and subscribe so you don't miss new moments.")
+    calls = (["Досмотри до конца 👀", "Как тебе такое? Пиши в комментариях 👇", "Подпишись, дальше интереснее 🔥", "А ты бы так смог? 😅"] if ru
+             else ["Watch till the end 👀", "What do you think? Comment below 👇", "Subscribe for more 🔥", "Could you do that? 😅"])
+    lines.append(calls[sum(map(ord, first)) % len(calls)])  # у разных клипов разный призыв
     return "\n".join(lines[:3])
 
 
@@ -335,6 +336,17 @@ def make_tags(words, title="", n=8):
     return tags[:n]
 
 
+def _generate(base, body, timeout):
+    """Запрос к Ollama. 500 чаще всего значит, что модель не загрузилась на видеокарту (старый драйвер): считаем на процессоре."""
+    import requests
+    r = requests.post(base + "/api/generate", json=body, timeout=timeout)
+    if getattr(r, "status_code", 200) == 500:
+        body = {**body, "options": {**body.get("options", {}), "num_gpu": 0}}
+        r = requests.post(base + "/api/generate", json=body, timeout=timeout)
+    r.raise_for_status()
+    return r
+
+
 def ai_improve(text, cfg):
     """(название, описание, хештеги) от локальной Ollama по расшифровке клипа. Нет ответа: None."""
     try:
@@ -342,14 +354,14 @@ def ai_improve(text, cfg):
         base = _ollama(cfg)
         if not base or not text.strip():
             return None
-        prompt = ("Это расшифровка короткого вертикального видео из стрима. Придумай цепляющее название, простое "
-                  "описание и хештеги по содержанию. Пиши на языке расшифровки, не выдумывай того, чего в ней нет. "
+        prompt = ("Это расшифровка короткого вертикального видео из стрима. Ты придумываешь подписи для Shorts, которые "
+                  "хочется открыть. Название: своё для этого ролика, с интригой, эмоцией или вопросом, можно один эмодзи, "
+                  "без общих слов вроде «яркий момент», «смотри до конца» и без простого повтора реплики. Описание: живое, "
+                  "в разговорном стиле. Хештеги: по теме ролика. Пиши на языке расшифровки, не выдумывай того, чего в ней нет. "
                   "Верни ТОЛЬКО JSON {\"title\":\"до 80 символов\",\"description\":\"1-2 предложения\","
                   "\"tags\":[\"5-8 слов без решётки\"]}.\nРасшифровка: " + text[:1500])
-        r = requests.post(base + "/api/generate", timeout=180,  # первый ответ ждёт загрузку модели в память
-                          json={"model": str(cfg.get("ollama_model") or "qwen2.5:3b"), "prompt": prompt,
-                                "stream": False, "format": "json", "keep_alive": "10m"})
-        r.raise_for_status()
+        r = _generate(base, {"model": str(cfg.get("ollama_model") or "qwen2.5:3b"), "prompt": prompt, "stream": False,
+                             "format": "json", "keep_alive": "10m", "options": {"temperature": 0.9}}, 180)  # первый ответ ждёт загрузку модели
         d = json.loads(r.json()["response"])
         t = re.sub(r"\s+", " ", str(d["title"])).strip()[:80]
         de = "\n".join(str(d["description"]).splitlines()[:3]).strip()[:500]
@@ -388,11 +400,9 @@ def ai_rate(text, cfg):
         prompt = ("Это расшифровка фрагмента стрима. Оцени от 1 до 10, насколько это смешной, яркий или эмоциональный "
                   "момент для короткого вертикального видео. Скучная болтовня, паузы и реклама: 1-3. "
                   "Верни ТОЛЬКО JSON {\"score\": число}.\nТекст: " + text[:1500])
-        r = requests.post(base + "/api/generate", timeout=90,
-                          json={"model": str(cfg.get("ollama_model") or "qwen2.5:3b"), "prompt": prompt,
+        r = _generate(base, {"model": str(cfg.get("ollama_model") or "qwen2.5:3b"), "prompt": prompt,
                                 "stream": False, "format": "json", "keep_alive": "10m",
-                                "options": {"num_predict": 24, "temperature": 0}})
-        r.raise_for_status()
+                                "options": {"num_predict": 24, "temperature": 0}}, 90)
         return max(1.0, min(10.0, float(json.loads(r.json()["response"])["score"])))
     except Exception:
         return None
