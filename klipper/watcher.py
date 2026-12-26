@@ -87,23 +87,39 @@ def unpublished(st, root):
 
 
 def cleanup(cfg, roots, now=None):
-    """Удаляет клипы через `delete_days` дней после выхода. Только те, что вышли везде, куда были запланированы."""
+    """Удаляет клипы: вышедшие через `delete_days` дней после выхода, неопубликованные через `keep_days` после
+    нарезки. То, что ждёт выхода или не вышло из-за ошибки, не трогает. Заодно убирает брошенные недокачки."""
     days = float(cfg.get("delete_days") or 0)
-    if days <= 0:
-        return []
+    keep = float(cfg.get("keep_days") or 0)
     now = now or time.time()
+    for r in roots:
+        for x in [*Path(r).rglob("*.part"), *Path(r).rglob("*.ytdl")]:
+            try:
+                if now - x.stat().st_mtime > 86400:
+                    x.unlink()
+            except OSError:
+                pass
     gone = []
     with PLAN_LOCK:
         st = load()
         trash = st.get("trash", {})
-        for f, when in list(trash.items()):
-            if now - when < days * 86400 or any(p["file"] == f and (not p["done"] or p.get("error")) for p in st["plan"]):
+        busy = {p["file"] for p in st["plan"] if not p["done"] or p.get("error")}
+        old = [f for f, when in trash.items() if days > 0 and now - when >= days * 86400]
+        if keep > 0:
+            for c in st.get("made", []):
+                try:
+                    if c["file"] not in trash and now - os.path.getmtime(c["file"]) >= keep * 86400:
+                        old.append(c["file"])
+                except OSError:
+                    pass
+        for f in old:
+            if f in busy:
                 continue
             path = Path(f).resolve()
             if path.suffix.lower() == ".mp4" and any(path.is_relative_to(Path(r).resolve()) for r in roots):
                 base = path.with_suffix("")
                 extra = [Path(f"{base}{x}") for x in (".jpg", ".srt", ".klipper.json")]
-                try:  # кусок стрима, из которого сделан клип, после удаления клипа не нужен
+                try:  # кусок стрима от прежних версий, после удаления клипа не нужен
                     src = Path(json.loads(extra[-1].read_text("utf8"))["source"]).resolve()
                     if src.parent.name == "_отрезки" and src.parent.parent == path.parent:
                         extra.append(src)
@@ -115,7 +131,9 @@ def cleanup(cfg, roots, now=None):
                 except OSError:
                     continue  # файл открыт в плеере: попробуем в следующий раз
                 gone.append(f)
-            del trash[f]
+            trash.pop(f, None)
+        if gone:
+            st["made"] = [c for c in st.get("made", []) if c["file"] not in gone]
         save(st)
     return gone
 

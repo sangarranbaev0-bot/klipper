@@ -42,6 +42,8 @@ def test_stream_downloads_only_audio_and_parts(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", "")  # как у пользователя: ffmpeg только тот, что внутри программы
     cfg = {"clips": 1, "subtitles": False, "skip_casino": False, "mask_profanity": False, "use_chat": False,
            "ai_pick": False, "len_min": 5, "length": 8}
+    dropped = []
+    monkeypatch.setattr(core, "drop_temps", dropped.extend)  # ниже проверяем сам отрезок
     res = core.run(f"http://127.0.0.1:{srv.server_port}/master.m3u8", str(tmp_path / "o"), cfg, logs.append, lambda p: None, None)
     srv.shutdown()
     assert os.path.getsize(res[0]["file"]) > 1000, logs
@@ -50,6 +52,7 @@ def test_stream_downloads_only_audio_and_parts(tmp_path, monkeypatch):
     total = core.duration(str(tmp_path / "v.mp4"))
     part = str(tmp_path / "o" / "_отрезки" / parts[0])
     assert len(parts) == 1 and core.duration(part) < total - 10
+    assert part in dropped and any(".audio." in f for f in dropped)
     off = int(parts[0].split(".")[1].split("-")[0])  # отрезок начинается точно с этой секунды записи
     a, b = pcm(part), pcm(str(tmp_path / "v.mp4"))
     n = len(a) + len(b)

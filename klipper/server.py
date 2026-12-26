@@ -906,7 +906,7 @@ def publish_tick():
     watcher.Watcher(load_settings, run_blocking, log_line).publish_due(cfg)
     if not job["running"]:
         for f in watcher.cleanup(cfg, {OUT_DIR(), OUT}):
-            log_line("Удалён вышедший клип: " + Path(f).name)
+            log_line("Удалён клип по сроку: " + Path(f).name)
 
 
 def scheduler(every=60):

@@ -74,6 +74,7 @@ DEFAULTS = {
     "channels": [],         # автонарезка: каналы Twitch/Kick/YouTube
     "publish_times": ["12:00", "18:00"],
     "delete_days": 3,       # через сколько дней после публикации удалять клип (0 = не удалять)
+    "keep_days": 7,         # через сколько дней после нарезки удалять неопубликованный клип (0 = не удалять)
     "caption": "",
     "tg_token": "", "tg_chat": "", "tg_auto": False, "tg_as_file": False,
     "yt_secrets": "", "yt_auto": False, "yt_privacy": "private", "yt_title": "", "yt_desc": "", "yt_tags": "",
@@ -892,7 +893,7 @@ def _cut_clip(src, m, out, cfg, words, work):
 
 
 _NO_SAVE = {"tg_token", "tg_chat", "yt_secrets", "profiles", "channels", "twitch_client", "twitch_hash",
-            "yt_title", "yt_desc", "yt_tags", "caption", "delete_days", "update_repo", "chat_file", "skip_ranges"}
+            "yt_title", "yt_desc", "yt_tags", "caption", "delete_days", "keep_days", "update_repo", "chat_file", "skip_ranges"}
 
 
 def folder_nick(folder, cfg):
@@ -1133,6 +1134,17 @@ def _chat_times(url, dur, cfg, log, cancel, progress):
     return []
 
 
+def drop_temps(files):
+    for f in set(files):
+        try:
+            os.remove(f)
+        except OSError:
+            continue  # уже нет или открыт в плеере
+        parent = os.path.dirname(f)
+        if os.path.basename(parent) == "_отрезки" and not os.listdir(parent):
+            os.rmdir(parent)
+
+
 # ---------- весь процесс ----------
 
 def split_parts(total, cfg):
@@ -1262,6 +1274,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
             raise RuntimeError("Из папки ничего не нарезалось")
         return sorted(allc, key=lambda c: -c["rating"])
     url = source
+    temps = []  # скачанное программой: после удачной нарезки удаляется. Свои файлы пользователя сюда не попадают
     stream = False  # True: скачан только звук, видео берём отрезками
     if re.match(r"https?://", source):
         if cfg["mode"] != "parts":  # по частям нужно всё видео
@@ -1276,6 +1289,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
         if not stream:
             log("Скачиваю видео…")
             source = download(url, out_dir, lambda f: progress(f * 0.15), log, cancel=cancel)
+        temps.append(os.path.abspath(source))
     source = os.path.abspath(source)
     if not os.path.isfile(source):
         raise FileNotFoundError("Файл не найден: " + source)
@@ -1283,7 +1297,6 @@ def run(source, out_dir, cfg, log, progress, cancel):
     dur = duration(source)
     cfg["start"] = max(0, int(cfg["start"]))
     end = int(cfg["end"]) if cfg["end"] and cfg["end"] < dur else 0
-    named_audio = source
     named = re.sub(r"\.audio\.\w+$", ".mp4", source) if stream else source  # имя клипов как при полном скачивании
     name = re.sub(r"[^\w\-]+", "_", os.path.splitext(os.path.basename(named))[0])[:32]
     name += "_" + hashlib.md5(named.encode("utf8", "replace")).hexdigest()[:4]
@@ -1411,6 +1424,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
                 try:
                     part_dir = os.path.join(out_dir, "_отрезки")
                     src = os.path.abspath(download(url, part_dir, name=f"%(id)s.{a_}-{int(b_)}", part=(a_, b_), cancel=cancel))
+                    temps.append(src)
                     sdur, off = duration(src), a_
                     m = {**m, **{k: m[k] - off for k in ("start", "end", "peak") if m.get(k) is not None}}
                 except InterruptedError:
@@ -1419,6 +1433,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
                     log(f"Отрезок не скачался ({safe.redact(e)[:120]}), скачиваю всё видео")
                     source = src = os.path.abspath(download(
                         url, out_dir, lambda f, p=0.4 + 0.25 * len(done) / max(want, 1): progress(p), log, cancel=cancel))
+                    temps.append(source)
                     stream = False
             if model_err and (cfg["subtitles"] or cfg["mask_profanity"]):
                 warn = ("Без субтитров: " if cfg["subtitles"] else "Распознавание речи недоступно: ") + model_err
@@ -1440,8 +1455,6 @@ def run(source, out_dir, cfg, log, progress, cancel):
                     warn = f"речь не распознана: {e}"
             if cfg["skip_casino"] and words and is_casino(words):
                 log(f"Пропущен момент {int(peak)} с: казино/ставки")
-                if stream:
-                    os.remove(src)
                 continue
             out = free_name(out_dir, name, len(jobs) + 1)
             m = {**m, "_meta": True}
@@ -1463,8 +1476,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
         json.dump(used, open(_used_path(out_dir, name), "w"))
     json.dump(done, open(os.path.join(out_dir, f"{name}_clips.json"), "w", encoding="utf8"),
               ensure_ascii=False, indent=1)
-    if stream and os.path.exists(named_audio):  # звук записи (сотни МБ) после нарезки не нужен
-        os.remove(named_audio)
+    drop_temps(temps)
     return done
 
 
@@ -1479,7 +1491,7 @@ def rerender(meta_path, start, end, edits, cfg, out=None, cancel=None):
     except (OSError, ValueError, KeyError, TypeError):
         raise RuntimeError("Не удалось прочитать файл данных клипа: " + str(meta_path))
     if not os.path.isfile(src):
-        raise RuntimeError("Исходное видео не найдено: " + str(src) + ". Верни файл на прежнее место и повтори.")
+        raise RuntimeError("Исходное видео не найдено: " + str(src) + ". Скачанный стрим удаляется после нарезки; свой файл верни на прежнее место.")
     try:
         start, end = float(start), float(end)
     except (TypeError, ValueError):

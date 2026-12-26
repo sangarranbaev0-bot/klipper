@@ -76,3 +76,25 @@ def test_profile_autopilot_upload_keeps_schedule(monkeypatch):
     cfg = {"profiles": [{"id": "p", "yt_privacy": "public"}]}
     publish.publish_one(cfg, {"file": "a.mp4", "target": "youtube", "profile": "p", "when": "2999-01-01T12:00:00"})
     assert seen[0][-1].startswith("2999-01-01T") and seen[0][-1].endswith("Z")
+
+
+def test_unpublished_clips_and_leftovers_expire(tmp_path, monkeypatch):
+    import os
+    monkeypatch.setattr(watcher, "STATE", tmp_path / "state.json")
+    out = tmp_path / "out"; out.mkdir()
+    old, waiting, part = out / "a.mp4", out / "b.mp4", out / "v.mp4.part"
+    for f in (old, waiting, part):
+        f.write_bytes(b"x")
+    watcher.save({"seen": {}, "live": {}, "made": [{"file": str(old)}, {"file": str(waiting)}], "plan": [
+        {"id": "1", "file": str(waiting), "target": "youtube", "when": "2999-01-01T00:00:00", "done": False}]})
+    assert watcher.cleanup({"keep_days": 7}, [out]) == [] and old.exists() and part.exists()
+    assert watcher.cleanup({"keep_days": 7}, [out], time.time() + 8 * 86400) == [str(old)]
+    assert not old.exists() and not part.exists() and waiting.exists()
+
+
+def test_drop_temps(tmp_path):
+    from klipper import core
+    d = tmp_path / "_отрезки"; d.mkdir()
+    (d / "v.mp4").write_bytes(b"x")
+    core.drop_temps([str(d / "v.mp4"), str(tmp_path / "gone.mp4")])
+    assert not d.exists()
