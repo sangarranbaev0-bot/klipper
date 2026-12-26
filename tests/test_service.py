@@ -299,3 +299,4 @@ def test_run_install_reports_error_instead_of_silence():
     server.UPD.update(info=None, state="idle", err="")
     server.run_install()
     assert server.UPD["state"] == "error" and "Новой версии" in server.UPD["err"]
+    server.UPD.update(state="idle", err="")  # не оставляем ошибку другим тестам

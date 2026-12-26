@@ -38,6 +38,9 @@ def hist_add(rec):
 
 def log_line(s):
     s = safe.redact(s)
+    if s.startswith("Скачано ") and job["log"] and job["log"][-1].startswith("Скачано "):
+        job["log"][-1] = s  # счётчик обновляется на месте, журнал не растёт
+        return
     job["log"].append(s)
     with open(LOG, "a", encoding="utf8") as f:
         f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + s + "\n")

@@ -145,6 +145,55 @@ dialog::backdrop{background:#000a}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 .cs{margin-top:var(--s2)}.cs summary{cursor:pointer;font-size:13px;color:var(--ac,inherit)}
 .spark{display:flex;align-items:flex-end;gap:2px;height:40px;margin:var(--s2) 0}.spark i{flex:1;background:currentColor;opacity:.55;border-radius:2px 2px 0 0;min-width:2px}
+/* ===== тема «монтажный стол»: боковое меню, дорожка прогресса ===== */
+:root{--bg:#111322;--panel:#1A1D31;--line:#2D3150;--tx:#F1F2FA;--mut:#9CA1C2;--ac:#6F5CF6;--ac-t:#B4A8FF;--mark:#FFC453;--ok:#43D9A0;--err:#FF6B7D;--warn:#FFC453;--r1:10px;--r2:14px;--side:220px;
+ --sans:"Segoe UI Variable Text","Segoe UI",-apple-system,"SF Pro Text",system-ui,Roboto,sans-serif;color-scheme:dark}
+h1,h2,.lt,.logo,#status{font-family:"Segoe UI Variable Display",var(--sans);letter-spacing:-.015em}
+h1{font-size:30px;line-height:1.15}h2{font-size:23px;line-height:1.25}
+::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:var(--line);border-radius:6px;border:2px solid var(--bg)}
+/* боковое меню */
+.bar0{position:fixed;inset:0 auto 0 0;width:var(--side);flex-direction:column;align-items:stretch;gap:var(--s1);padding:var(--s5) var(--s3) var(--s4);background:#0C0E1A;border:0;border-right:1px solid var(--line)}
+.logo{display:flex;align-items:center;gap:var(--s3);font-size:20px;padding:0 var(--s2) var(--s5)}
+.logo::before{content:"";width:20px;height:32px;border-radius:6px;background:linear-gradient(var(--mark),var(--mark)) center/100% 3px no-repeat,var(--ac)}
+#nav{flex-direction:column}
+#nav b{gap:var(--s3);padding:0 var(--s3);border:0}#nav b:hover{background:#ffffff0d}
+#nav b.on{background:var(--panel);border:0;box-shadow:inset 3px 0 0 var(--mark)}
+#nav b::before{content:"";width:19px;height:19px;flex:none;background:currentColor;-webkit-mask:var(--ico) center/contain no-repeat;mask:var(--ico) center/contain no-repeat}
+#nav b[data-v=auto]{--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M13 2 4 14h7l-1 8 10-13h-7z'/%3E%3C/svg%3E")}
+#nav b[data-v=manual]{--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='6' cy='6' r='3'/%3E%3Ccircle cx='6' cy='18' r='3'/%3E%3Cpath d='M8.5 8 20 18M8.5 16 20 6'/%3E%3C/svg%3E")}
+#nav b[data-v=clips]{--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 3h7v18H4zM13 3h7v18h-7z'/%3E%3C/svg%3E")}
+#updb{width:100%}#gear{width:100%;display:flex;align-items:center;justify-content:center;gap:var(--s2);margin-top:var(--s2)!important}#gear::after{content:"Настройки";font-size:14px}
+main{margin-left:var(--side);padding:var(--s6) var(--s5)}
+.view{max-width:780px}
+/* поверхности и кнопки */
+.card,.apb{border-color:transparent;box-shadow:inset 0 1px 0 #ffffff0d}
+input,select,textarea{background:#14172A}
+button{transition:filter .15s,background .15s}
+button.sec{background:#272B47}
+#go,#wz_go{min-height:56px;font-size:18px}
+button.link,.cs summary{color:var(--ac-t)}
+.apb{padding:var(--s4) var(--s5)}
+.step .n{background:var(--line);color:var(--tx)}
+.chip.on,.seg button.on,.scard.on{border-color:var(--ac);background:#6F5CF62e}
+#lp h4{text-transform:none;letter-spacing:0;font-size:15px;color:var(--tx);margin-top:var(--s5);padding-top:var(--s4);border-top:1px solid var(--line)}
+/* ползунки */
+input[type=range]{-webkit-appearance:none;appearance:none;background:transparent;border:0;padding:0;min-height:28px}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:var(--line)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:22px;margin-top:-8px;border-radius:5px;background:var(--tx);border:0;cursor:grab}
+input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+/* зона перетаскивания */
+.drop{border:1px solid var(--line);background:var(--panel);padding:var(--s6) var(--s5)}
+.drop::before{content:"";display:block;width:36px;height:64px;margin:0 auto var(--s4);border:2px solid var(--ac-t);border-radius:8px;background:linear-gradient(var(--mark),var(--mark)) center/100% 2px no-repeat}
+.drop.over{border-color:var(--ac);background:#6F5CF622}.drop .cap{font-size:20px;font-weight:600}
+/* прогресс: монтажная дорожка с делениями и головкой */
+.bar,.lprog .pbar{position:relative;height:26px;border-radius:6px;background:repeating-linear-gradient(90deg,#ffffff1f 0 1px,transparent 1px 5%),#14172A}
+.bar i,.lprog .pbar i{position:relative;background:#6F5CF6aa;border-right:3px solid var(--mark)}
+#status{font-size:19px}#eta,#lpeta{font-variant-numeric:tabular-nums;color:var(--tx)!important;font-size:14px}
+.clip{border:0}.badge{color:#111322}.empty{border-style:solid}
+dialog{box-shadow:0 30px 90px #000a}
+#snav b.on{background:var(--line);box-shadow:inset 3px 0 0 var(--mark)}
+@media(max-width:860px){.bar0{position:sticky;inset:auto;top:0;width:auto;flex-direction:row;flex-wrap:wrap;align-items:center;padding:var(--s3);border-right:0;border-bottom:1px solid var(--line)}
+ .logo{padding:0}#nav{flex-direction:row}#nav b::before{display:none}#nav b.on{box-shadow:inset 0 -3px 0 var(--mark)}#updb,#gear{width:auto}#gear{margin-top:0!important}#gear::after{content:none}main{margin-left:0;padding:var(--s3)}}
 </style></head><body>
 <header class="bar0"><span class="logo">Клиппер</span>
  <nav id="nav" aria-label="Разделы"><b data-v="auto" class="on" tabindex="0" role="button">Автопилот</b><b data-v="manual" tabindex="0" role="button">Нарезка</b><b data-v="clips" tabindex="0" role="button">Клипы</b></nav>
@@ -758,8 +807,10 @@ function stageIdx(s){for(let i=s.log.length-1;i>=0;i--){const l=s.log[i];
  return /https?:/.test($('source').value)&&s.progress<.2?0:2}
 function stageText(s){const l=(s.log[s.log.length-1]||''),m=l.match(/Клип (\d+)\/(\d+)/);
  if(m)return `Рендер ${m[1]} из ${m[2]}`;if(/Файл \d+\/\d+/.test(l))return l;return ['Скачиваю запись стрима…','Слушаю голос и читаю чат…','Ищу яркие моменты…','Монтирую клипы…'][stageIdx(s)]}
-function etaText(s){const p=s.progress||0,e=Date.now()/1000-(s.t0||Date.now()/1000);if(p<.04||e<8)return 'Оцениваю время…';
- if(p>.98)return 'Почти готово';const m=Math.max(1,Math.round(e*(1-p)/p/60));return 'До конца осталось примерно '+(m>=60?Math.floor(m/60)+' ч '+m%60+' мин':m+' мин')}
+function etaText(s){const p=s.progress||0,e=Math.max(0,Date.now()/1000-(s.t0||Date.now()/1000)),l=(s.log||[]).slice(-1)[0]||'',
+ run='прошло '+Math.floor(e/60)+':'+String(Math.floor(e%60)).padStart(2,'0'),dl=l.startsWith('Скачано ')?l+' · ':'';
+ if(p>.98)return 'Почти готово · '+run;if(p<.04||e<8)return dl+run;const m=Math.max(1,Math.round(e*(1-p)/p/60));
+ return dl+run+' · осталось примерно '+(m>=60?Math.floor(m/60)+' ч '+m%60+' мин':m+' мин')}
 function linkProg(s){const a=$('lpst');if(!a)return;a.textContent=stageText(s);$('lpbar').style.width=Math.round((s.progress||0)*100)+'%';$('lpeta').textContent=etaText(s)+' · готово '+Math.round((s.progress||0)*100)+'%'}
 function aiUi(a){const b=$('aib');if(!b||!a)return;
  if(a.state=='work'){b.innerHTML=`ИИ ставится: ${a.pct}% · ${esc(a.text)}`;return}
@@ -768,8 +819,7 @@ function aiUi(a){const b=$('aib');if(!b||!a)return;
  $('aigo').onclick=async()=>{await post('/api/ai/install',{});toast('Ставлю ИИ, это займёт время','info')}}
 function stageUi(s){aiUi(s.ai);const li=$('stages').children,fin=!s.running&&!s.error&&s.clips.length>0,ix=s.running?stageIdx(s):-1;
  [...li].forEach((e,i)=>{e.classList.toggle('done',fin||i<ix);e.classList.toggle('active',i==ix);if(i==ix)e.setAttribute('aria-current','step');else e.removeAttribute('aria-current')});
- if(s.running){if(!t0)t0=Date.now();const p=s.progress,e=(Date.now()-t0)/1000;
-  const l=((s.log||[]).slice(-1)[0]||'');$('eta').textContent=p>.05?'Осталось примерно '+(p>.98?'меньше минуты':Math.ceil(e*(1-p)/p/60)+' мин'):'Идёт подготовка, прошло '+Math.max(1,Math.round(e/60))+' мин'+(l?': '+l:'')}else{t0=0;$('eta').textContent=''}}
+ $('eta').textContent=s.running?etaText(s):''}
 function modelUi(m){const b=$('mdl');if(!b||!m)return;const h=$('mhint');
  if(m.state=='download'){b.disabled=true;h.textContent='Скачиваю модель '+(m.pct||0)+'%…'}
  else{b.disabled=false;if(m.state=='ready')h.textContent='Модель скачана';else if(m.state=='error')h.textContent='Ошибка: '+(m.err||'')}}

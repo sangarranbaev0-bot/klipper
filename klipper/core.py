@@ -1000,10 +1000,25 @@ def shlex_q(p):
 
 # ---------- загрузка ----------
 
-def download(url, folder, progress=None):
+def download_note(d):
+    s = f"Скачано {int(d.get('downloaded_bytes') or 0) >> 20} МБ"
+    total = d.get("total_bytes") or d.get("total_bytes_estimate")
+    if total:
+        s += f" из {'' if d.get('total_bytes') else '~'}{int(total) >> 20}"
+    if d.get("speed"):
+        s += f" · {d['speed'] / 1048576:.1f} МБ/с"
+    return s
+
+
+def download(url, folder, progress=None, log=None):
     from yt_dlp import YoutubeDL
 
+    said = [0.0]
+
     def hook(d):
+        if log and d.get("status") == "downloading" and time.time() - said[0] >= 2:  # живая строка: что качается прямо сейчас
+            said[0] = time.time()
+            log(download_note(d))
         if progress and d.get("status") == "downloading":
             t = d.get("total_bytes") or d.get("total_bytes_estimate")
             if t:
@@ -1169,7 +1184,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
     url = source
     if re.match(r"https?://", source):
         log("Скачиваю видео…")
-        source = download(source, out_dir, lambda f: progress(f * 0.15))
+        source = download(source, out_dir, lambda f: progress(f * 0.15), log)
     source = os.path.abspath(source)
     if not os.path.isfile(source):
         raise FileNotFoundError("Файл не найден: " + source)

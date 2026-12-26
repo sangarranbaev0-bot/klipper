@@ -320,3 +320,15 @@ def test_poll_survives_one_bad_channel():
     st = {"seen": {}, "live": {}}
     watcher.poll(["https://www.youtube.com/@bad", "https://www.youtube.com/@good"], st, lst=lst)
     assert any("good" in u for u in calls) and "init" in st and "https://www.youtube.com/@bad" not in st["init"]
+
+
+def test_download_note_is_readable_and_log_does_not_grow():
+    from klipper import core, server
+    n = core.download_note({"downloaded_bytes": 340 << 20, "total_bytes_estimate": 1000 << 20, "speed": 5 * 1048576})
+    assert n == "Скачано 340 МБ из ~1000 · 5.0 МБ/с"
+    old = list(server.job["log"])
+    server.job["log"] = []
+    server.log_line("Скачано 1 МБ")
+    server.log_line("Скачано 2 МБ")
+    assert server.job["log"] == ["Скачано 2 МБ"]
+    server.job["log"] = old
