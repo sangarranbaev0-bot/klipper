@@ -851,10 +851,12 @@ function stageIdx(s){for(let i=s.log.length-1;i>=0;i--){const l=s.log[i];
   if(/Клип \d+\/\d+|Режу клипы|Рендер/.test(l))return 3;if(/Ищу яркие/.test(l))return 2;if(/Ищу слова|Whisper|распозн/i.test(l))return 1;if(/Скачиваю/.test(l))return 0}
  return /https?:/.test($('source').value)&&s.progress<.2?0:2}
 function stageText(s){const l=(s.log[s.log.length-1]||''),m=l.match(/Клип (\d+)\/(\d+)/);
+ if(wholeDl(s))return 'Отрезок не скачался, качаю всю запись…';
  if(m)return `Рендер ${m[1]} из ${m[2]}`;if(/Файл \d+\/\d+/.test(l))return l;return ['Скачиваю запись стрима…','Слушаю голос и читаю чат…','Ищу яркие моменты…','Монтирую клипы…'][stageIdx(s)]}
+const wholeDl=s=>(s.log||[]).slice(-1).some(l=>l.startsWith('Скачано '))&&s.log.some(l=>l.startsWith('Отрезок не скачался'));
 function etaText(s){const p=s.progress||0,e=Math.max(0,Date.now()/1000-(s.t0||Date.now()/1000)),l=(s.log||[]).slice(-1)[0]||'',
  run='прошло '+Math.floor(e/60)+':'+String(Math.floor(e%60)).padStart(2,'0'),dl=l.startsWith('Скачано ')?l+' · ':'';
- if(p>.98)return 'Почти готово · '+run;if(p<.04||e<8)return dl+run;const m=Math.max(1,Math.round(e*(1-p)/p/60));
+ if(p>.98)return 'Почти готово · '+run;if(p<.04||e<8||wholeDl(s))return dl+run;const m=Math.max(1,Math.round(e*(1-p)/p/60));
  return dl+run+' · осталось примерно '+(m>=60?Math.floor(m/60)+' ч '+m%60+' мин':m+' мин')}
 function linkProg(s){const a=$('lpst');if(!a)return;a.textContent=stageText(s);$('lpbar').style.width=Math.round((s.progress||0)*100)+'%';$('lpeta').textContent=etaText(s)+' · готово '+Math.round((s.progress||0)*100)+'%'}
 function aiUi(a){const b=$('aib');if(!b||!a)return;

@@ -1017,7 +1017,10 @@ PART_PAD = 10  # запас вокруг момента: подгонка гра
 def download(url, folder, progress=None, log=None, fmt=VIDEO_FMT, name="%(id)s", part=None):
     """part=(с, по): скачать только этот отрезок видео (ffmpeg берёт из потока нужные куски)."""
     from yt_dlp import YoutubeDL
+    from yt_dlp.postprocessor.ffmpeg import FFmpegPostProcessor
 
+    # параметр ffmpeg_location не доходит до проверки перед скачиванием отрезка, только эта переменная
+    FFmpegPostProcessor._ffmpeg_location.set(ffmpeg_exe())
     said = [0.0]
 
     def hook(d):
@@ -1333,7 +1336,8 @@ def run(source, out_dir, cfg, log, progress, cancel):
                     raise
                 except Exception as e:  # сайт не отдаёт отрезки: один раз качаем всё и дальше режем из него
                     log(f"Отрезок не скачался ({safe.redact(e)[:120]}), скачиваю всё видео")
-                    source = src = os.path.abspath(download(url, out_dir, log=log))
+                    source = src = os.path.abspath(download(
+                        url, out_dir, lambda f, p=0.4 + 0.25 * len(done) / max(want, 1): progress(p), log))
                     stream = False
             if model_err and (cfg["subtitles"] or cfg["mask_profanity"]):
                 warn = ("Без субтитров: " if cfg["subtitles"] else "Распознавание речи недоступно: ") + model_err

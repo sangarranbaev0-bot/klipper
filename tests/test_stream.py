@@ -39,6 +39,7 @@ def test_stream_downloads_only_audio_and_parts(tmp_path, monkeypatch):
     hits, logs = [], []
     srv = serve(make_hls(tmp_path), hits)
     monkeypatch.setattr(core, "PART_PAD", 2)
+    monkeypatch.setenv("PATH", "")  # как у пользователя: ffmpeg только тот, что внутри программы
     cfg = {"clips": 1, "subtitles": False, "skip_casino": False, "mask_profanity": False, "use_chat": False,
            "ai_pick": False, "len_min": 5, "length": 8}
     res = core.run(f"http://127.0.0.1:{srv.server_port}/master.m3u8", str(tmp_path / "o"), cfg, logs.append, lambda p: None, None)
