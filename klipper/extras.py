@@ -282,92 +282,60 @@ def best_phrase(words):
 
 
 def make_title(words, fallback="Яркий момент"):
-    """Короткий заголовок (до 80 символов) из лучшей фразы клипа. Без сети."""
+    """Заголовок в пару слов из лучшей фразы клипа. Без сети."""
     ph = best_phrase(words) if words else []
     t = re.sub(r"\s+", " ", _text(ph)).strip(" ,;:-—")
     if not t:
         return fallback
     t = re.sub(r"^(и|а|но|ну|э+м*|м+)\s+", "", t, flags=re.I)
     t = t[:1].upper() + t[1:]
-    if len(t) > 80:
-        t = t[:79].rsplit(" ", 1)[0].rstrip(" ,;:-—.") + "…"
-    return t[:80]
+    return short(t, 5)
 
 
-def _is_ru(text):
-    return len(re.findall("[а-яё]", text, re.I)) >= len(re.findall("[a-z]", text, re.I))
+def short(t, n):
+    """Не больше n слов, без висящих знаков препинания."""
+    w = str(t).split()
+    return (" ".join(w[:n]).rstrip(" ,;:-—.") if len(w) > n else " ".join(w))[:80]
 
 
-def make_description(words, title=""):
-    """2–3 строки: суть, цитата, призыв. По языку речи."""
-    txt = _text(words)
-    ru = _is_ru(txt or title)
-    first = title or make_title(words)
-    quote = re.sub(r"\s+", " ", _text(best_phrase(words))).strip()
-    lines = [first]
-    if quote and quote.lower().strip(".!?…") != first.lower().strip(".!?…"):
-        lines.append("«" + quote[:140] + "»")
-    calls = (["Досмотри до конца 👀", "Как тебе такое? Пиши в комментариях 👇", "Подпишись, дальше интереснее 🔥", "А ты бы так смог? 😅"] if ru
-             else ["Watch till the end 👀", "What do you think? Comment below 👇", "Subscribe for more 🔥", "Could you do that? 😅"])
-    lines.append(calls[sum(map(ord, first)) % len(calls)])  # у разных клипов разный призыв
-    return "\n".join(lines[:3])
+def make_tags(streamer=""):
+    """Хештеги у всех клипов одни и те же плюс ник стримера."""
+    nick = re.sub(r"\W+", "", str(streamer)).lower()
+    return ["#twitch", "#shorts", "#playerok"] + (["#" + nick] if nick else [])
 
 
-def make_tags(words, title="", n=8):
-    """5–8 хештегов: частые значимые слова + общие."""
-    txt = _text(words) + " " + title
-    ru = _is_ru(txt)
-    cnt = {}
-    for w in re.findall(r"[^\W\d_]{4,}", txt.lower()):
-        if w not in STOP:
-            cnt[w] = cnt.get(w, 0) + 1
-    tags = ["#" + w for w, _ in sorted(cnt.items(), key=lambda p: (-p[1], -len(p[0])))[: n - 3]]
-    base = ["#shorts", "#клип", "#моменты", "#стрим", "#рекомендации"] if ru else ["#shorts", "#clips", "#viral", "#stream", "#highlights"]
-    for b in base:
-        if len(tags) >= n:
-            break
-        if b not in tags:
-            tags.append(b)
-    for b in ("#shorts", "#viral", "#fyp"):
-        if len(tags) >= 5 and "#shorts" in tags:
-            break
-        if b not in tags:
-            tags.append(b)
-    return tags[:n]
+_CPU = []
 
 
 def _generate(base, body, timeout):
     """Запрос к Ollama. 500 чаще всего значит, что модель не загрузилась на видеокарту (старый драйвер): считаем на процессоре."""
     import requests
-    r = requests.post(base + "/api/generate", json=body, timeout=timeout)
-    if getattr(r, "status_code", 200) == 500:
-        body = {**body, "options": {**body.get("options", {}), "num_gpu": 0}}
-        r = requests.post(base + "/api/generate", json=body, timeout=timeout)
+    cpu = {**body, "options": {**body.get("options", {}), "num_gpu": 0}}
+    r = requests.post(base + "/api/generate", json=cpu if _CPU else body, timeout=timeout)
+    if getattr(r, "status_code", 200) == 500 and not _CPU:
+        r = requests.post(base + "/api/generate", json=cpu, timeout=timeout)
+        if getattr(r, "status_code", 200) == 200:
+            _CPU.append(True)  # видеокарта не тянет: до перезапуска сразу считаем на процессоре
     r.raise_for_status()
     return r
 
 
 def ai_improve(text, cfg):
-    """(название, описание, хештеги) от локальной Ollama по расшифровке клипа. Нет ответа: None."""
+    """(название, описание) в пару слов от локальной Ollama по расшифровке клипа. Нет ответа: None."""
     try:
         import requests
         base = _ollama(cfg)
         if not base or not text.strip():
             return None
-        prompt = ("Это расшифровка короткого вертикального видео из стрима. Ты придумываешь подписи для Shorts, которые "
-                  "хочется открыть. Название: своё для этого ролика, с интригой, эмоцией или вопросом, можно один эмодзи, "
-                  "без общих слов вроде «яркий момент», «смотри до конца» и без простого повтора реплики. Описание: живое, "
-                  "в разговорном стиле. Хештеги: по теме ролика. Пиши на языке расшифровки, не выдумывай того, чего в ней нет. "
-                  "Верни ТОЛЬКО JSON {\"title\":\"до 80 символов\",\"description\":\"1-2 предложения\","
-                  "\"tags\":[\"5-8 слов без решётки\"]}.\nРасшифровка: " + text[:1500])
+        prompt = ("Это расшифровка короткого вертикального видео из стрима. Придумай подписи строго по теме того, "
+                  "что в нём происходит. Название: 2-4 слова. Описание: тоже пара слов (3-6), не повторяй название. "
+                  "Без общих слов вроде «яркий момент», без хештегов, не выдумывай того, чего нет в расшифровке. Пиши на "
+                  "языке расшифровки. Верни ТОЛЬКО JSON {\"title\":\"...\",\"description\":\"...\"}.\nРасшифровка: " + text[:1500])
         r = _generate(base, {"model": str(cfg.get("ollama_model") or "qwen2.5:3b"), "prompt": prompt, "stream": False,
-                             "format": "json", "keep_alive": "10m", "options": {"temperature": 0.9}}, 180)  # первый ответ ждёт загрузку модели
+                             "format": "json", "keep_alive": "10m", "options": {"temperature": 0.7}}, 180)  # первый ответ ждёт загрузку модели
         d = json.loads(r.json()["response"])
-        t = re.sub(r"\s+", " ", str(d["title"])).strip()[:80]
-        de = "\n".join(str(d["description"]).splitlines()[:3]).strip()[:500]
-        tags = ["#" + x for x in (re.sub(r"\W+", "", str(x)).lower() for x in d.get("tags") or []) if x]
-        tags = list(dict.fromkeys(tags + ["#shorts"]))[:8]
-        return (t, de, tags) if t and de else None
+        t, de = short(d["title"], 5), short(d["description"], 8)
+        return (t, de) if t and de else None
     except Exception:
         return None
 

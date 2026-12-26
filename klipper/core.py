@@ -895,28 +895,38 @@ _NO_SAVE = {"tg_token", "tg_chat", "yt_secrets", "profiles", "channels", "twitch
             "yt_title", "yt_desc", "yt_tags", "caption", "delete_days", "update_repo", "chat_file", "skip_ranges"}
 
 
+def folder_nick(folder, cfg):
+    """Ник по папке клипа: клипы лежат в папках стримеров. Общая папка программы ником не считается."""
+    folder = os.path.abspath(folder)
+    name = os.path.basename(folder)
+    root = cfg.get("out_dir")
+    return "" if name.lower() == "klipper" or (root and folder == os.path.abspath(root)) else name
+
+
 def describe(words, cfg):
-    """(название, описание, хештеги) клипа: пишет ИИ, без него простые правила по речи."""
-    title = extras.make_title(words)
-    desc = extras.make_description(words, title)
+    """(название, описание, хештеги, писал ли ИИ): пара слов по теме клипа, без ИИ из самой речи."""
+    tags = extras.make_tags(cfg.get("streamer", ""))
     if cfg["ai_text"] and words and _ollama_up(cfg):
         got = extras.ai_improve(extras._text(words), cfg)
         if got:
-            return (*got, True)
-    return title, desc, extras.make_tags(words, title), False
+            return (*got, tags, True)
+    title = extras.make_title(words)
+    return title, title, tags, False
 
 
 def ai_meta(clip, meta, cfg):
     """Название и текст для уже нарезанного клипа. Нет слов в sidecar: распознаёт речь самого клипа."""
-    words = []
+    words, nick = [], ""
     try:
         d = json.load(open(meta, encoding="utf8"))
+        nick = d.get("streamer") or ""
         words = [(w["w"], w["s"], w["e"]) for w in d.get("words") or []]
     except (OSError, ValueError, KeyError, TypeError):
         pass
     words = words or transcribe_clip(clip, 0, duration(clip), cfg)
     if not words:
         raise RuntimeError("В клипе не слышно речи: название придумать не из чего")
+    cfg = {**cfg, "streamer": nick or folder_nick(os.path.dirname(os.path.abspath(clip)), cfg)}
     title, desc, tags, ai = describe(words, cfg)
     if meta:
         _patch_meta(meta, title=title, description=desc, tags=tags)
@@ -948,7 +958,7 @@ def _finalize(src, out, m, raw, words, x, cfg, rm, warn):
         res["srt"] = extras.write_srt(words, base + ".srt", lead)
     st = m["start"]
     write_json(res["meta"], {
-        "source": src, "start": st, "end": m["end"], "peak": m.get("peak"), "score": m.get("score"), "layout": cfg["layout"],
+        "source": src, "streamer": cfg.get("streamer", ""), "start": st, "end": m["end"], "peak": m.get("peak"), "score": m.get("score"), "layout": cfg["layout"],
         "words": [{"w": w[0], "s": round(st + w[1], 3), "e": round(st + w[2], 3)} for w in raw],
         "title": title, "description": desc, "tags": res["tags"],
         "cfg": {k: v for k, v in cfg.items() if k in DEFAULTS and k not in _NO_SAVE}})
@@ -1056,6 +1066,7 @@ def download_note(d):
 
 
 VIDEO_FMT = "bv*[height<=1080]+ba/b[height<=1080]/b"
+WHO = {}  # скачанный файл → ник автора, для хештега
 PART_PAD = 10  # запас вокруг момента: подгонка границ по фразам и правка клипа
 
 
@@ -1089,8 +1100,13 @@ def download(url, folder, progress=None, log=None, fmt=VIDEO_FMT, name="%(id)s",
         opts.update(download_ranges=download_range_func(None, [part]), force_keyframes_at_cuts=True)
     with YoutubeDL(opts) as y:
         info = y.extract_info(url, download=True)
-        return y.prepare_filename(info) if os.path.exists(y.prepare_filename(info)) else \
+        path = y.prepare_filename(info) if os.path.exists(y.prepare_filename(info)) else \
             os.path.splitext(y.prepare_filename(info))[0] + ".mp4"
+        nick = str(info.get("uploader_id") or "")
+        if not nick or re.match(r"UC[\w-]{22}$", nick):  # у YouTube это служебный номер канала
+            nick = str(info.get("uploader") or "")
+        WHO[os.path.abspath(path)] = nick
+        return path
 
 
 def _chat_times(url, dur, cfg, log, cancel, progress):
@@ -1256,6 +1272,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
     source = os.path.abspath(source)
     if not os.path.isfile(source):
         raise FileNotFoundError("Файл не найден: " + source)
+    cfg["streamer"] = WHO.get(source) or folder_nick(out_dir, cfg)
     dur = duration(source)
     cfg["start"] = max(0, int(cfg["start"]))
     end = int(cfg["end"]) if cfg["end"] and cfg["end"] < dur else 0
@@ -1462,6 +1479,7 @@ def rerender(meta_path, start, end, edits, cfg, out=None, cancel=None):
             ws.append((t.strip(), max(0.0, w["s"] - start), min(end - start, w["e"] - start)))
     cfg = {**DEFAULTS, **meta.get("cfg", {}), **(cfg or {})}
     folder = os.path.dirname(os.path.abspath(meta_path))
+    cfg["streamer"] = meta.get("streamer") or folder_nick(folder, cfg)
     if not out:
         stem = re.sub(r"_\d+$", "", os.path.basename(meta_path)[: -len(".klipper.json")])
         out = free_name(folder, stem, 1)

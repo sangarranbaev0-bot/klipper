@@ -19,9 +19,9 @@ def test_old_clip_gets_ai_text(tmp_path, monkeypatch):
     meta.write_text(json.dumps({"words": []}), "utf8")
     monkeypatch.setattr(core, "_whisper", lambda name: Model())
     monkeypatch.setattr(core, "_ollama_up", lambda cfg: True)
-    monkeypatch.setattr(extras, "ai_improve", lambda text, cfg: ("Т " + text, "О", ["#а"]))
-    got = core.ai_meta(clip, str(meta), dict(core.DEFAULTS))
-    assert got == {"title": "Т привет", "description": "О", "tags": ["#а"], "ai": True}
+    monkeypatch.setattr(extras, "ai_improve", lambda text, cfg: ("Т " + text, "О"))
+    got = core.ai_meta(clip, str(meta), dict(core.DEFAULTS, out_dir=str(tmp_path)))
+    assert got == {"title": "Т привет", "description": "О", "tags": ["#twitch", "#shorts", "#playerok"], "ai": True}
     assert json.loads(meta.read_text("utf8"))["title"] == "Т привет"
 
 
@@ -38,6 +38,14 @@ def test_gpu_failure_falls_back_to_cpu(monkeypatch):
         seen.append(json["options"].get("num_gpu"))
         return R(500 if len(seen) == 1 else 200)
 
+    monkeypatch.setattr(extras, "_CPU", [])
     monkeypatch.setattr(requests, "post", post)
-    assert extras.ai_improve("текст", core.DEFAULTS) == ("Т", "О", ["#shorts"])
-    assert seen == [None, 0]
+    assert extras.ai_improve("текст", core.DEFAULTS) == ("Т", "О")
+    assert extras.ai_improve("текст", core.DEFAULTS) == ("Т", "О")
+    assert seen == [None, 0, 0]  # второй раз сразу на процессоре
+
+
+def test_folder_nick(tmp_path):
+    assert core.folder_nick(str(tmp_path / "leva2k"), {}) == "leva2k"
+    assert core.folder_nick(str(tmp_path / "Klipper"), {}) == ""
+    assert core.folder_nick(str(tmp_path), {"out_dir": str(tmp_path)}) == ""

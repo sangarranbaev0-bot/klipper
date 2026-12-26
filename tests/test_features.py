@@ -299,14 +299,11 @@ def test_title_description_tags_ru_en():
           ("не", 3.4, 3.5), ("видел", 3.6, 3.9)]
     t = extras.make_title(ru)
     assert t == "Ты вообще видел этот секрет?" and len(t) <= 80
-    d = extras.make_description(ru, t)
-    assert 2 <= len(d.splitlines()) <= 3 and d.startswith(t)
-    tags = extras.make_tags(ru, t)
-    assert 5 <= len(tags) <= 8 and all(x.startswith("#") for x in tags)
+    assert extras.make_tags("Leva_2k") == ["#twitch", "#shorts", "#playerok", "#leva_2k"]
+    assert extras.make_tags() == ["#twitch", "#shorts", "#playerok"]
     en = [("This", 0, .3), ("is", .4, .5), ("the", .6, .7), ("craziest", .8, 1.2), ("moment", 1.3, 1.8), ("ever.", 1.9, 2.3)]
-    assert extras.make_title(en).startswith("This is the craziest") and extras.make_description(en).count("\n") >= 1
-    assert extras.make_title([] ) == "Яркий момент" and len(extras.make_title([("а" * 200, 0, 1), ("б", 1, 2)])) <= 80
-    assert 5 <= len(extras.make_tags([])) <= 8
+    assert extras.make_title(en) == "This is the craziest moment"
+    assert extras.make_title([]) == "Яркий момент" and len(extras.make_title([("а" * 200, 0, 1), ("б", 1, 2)])) <= 80
 
 
 def test_ai_improve_only_local(monkeypatch):
@@ -321,7 +318,7 @@ def test_ai_improve_only_local(monkeypatch):
         seen.append((url, k["timeout"]))
         return R()
     monkeypatch.setattr(requests, "post", post)
-    assert extras.ai_improve("text", core.DEFAULTS) == ("Новый", "а\nб", ["#стрим", "#мойтег", "#shorts"])
+    assert extras.ai_improve("text", core.DEFAULTS) == ("Новый", "а б")
     assert seen == [("http://127.0.0.1:11434/api/generate", 180)]
     assert extras.ai_improve("x", {**core.DEFAULTS, "ollama_url": "http://evil.example.com:11434"}) is None
     assert extras.ai_improve("x", {**core.DEFAULTS, "ollama_url": "http://127.0.0.1.evil.com"}) is None
@@ -348,7 +345,7 @@ def test_run_gives_metadata_and_sidecar(tmp_path, monkeypatch):
     from PIL import Image
     v, res, _ = fake_run(tmp_path, monkeypatch)
     c = res[0]
-    assert c["title"] and 5 <= len(c["tags"]) <= 8 and 2 <= len(c["description"].splitlines()) <= 3
+    assert c["title"] and len(c["title"].split()) <= 5 and c["description"] and c["tags"][:3] == ["#twitch", "#shorts", "#playerok"]
     assert Image.open(c["thumb"]).size == (1080, 1920) and c["thumb"].endswith(".jpg")
     assert c["srt"].endswith(".srt") and "-->" in open(c["srt"], encoding="utf8").read()
     assert c["meta"].endswith(".klipper.json") and (sys.platform == "win32" or oct(os.stat(c["meta"]).st_mode & 0o777) == "0o600")

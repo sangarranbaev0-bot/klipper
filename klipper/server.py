@@ -7,7 +7,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import aisetup, core, filler, publish, safe, watcher
+from . import aisetup, core, extras, filler, publish, safe, watcher
 
 UI = Path(__file__).parent / "ui"
 OUT = Path.home() / "Videos" / "Klipper" if sys.platform == "win32" else Path.home() / "Movies" / "Klipper"
@@ -668,7 +668,12 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/api/ready":
             watcher.made_import(OUT_DIR())
             with watcher.PLAN_LOCK:
-                return self.send_json({"clips": watcher.unpublished(watcher.load(), OUT_DIR())})
+                clips = watcher.unpublished(watcher.load(), OUT_DIR())
+            cfg = load_settings()
+            for c in clips:  # клипы, нарезанные раньше: те же хештеги, что у новых
+                if "#playerok" not in (c.get("tags") or []):
+                    c["tags"] = extras.make_tags(core.folder_nick(Path(c["file"]).parent, cfg))
+            return self.send_json({"clips": clips})
         if self.path == "/api/aimeta":
             return self.send_json(ai_meta(str(body.get("file") or "")))
         if self.path == "/api/plan/add":
