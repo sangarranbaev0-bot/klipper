@@ -209,7 +209,7 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 #tl{border-top:1px solid var(--line);background:#1B1D22;padding:12px 16px;min-width:0}
 .tc{display:flex;justify-content:space-between;color:var(--mut);font-size:12px;margin-bottom:6px;font-variant-numeric:tabular-nums}
 #tlw{position:relative;height:96px}#tlbars{display:flex;align-items:center;gap:1px;height:100%}#tlbars i{flex:1;min-width:0;background:#4A4F5B;border-radius:2px}
-#tlm button{position:absolute;top:0;bottom:0;min-height:0;min-width:14px;margin:0;padding:2px 3px;border:2px solid var(--ac);background:#FF6B3D22;color:var(--tx);border-radius:7px;font-size:11px;text-align:left;vertical-align:top;overflow:hidden;display:flex;align-items:flex-start}
+#tlm button{position:absolute;top:0;bottom:0;min-height:0;min-width:22px;margin:0;padding:2px 0;justify-content:center;border:2px solid var(--ac);background:#FF6B3D22;color:var(--tx);border-radius:7px;font-size:11px;text-align:left;vertical-align:top;white-space:nowrap;display:flex;align-items:flex-start}
 #tlm button.on{background:#FF6B3D55}
 #tle{position:absolute;inset:0;display:grid;place-items:center;color:var(--mut);font-size:13px;text-align:center}
 @media(max-width:1100px){.nz{grid-template-columns:230px minmax(0,1fr) 240px}}
@@ -677,7 +677,7 @@ function profSel(){const L=PL(),o=$('prof').value;$('profw').style.display=L.len
 $('go').onclick=async()=>{const src=$('source').value.trim();if(!src){fail('Укажи ссылку или файл');return}
  const r=await post('/api/start',{source:src,settings:read()});$('err').textContent=r.error||'';if(r.error){fail(r.error);return}shown='';CL=[];dead.clear();repl={};KEEP.clear();drawClips()};
 $('stop').onclick=()=>post('/api/cancel');$('open').onclick=()=>post('/api/open');
-const fmt=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+const fmt=t=>{t=Math.floor(t);const h=Math.floor(t/3600),m=Math.floor(t%3600/60),p=n=>String(n).padStart(2,'0');return (h?h+':'+p(m):m)+':'+p(t%60)};
 let CL=[],KEEP=new Set(),dead=new Set(),repl={},ver={},RUN=false;
 const dest=()=>$('dest').value;
 async function send(file,target){try{const r=await post('/api/publish',{file,target,caption:($('f_caption')||{}).value||'',profile:$('prof').value});
@@ -724,7 +724,7 @@ function moments(){const L=sorted();$('momh').hidden=!L.length;
 function timeline(s){const g=s.signal,key=JSON.stringify([g&&g.dur,g&&g.score.length,CL.map(c=>[c.file,c.start,c.end])]);if(key==tlKey)return;tlKey=key;
  const dur=g?+g.dur:0,off=g?+g.off||0:0;$('tle').hidden=!!g;$('tlbars').innerHTML=g?g.score.map(v=>`<i style="height:${Math.round(6+v*90)}%"></i>`).join(''):'';
  $('tlc').innerHTML=g?[0,.25,.5,.75,1].map(k=>`<span>${fmt(off+dur*k)}</span>`).join(''):'<span>0:00</span>';
- $('tlm').innerHTML=g&&dur?CL.map(c=>`<button type="button" data-sel="${encodeURIComponent(c.file)}" style="left:${Math.max(0,Math.min(99,(c.start-off)/dur*100))}%;width:${Math.max(0,(c.end-c.start)/dur*100)}%" title="${fmt(c.start)}" class="${c.file==SEL?'on':''}">${esc(c.rating||'')}</button>`).join(''):''}
+ $('tlm').innerHTML=g&&dur?CL.map(c=>`<button type="button" data-sel="${encodeURIComponent(c.file)}" style="left:min(${Math.max(0,(c.start-off)/dur*100)}%,100% - 22px);width:${Math.max(0,(c.end-c.start)/dur*100)}%" title="${fmt(c.start)}" class="${c.file==SEL?'on':''}">${esc(c.rating||'')}</button>`).join(''):''}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-sel]');if(b)pick(decodeURIComponent(b.dataset.sel))});
 $('lp').addEventListener('change',()=>{if(!SEL)stPreview()});$('lp').addEventListener('click',e=>{if(!SEL&&e.target.closest('#q_layout button'))stPreview()});
 $('source').addEventListener('change',()=>{SEL='';stPreview()});
