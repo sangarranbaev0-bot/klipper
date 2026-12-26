@@ -5,7 +5,7 @@
 """
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
-import json, math, os, random, re, shutil, subprocess, sys, tempfile, threading, time
+import gc, json, math, os, random, re, shutil, subprocess, sys, tempfile, threading, time
 import numpy as np
 from . import chat, extras, safe
 
@@ -607,6 +607,21 @@ def _whisper(name):
             except Exception:
                 _models[name] = WhisperModel(name_src, device="cpu", compute_type="int8")
         return _models[name]
+
+
+def release(cfg):
+    """После нарезки отдаём память: модель речи в программе и модель ИИ в Ollama."""
+    with _mlock:
+        _models.clear()
+    gc.collect()
+    base = extras._ollama(cfg)
+    if base:
+        try:
+            import requests
+            requests.post(base + "/api/generate", timeout=3,
+                          json={"model": str(cfg.get("ollama_model") or "qwen2.5:3b"), "keep_alive": 0})
+        except Exception:
+            pass  # Ollama не запущена: выгружать нечего
 
 
 def free_name(folder, name, k):

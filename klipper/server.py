@@ -208,6 +208,7 @@ def start_job(body):
             log_line("Ошибка: " + str(e))
             hist_add({"when": time.strftime("%Y-%m-%d %H:%M"), "source": body.get("source", ""), "clips": 0, "error": safe.redact(e)})
         finally:
+            core.release(cfg)
             job["running"] = False
             if queue and not cancel.is_set():  # следующая в очереди
                 nxt = queue.pop(0)
@@ -238,6 +239,7 @@ def run_blocking(url, cfg):
         hist_add({"when": time.strftime("%Y-%m-%d %H:%M"), "source": url, "clips": 0, "error": safe.redact(e)})
         raise
     finally:
+        core.release(cfg)
         job["running"] = False
 
 

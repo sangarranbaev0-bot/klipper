@@ -686,7 +686,7 @@ const sorted=()=>CL.slice().sort($('sort').value=='time'?(a,b)=>a.start-b.start:
 const clipUrl=(f,c)=>'/clip/'+encodeURIComponent(bn(f))+(ver[c]?'?r='+ver[c]:'');
 function card(c){const n=bn(c.file),cl=c.rating>=8?'':c.rating>=5?'w':'l',rt=Math.max(0,Math.min(10,+c.rating||0)),f=encodeURIComponent(c.file),d=dest();
  const poster=c.thumb?` poster="${esc(clipUrl(c.thumb,c.file))}"`:'';
- return `<div class="clip" data-f="${f}"><div class="th"><video src="${esc(clipUrl(c.file,c.file))}"${poster} muted loop playsinline preload="metadata"></video><span class="badge ${cl}">${rt}/10${c.label?' · '+esc(c.label):''}</span></div>
+ return `<div class="clip" data-f="${f}"><div class="th"><video src="${esc(clipUrl(c.file,c.file))}"${poster} muted loop playsinline preload="${poster?'none':'metadata'}"></video><span class="badge ${cl}">${rt}/10${c.label?' · '+esc(c.label):''}</span></div>
  <div class="ti" title="${esc(c.description||'')}">${esc(c.title||n)}</div><div class="meter"><i style="width:${rt*10}%"></i></div>
  <div class="m">${fmt(c.start)}–${fmt(c.end)} · ${fmt(Math.max(0,c.end-c.start))}${c.tags&&c.tags.length?' · '+c.tags.slice(0,3).map(t=>'#'+esc(String(t).replace(/^#+/,''))).join(' '):''}</div>
  <label class="chk keep"><input type="checkbox" class="kp"${KEEP.has(c.file)?' checked':''}> Оставить</label>
