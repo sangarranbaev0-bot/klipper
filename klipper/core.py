@@ -7,7 +7,7 @@ import hashlib
 from concurrent.futures import ThreadPoolExecutor
 import json, math, os, random, re, shutil, subprocess, sys, tempfile, threading, time
 import numpy as np
-from . import chat, extras
+from . import chat, extras, safe
 
 NO_WINDOW = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
 SR = 16000  # частота для анализа звука
@@ -1010,7 +1010,12 @@ def download_note(d):
     return s
 
 
-def download(url, folder, progress=None, log=None):
+VIDEO_FMT = "bv*[height<=1080]+ba/b[height<=1080]/b"
+PART_PAD = 10  # запас вокруг момента: подгонка границ по фразам и правка клипа
+
+
+def download(url, folder, progress=None, log=None, fmt=VIDEO_FMT, name="%(id)s", part=None):
+    """part=(с, по): скачать только этот отрезок видео (ffmpeg берёт из потока нужные куски)."""
     from yt_dlp import YoutubeDL
 
     said = [0.0]
@@ -1026,10 +1031,14 @@ def download(url, folder, progress=None, log=None):
             elif d.get("fragment_count"):  # Twitch/HLS: размер заранее неизвестен
                 progress((d.get("fragment_index") or 0) / d["fragment_count"])
 
-    opts = {"format": "bv*[height<=1080]+ba/b[height<=1080]/b", "merge_output_format": "mp4",
-            "outtmpl": os.path.join(folder, "%(id)s.%(ext)s"), "ffmpeg_location": ffmpeg_exe(),
+    opts = {"format": fmt, "merge_output_format": "mp4",
+            "outtmpl": os.path.join(folder, name + ".%(ext)s"), "ffmpeg_location": ffmpeg_exe(),
             "progress_hooks": [hook], "quiet": True, "noprogress": True,
             "noplaylist": True, "max_filesize": 30 * 1024 ** 3}
+    if part:
+        from yt_dlp.utils import download_range_func
+        # точные границы: иначе кусок начинается с ближайшего ключевого кадра и время съезжает
+        opts.update(download_ranges=download_range_func(None, [part]), force_keyframes_at_cuts=True)
     with YoutubeDL(opts) as y:
         info = y.extract_info(url, download=True)
         return y.prepare_filename(info) if os.path.exists(y.prepare_filename(info)) else \
@@ -1182,17 +1191,29 @@ def run(source, out_dir, cfg, log, progress, cancel):
             raise RuntimeError("Из папки ничего не нарезалось")
         return sorted(allc, key=lambda c: -c["rating"])
     url = source
+    stream = False  # True: скачан только звук, видео берём отрезками
     if re.match(r"https?://", source):
-        log("Скачиваю видео…")
-        source = download(source, out_dir, lambda f: progress(f * 0.15), log)
+        if cfg["mode"] != "parts":  # по частям нужно всё видео
+            try:
+                log("Скачиваю только звук записи, видео потом возьму отрезками…")
+                source = download(url, out_dir, lambda f: progress(f * 0.15), log, fmt="ba", name="%(id)s.audio")
+                stream = True
+            except InterruptedError:
+                raise
+            except Exception as e:
+                log(f"Отдельного звука у этой ссылки нет ({safe.redact(e)[:120]}), скачиваю всё видео")
+        if not stream:
+            log("Скачиваю видео…")
+            source = download(url, out_dir, lambda f: progress(f * 0.15), log)
     source = os.path.abspath(source)
     if not os.path.isfile(source):
         raise FileNotFoundError("Файл не найден: " + source)
     dur = duration(source)
     cfg["start"] = max(0, int(cfg["start"]))
     end = int(cfg["end"]) if cfg["end"] and cfg["end"] < dur else 0
-    name = re.sub(r"[^\w\-]+", "_", os.path.splitext(os.path.basename(source))[0])[:32]
-    name += "_" + hashlib.md5(os.path.abspath(source).encode("utf8", "replace")).hexdigest()[:4]
+    named = re.sub(r"\.audio\.\w+$", ".mp4", source) if stream else source  # имя клипов как при полном скачивании
+    name = re.sub(r"[^\w\-]+", "_", os.path.splitext(os.path.basename(named))[0])[:32]
+    name += "_" + hashlib.md5(named.encode("utf8", "replace")).hexdigest()[:4]
     log(f"Видео {int(dur // 60)} мин. Ищу яркие моменты по звуку…")
     feats = {}
     rms = audio_energy(source, cfg["start"], end, cancel, lambda f: progress(0.15 + f * 0.25), dur, feats)
@@ -1275,11 +1296,13 @@ def run(source, out_dir, cfg, log, progress, cancel):
     workers = 2 if (os.cpu_count() or 1) >= 4 else 1
     done, jobs = [], []
 
-    def finish(m, out, warn, fut):
+    def finish(m, out, warn, off, fut):
         w2 = fut.result()
         warn = "; ".join(x_ for x_ in (warn, w2) if x_) or None
         x_ = m.pop("_x", None) or {}
         m.pop("_meta", None)
+        if off:  # в списке клипов время по всей записи; в sidecar остаётся время отрезка (для правки)
+            m.update({k: m[k] + off for k in ("start", "end", "peak") if m.get(k) is not None})
         done.append({**m, "file": out, "warn": warn, "title": "", "description": "", "tags": [], "thumb": "", "srt": "",
                      "meta": "", **x_})
         log(f"Клип {len(done)}/{want} готов" + (f" ({warn})" if warn else ""))
@@ -1293,15 +1316,30 @@ def run(source, out_dir, cfg, log, progress, cancel):
             if cancel and cancel.is_set():
                 raise InterruptedError
             words, warn = None, None
+            src, sdur, off, peak = source, dur, 0, m["peak"]
+            if stream:
+                a_, b_ = max(0, int(m["start"]) - PART_PAD), min(dur, m["end"] + PART_PAD)
+                log(f"Качаю отрезок {len(jobs) + 1} из {want} ({int(b_ - a_)} с видео)…")
+                try:
+                    part_dir = os.path.join(out_dir, "_отрезки")
+                    src = os.path.abspath(download(url, part_dir, name=f"%(id)s.{a_}", part=(a_, b_)))
+                    sdur, off = duration(src), a_
+                    m = {**m, **{k: m[k] - off for k in ("start", "end", "peak") if m.get(k) is not None}}
+                except InterruptedError:
+                    raise
+                except Exception as e:  # сайт не отдаёт отрезки: один раз качаем всё и дальше режем из него
+                    log(f"Отрезок не скачался ({safe.redact(e)[:120]}), скачиваю всё видео")
+                    source = src = os.path.abspath(download(url, out_dir, log=log))
+                    stream = False
             if model_err and (cfg["subtitles"] or cfg["mask_profanity"]):
                 warn = ("Без субтитров: " if cfg["subtitles"] else "Распознавание речи недоступно: ") + model_err
             if need_words:
                 try:
                     back = 6 if cfg["extend_start"] else 3
-                    ws, we = (max(0.0, m["start"] - back), min(dur, m["end"] + 4)) if snap else (m["start"], m["end"])
-                    raw = transcribe_clip(source, ws, we, cfg)
+                    ws, we = (max(0.0, m["start"] - back), min(sdur, m["end"] + 4)) if snap else (m["start"], m["end"])
+                    raw = transcribe_clip(src, ws, we, cfg)
                     if snap:  # слова вокруг клипа нужны, чтобы найти границы фраз
-                        a2, b2 = snap_to_phrases([(w, ws + s_, ws + e_) for w, s_, e_ in raw], m["start"], m["end"], dur, cfg)
+                        a2, b2 = snap_to_phrases([(w, ws + s_, ws + e_) for w, s_, e_ in raw], m["start"], m["end"], sdur, cfg)
                         if cfg["extend_start"]:
                             a2 = min(a2, extras.extend_start([(w, ws + s_, ws + e_) for w, s_, e_ in raw], a2))
                         m = {**m, "start": a2, "end": b2}
@@ -1312,12 +1350,12 @@ def run(source, out_dir, cfg, log, progress, cancel):
                 except Exception as e:
                     warn = f"речь не распознана: {e}"
             if cfg["skip_casino"] and words and is_casino(words):
-                log(f"Пропущен момент {int(m['peak'])} с: казино/ставки")
+                log(f"Пропущен момент {int(peak)} с: казино/ставки")
                 continue
             out = free_name(out_dir, name, len(jobs) + 1)
             m = {**m, "_meta": True}
-            jobs.append((m, out, warn, pool.submit(cut_clip, source, m, out, cfg, words)))
-            used.append(m["peak"])
+            jobs.append((m, out, warn, off, pool.submit(cut_clip, src, m, out, cfg, words)))
+            used.append(peak)
             if workers == 1:
                 finish(*jobs[-1])
         for j in jobs[len(done):]:
