@@ -66,7 +66,8 @@ def _download(url, dest, cb):
 def _verify_win(path):
     """Подпись Windows должна быть действительной и от Ollama; иначе файл не запускаем."""
     ps = f"$s=Get-AuthenticodeSignature -LiteralPath '{str(path).replace(chr(39), chr(39) * 2)}'; if($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -match 'Ollama'){{'OK'}}"
-    out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=120).stdout
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=120,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
     if "OK" not in out:
         raise RuntimeError("У скачанного установщика Ollama нет действительной подписи Ollama, установка отменена")
 

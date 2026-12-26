@@ -65,3 +65,14 @@ def test_future_youtube_goes_up_at_once_with_publish_time(tmp_path, monkeypatch)
     st = watcher.load()
     assert len(sent) == 1 and st["plan"] == []
     assert st["trash"]["a.mp4"] == dt.datetime.fromisoformat(when).timestamp()
+
+
+def test_profile_autopilot_upload_keeps_schedule(monkeypatch):
+    """Автопилот по связке: в плане нет своего «кто увидит», время выхода всё равно должно уйти в YouTube."""
+    seen = []
+    monkeypatch.setattr(publish, "yt_ok", lambda n: True)
+    monkeypatch.setattr(publish, "google_client_path", lambda x: "s.json")
+    monkeypatch.setattr(publish, "yt_upload", lambda *a: seen.append(a) or "VID")
+    cfg = {"profiles": [{"id": "p", "yt_privacy": "public"}]}
+    publish.publish_one(cfg, {"file": "a.mp4", "target": "youtube", "profile": "p", "when": "2999-01-01T12:00:00"})
+    assert seen[0][-1].startswith("2999-01-01T") and seen[0][-1].endswith("Z")

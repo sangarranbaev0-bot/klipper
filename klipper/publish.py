@@ -247,6 +247,7 @@ def ahead(cfg, item):
 def publish_one(cfg, item):
     """item: {file, caption, target, profile?}. С профилем берутся только его ключи и каналы, общие настройки не подмешиваются."""
     name = ""
+    later = ahead(cfg, item)  # до подмены cfg профилем: ahead ищет профиль в общих настройках
     if item.get("profile"):
         cfg = find_profile(cfg, item["profile"])
         name = cfg["id"]
@@ -264,7 +265,7 @@ def publish_one(cfg, item):
         desc = item.get("desc") or cfg.get("yt_desc", "")
         tags = list(dict.fromkeys(tags + re.findall(r"#(\w+)", desc)))[:15]
         at = ""
-        if ahead(cfg, item):
+        if later:
             at = dt.datetime.fromisoformat(item["when"]).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         return yt_upload(cfg.get("yt_secrets", ""), item["file"], item.get("caption") or cfg.get("yt_title") or "Клип",
                          desc, tags, item.get("privacy") or cfg.get("yt_privacy", "private"), name, at)

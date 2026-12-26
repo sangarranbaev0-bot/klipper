@@ -28,6 +28,16 @@ def post_text(c, extra=""):
     return "\n\n".join(x for x in (c.get("description") or c.get("title") or "", extra, tags) if x)
 
 
+def interrupted():
+    """При запуске: загрузку, оборванную закрытием программы, не повторяем сами, чтобы не задвоить ролик."""
+    with PLAN_LOCK:
+        st = load()
+        for p in st["plan"]:
+            if p.pop("sending", None) and not p["done"]:
+                p.update(done=True, error="Загрузка прервалась. Проверь, появился ли ролик на канале, и запланируй заново")
+        save(st)
+
+
 def made_add(clips):
     """Запоминает нарезанные клипы: вкладка «Публикация» показывает их и после перезапуска."""
     keys = ("file", "title", "description", "rating", "start", "end", "tags", "thumb", "srt", "meta")
@@ -111,10 +121,20 @@ def cleanup(cfg, roots, now=None):
 
 
 def load():
-    try:
-        st = json.loads(STATE.read_text("utf8"))
-    except Exception:
-        st = {"seen": {}, "live": {}, "plan": []}
+    st = {"seen": {}, "live": {}, "plan": []}
+    for i in range(20):
+        try:
+            st = json.loads(STATE.read_text("utf8"))
+        except FileNotFoundError:
+            pass
+        except OSError:  # Windows: файл на миг занят заменой. Пустой план вместо него стёр бы всё
+            if i == 19:
+                raise
+            time.sleep(0.05)
+            continue
+        except ValueError:
+            os.replace(STATE, str(STATE) + ".bad")  # испорченный файл не затираем молча
+        break
     for p in st.setdefault("plan", []):
         p.setdefault("id", uuid.uuid4().hex[:10])  # стабильный номер: индекс в списке меняется, когда список правят
     return st
@@ -214,7 +234,7 @@ def watch_list(cfg):
     return list(dict.fromkeys(own + prof))
 
 
-def poll(channels, st, delay=300, now=time.time, live=is_live, lst=latest):
+def poll(channels, st, delay=300, now=time.time, live=is_live, lst=latest, log=None):
     """Один обход. Возвращает [(канал, url_записи)] что пора резать."""
     todo = []
     def one(ch):
@@ -232,8 +252,9 @@ def poll(channels, st, delay=300, now=time.time, live=is_live, lst=latest):
                 st["live"][ch] = {"t": now(), "on": False}   # эфир закончился, ждём delay
                 return
             if was and not was.get("on") and not was.get("done") and now() - was["t"] >= delay:
-                was["done"] = True
-                for vid, u, _ in lst(url, "videos?filter=archives&sort=time")[:1]:
+                last = lst(url, "videos?filter=archives&sort=time")[:1]
+                was["done"] = True  # только после ответа: иначе сбой сети терял запись навсегда
+                for vid, u, _ in last:
                     if vid not in seen:
                         todo.append((ch, u or f"https://www.twitch.tv/videos/{vid}", vid))
             elif first:
@@ -249,8 +270,9 @@ def poll(channels, st, delay=300, now=time.time, live=is_live, lst=latest):
     for ch in channels:
         try:
             one(ch)
-        except Exception:  # сбой одного канала не должен останавливать остальные
-            continue
+        except Exception as e:  # сбой одного канала не должен останавливать остальные
+            if log:
+                log(f"Автонарезка: {ch}: {redact(e)}")
     return todo
 
 
@@ -274,7 +296,7 @@ class Watcher(threading.Thread):
         with PLAN_LOCK:
             st = load()
         found = []
-        for ch, url, vid in poll(watch_list(cfg), st):
+        for ch, url, vid in poll(watch_list(cfg), st, log=self.log):
             self.log(f"Автонарезка: новая запись {ch}")
             try:
                 clips = self.run_job(url, publish.with_ad(cfg, ch, presets=self.presets()))  # блокирует, пока режет; баннер связки уже в настройках
@@ -315,6 +337,7 @@ class Watcher(threading.Thread):
             if not targets or not send:
                 continue
             taken = {q["when"] for q in st["plan"] if q.get("profile") == p["id"]}
+            taken |= {w for pid, w in st.get("booked", []) if pid == p["id"]}  # уже отданные YouTube
             times = p.get("publish_times") or []
             slots = publish.plan_slots(len(send), times, taken) if times else [dt.datetime.now().isoformat()] * len(send)
             for c, when in zip(send, slots):  # лучшие клипы первыми, в ближайшие слоты
@@ -339,6 +362,13 @@ class Watcher(threading.Thread):
             now = dt.datetime.now().isoformat()
             due = [dict(p) for p in load()["plan"] if not p["done"] and (p["when"] <= now or publish.ahead(cfg, p))]
         for p in due:
+            with PLAN_LOCK:  # пока грузили предыдущий, этот могли убрать или перенести
+                st = load()
+                q = next((q for q in st["plan"] if q["id"] == p["id"] and not q["done"]), None)
+                if not q or q["when"] != p["when"]:
+                    continue
+                q["sending"] = True
+                save(st)
             err = vid = None
             later = publish.ahead(cfg, p)  # уйдёт на YouTube заранее, с временем выхода
             try:
@@ -356,9 +386,12 @@ class Watcher(threading.Thread):
                     # срок до удаления клипа считается от выхода ролика, а не от загрузки
                     st.setdefault("trash", {})[p["file"]] = dt.datetime.fromisoformat(p["when"]).timestamp() if later else time.time()
                 if later and not err:  # дальше ролик ведёт YouTube, в программе его не держим
+                    now = dt.datetime.now().isoformat()
+                    st["booked"] = [b for b in st.get("booked", []) if b[1] > now] + [[p.get("profile"), p["when"]]]
                     st["plan"] = [q for q in st["plan"] if q["id"] != p["id"]]
                 for q in st["plan"]:
                     if q["id"] == p["id"]:
+                        q.pop("sending", None)
                         q["done"] = True
                         if err:
                             q["error"] = err

@@ -17,7 +17,7 @@ h1{font-size:24px;margin:0 0 var(--s2)}h2{font-size:22px;margin:0 0 var(--s2)}h3
 #nav b:hover{color:var(--tx)}#nav b.on{color:var(--tx);background:#6D7CFF22;border-color:var(--ac)}
 #gear{width:44px;padding:0;font-size:20px;background:transparent;color:var(--mut);border:1px solid var(--line);margin:0}
 main{padding:var(--s5)}
-.view{display:none;margin:0 auto;max-width:720px}.view.on{display:block}#v_manual{max-width:1100px}.nz{display:grid;grid-template-columns:300px minmax(0,1fr);gap:var(--s5);align-items:start}#lp{margin:0;position:sticky;top:var(--s3)}#lp h4{margin:var(--s4) 0 var(--s2);font-size:13px;color:var(--mut,#9aa0b4);text-transform:uppercase;letter-spacing:.04em}#lp label{margin-top:var(--s2)}.seg{display:grid;grid-template-columns:1fr 1fr;gap:6px}.seg button{margin:0;min-height:40px;font-size:13px;background:var(--bg);color:var(--tx);border:2px solid var(--line)}.seg button.on{border-color:var(--ac)}.fs{display:grid;grid-template-columns:1fr 44px;align-items:center;gap:var(--s2);margin:0}.fs span{text-align:right;font-variant-numeric:tabular-nums;font-size:13px}.fs label{grid-column:1/-1;margin:var(--s2) 0 0}.r2{display:grid;grid-template-columns:1fr 1fr;gap:var(--s2)}.r2 input{padding-left:8px;padding-right:4px}#lp .r2 .r2{grid-template-columns:1fr 1fr}#sq{max-width:240px;margin:0}.hl2{outline:2px solid var(--ac);border-radius:6px}@media(max-width:860px){.nz{grid-template-columns:1fr}#lp{position:static}}#v_clips{max-width:1100px}
+.view{display:none;margin:0 auto;max-width:720px}.view.on{display:block}#v_manual{max-width:1100px}.nz{display:grid;grid-template-columns:300px minmax(0,1fr);gap:var(--s5);align-items:start}#lp{margin:0;position:sticky;top:var(--s3)}#lp h4{margin:var(--s4) 0 var(--s2);font-size:13px;color:var(--mut,#9aa0b4);text-transform:uppercase;letter-spacing:.04em}#lp label{margin-top:var(--s2)}.seg{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px}.seg button{margin:0;padding-left:4px;padding-right:4px;min-height:40px;font-size:13px;background:var(--bg);color:var(--tx);border:2px solid var(--line)}.seg button.on{border-color:var(--ac)}.fs{display:grid;grid-template-columns:1fr 44px;align-items:center;gap:var(--s2);margin:0}.fs span{text-align:right;font-variant-numeric:tabular-nums;font-size:13px}.fs label{grid-column:1/-1;margin:var(--s2) 0 0}.r2{display:grid;grid-template-columns:1fr 1fr;gap:var(--s2)}.r2 input{padding-left:8px;padding-right:4px}#lp .r2 .r2{grid-template-columns:1fr 1fr}#sq{max-width:240px;margin:0}.hl2{outline:2px solid var(--ac);border-radius:6px}@media(max-width:860px){.nz{grid-template-columns:1fr}#lp{position:static}}#v_clips{max-width:1100px}
 .sub{color:var(--mut);margin:0 0 var(--s5)}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r2);padding:var(--s5);margin-bottom:var(--s4)}
 label{display:block;color:var(--mut);font-size:13px;margin:var(--s4) 0 var(--s1)}
@@ -139,7 +139,7 @@ dialog::backdrop{background:#000a}
 #ed .rg{display:grid;grid-template-columns:90px 1fr 90px;gap:var(--s2);align-items:center;margin-top:var(--s2)}#ed .rg input[type=range]{padding:0}
 #ed_w{display:flex;flex-wrap:wrap;gap:6px;margin-top:var(--s2);max-height:200px;overflow:auto}#ed_w input{width:auto;min-width:50px;field-sizing:content;padding:4px 8px}
 .spin{display:none;margin-left:var(--s2);color:var(--mut)}.spin.on{display:inline}
-#toasts{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);display:flex;flex-direction:column;gap:var(--s2);z-index:60;pointer-events:none;align-items:center}
+#toasts:not(:popover-open):empty{display:none}#toasts{margin:0;border:0;padding:0;background:none;color:inherit;overflow:visible;inset:auto;position:fixed;left:50%;bottom:20px;transform:translateX(-50%);display:flex;flex-direction:column;gap:var(--s2);z-index:60;pointer-events:none;align-items:center}
 .toast{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--ok);border-radius:var(--r1);padding:10px 16px;box-shadow:0 6px 24px #0008;animation:tin .2s ease-out}
 .toast.err{border-left-color:var(--err)}.toast.info{border-left-color:var(--ac)}
 @keyframes tin{from{opacity:0;transform:translateY(8px)}}
@@ -310,7 +310,7 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
  <details class="more" open><summary>План публикаций</summary><div id="plan" class="plan"></div></details>
 </section>
 </main>
-<div id="toasts" aria-live="polite"></div>
+<div id="toasts" popover="manual" aria-live="polite"></div>
 <dialog id="set" aria-label="Настройки"><div class="sh"><h3>Все настройки</h3><input id="sq" type="search" placeholder="Найти настройку…" aria-label="Найти настройку" autocomplete="off"><button class="sec" id="setx">К клипам</button></div>
  <nav id="snav" aria-label="Разделы настроек"></nav><div id="panes"></div>
  <aside id="pv"><div class="hint" style="margin:0 0 6px">Так будет выглядеть клип <span id="pvs"></span></div><img id="pvi" alt="Предпросмотр кадра" style="width:100%;aspect-ratio:9/16;object-fit:contain;background:#000;border-radius:var(--r2);border:1px solid var(--line)"></aside></dialog>
@@ -398,7 +398,7 @@ const _m=document.querySelector('meta[name=klipper-token]'),TOKEN=(_m&&!/^_+TOKE
 const H=(h)=>TOKEN?{...h,'X-Klipper-Token':TOKEN}:{...h};
 const api=(u,o={})=>fetch(u,{...o,headers:H(o.headers||{})});
 async function post(u,b){return (await api(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})})).json()}
-function toast(m,t){const d=document.createElement('div');d.className='toast '+(t||'ok');d.setAttribute('role','status');d.textContent=m;$('toasts').appendChild(d);setTimeout(()=>d.remove(),2500)}
+function toast(m,t){const d=document.createElement('div');d.className='toast '+(t||'ok');d.setAttribute('role','status');d.textContent=m;const T=$('toasts');T.appendChild(d);if(T.showPopover){if(T.matches(':popover-open'))T.hidePopover();T.showPopover()}setTimeout(()=>d.remove(),2500)}
 const fail=m=>toast(m,'err');
 const FIND=[['find_shots','Выстрелы',1],['find_laugh','Смех',1],['chat_weight','Чат',10],['find_scream','Крики',1],['find_hit','Удары',1],['find_loud','Громкость',1],['find_wow','Восклицания',1]];
 const findHtml=()=>`<div class="fs">${FIND.map(f=>`<label>${f[1]}</label><input class="q" data-k="${f[0]}" data-m="${f[2]}" type="range" min="0" max="10" step="1" aria-label="${f[1]}"><span>0</span>`).join('')}</div><div class="hint">Крики и удары ищутся по звуку, восклицания («ого», «вау», «жесть») по словам. Ползунок 0 выключает.</div>`;
@@ -551,10 +551,11 @@ $('wz_go').onclick=async()=>{const p=wizDraft();if(!p)return;
  watching=true;wizPid=null;wizOpen=false;$('wz_src').value='';$('wz_h1').textContent='';toast('Автопилот включён');apRender(window._s||{plan:[],running:false,log:[],progress:0,clips:[]},true)};
 let wizOpen=false;
 $('addlink').onclick=()=>{wizOpen=true;apRender(window._s,true);$('wz_src').focus()};
-$('wz_x').onclick=()=>{wizOpen=false;wizPid=null;$('wz_src').value='';$('wz_h1').textContent='';apRender(window._s,true)};
+$('wz_x').onclick=async()=>{const i=PL().findIndex(p=>p.id==wizPid);wizOpen=false;wizPid=null;if(i>=0){PL().splice(i,1);await saveAll()}$('wz_src').value='';$('wz_h1').textContent='';apRender(window._s,true)};
 $('apsw').onclick=async()=>{const on=!watching;
  if(on&&!PL().some(p=>p.id!=wizPid)&&!(last.channels||[]).length){fail('Сначала добавь канал стримера');$('wz_src').focus();return}
  watching=on;apRender(window._s,true);const r=await post('/api/watch',{on,settings:read()});if(r&&r.error)fail(r.error)};
+const clipsW=n=>n+' '+(n%10==1&&n%100!=11?'клип':n%10>=2&&n%10<=4&&(n%100<10||n%100>=20)?'клипа':'клипов');
 const plural=(n,a)=>n%10==1&&n%100!=11?a[0]:a[1];
 function srcCount(){const S=new Set();PL().filter(p=>p.id!=wizPid).forEach(p=>(p.sources||[]).forEach(x=>S.add(x)));(last.channels||[]).forEach(x=>S.add(x));return S.size}
 function apStatus(s){if(s&&s.running)return 'Сейчас: '+stageText(s);
@@ -634,7 +635,7 @@ function apRender(s,force){s=s||window._s||{plan:[]};const L=PL().filter(p=>p.id
  $('wiz').style.display=showW?'':'none';$('wz_x').style.display=L.length?'':'none';$('addlink').style.display=L.length&&!showW?'':'none';
  $('wz_go').textContent=watching?'Добавить связку':'Включить автопилот';
  if(!L.some(p=>p.id==selLink))selLink=(L[0]||{}).id||'';
- const k=JSON.stringify([L,(s.plan||[]).filter(p=>p.profile),Y,watching,wizPid,wizOpen,selLink,!!s.running,s.link||'']);if(!force&&(k==apKey||document.querySelector('#links .mn[open]')))return;apKey=k;
+ const k=JSON.stringify([L,(s.plan||[]).filter(p=>p.profile),Y,watching,wizPid,wizOpen,selLink,!!s.running,s.link||'']);if(!force&&(k==apKey||document.querySelector('#links .mn[open],#links input:focus,#links select:focus')))return;apKey=k;
  $('ltabs').innerHTML=showW?'':L.map(p=>`<b class="chip${p.id==selLink?' on':''}" role="tab" aria-selected="${p.id==selLink}" tabindex="0" data-id="${esc(p.id)}">${esc(p.name||'Стример')}</b>`).join('');
  const cur=L.find(p=>p.id==selLink);$('links').innerHTML=cur&&!showW?linkHtml(cur,s):'';if(cur&&!showW){loadLinkClips(cur.id);loadStats(cur.id)}
  $('wz_ytst').innerHTML='';
@@ -649,7 +650,8 @@ $('ltabs').addEventListener('click',e=>{const t=e.target.closest('.chip');if(t){
 $('ltabs').addEventListener('keydown',e=>{if(e.key=='Enter'||e.key==' '){const t=e.target.closest('.chip');if(t){e.preventDefault();t.click()}}});
 $('links').addEventListener('change',async e=>{if(e.target.classList.contains('lps')){const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id);if(!p)return;p.preset=e.target.value;await saveAll();toast('Пресет связки сохранён','info');return}
  if(e.target.classList.contains('sch')){const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id);if(!p)return;
-  if(e.target.dataset.k=='times')p.publish_times=e.target.value.split(/[,; ]+/).map(x=>x.trim()).filter(x=>/^([01]?\d|2[0-3]):[0-5]\d$/.test(x)).map(x=>x.padStart(5,'0'));else p.max_clips=Math.max(0,Math.min(50,+e.target.value||0));
+  if(e.target.dataset.k=='times'){const T=e.target.value.split(/[,; ]+/).map(x=>x.trim()).filter(Boolean);
+    if(!T.every(x=>/^([01]?\d|2[0-3]):[0-5]\d$/.test(x))){fail('Время пиши так: 12:00, 18:00');return}p.publish_times=T.map(x=>x.padStart(5,'0'))}else p.max_clips=Math.max(0,Math.min(50,+e.target.value||0));
   await saveAll();toast('Расписание сохранено','info');apRender(window._s,true);return}
  if(e.target.id=='stdays'){ls('klipper-stdays',e.target.value);loadStats(e.target.closest('.link-c').dataset.id);return}
  if(e.target.classList.contains('adk')){const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id),a=p&&(p.ads||[])[+e.target.closest('.adi').dataset.i];
@@ -698,13 +700,14 @@ async function planDlg(L,target){
  const one=L.length==1?L[0]:null,yt=target=='youtube',pv='public';
  mini(one?'Когда опубликовать':'Расписание для '+L.length+' клипов',
   `<label>${one?'Дата и время':'Первый выйдет'}<input type="datetime-local" id="pl_when" value="${localDt(new Date(Date.now()+36e5))}"></label>`+
+  (PL().length?`<label>Канал<select id="pl_prof">${PL().map(p=>`<option value="${esc(p.id)}"${p.id==$('prof').value?' selected':''}>${esc(p.name||'Без названия')}</option>`).join('')}</select></label>`:'')+
   (one?`<button type="button" class="sec sm" id="pl_ai">✨ Придумать заново</button><label>Название<input id="pl_title" maxlength="100" value="${esc(one.title||'')}"></label><label>Описание и хештеги<textarea id="pl_desc" rows="4">${esc(postText(one))}</textarea></label>`
       :`<label>Следующие через, часов<input type="number" id="pl_step" min="0" step="0.5" value="4"></label><p>Название, описание и хештеги возьмутся из каждого клипа.</p>`)+
   (yt?`<label>Кто увидит<select id="pl_pv">${[['public','Все'],['unlisted','По ссылке'],['private','Только я']].map(([v,t])=>`<option value="${v}"${v==pv?' selected':''}>${t}</option>`).join('')}</select></label>`:'')+
   `<p>${yt?'Открытый ролик («Все») сразу загрузится на YouTube и сам выйдет в это время, из программы он пропадёт. Менять время потом нужно в студии YouTube. Остальные ждут в Клиппере, он должен быть открыт.':'В назначенное время Клиппер должен быть открыт. Если закрыт, клип выйдет при следующем запуске.'}</p>`,
   'Запланировать',async()=>{const t0=$('pl_when').value?new Date($('pl_when').value):new Date(),step=one?0:Math.max(0,+$('pl_step').value||0);
    const items=L.map((c,i)=>({file:c.file,when:localDt(new Date(+t0+i*step*36e5)),title:one?$('pl_title').value:c.title||'',desc:one?$('pl_desc').value:postText(c),privacy:yt?$('pl_pv').value:''}));
-   try{const r=await post('/api/plan/add',{items,target,profile:$('prof').value});if(r.error){fail(r.error);return}toast('Запланировано: '+r.added);loadReady()}catch(e){fail('Не удалось запланировать')}});
+   try{const r=await post('/api/plan/add',{items,target,profile:$('pl_prof')?$('pl_prof').value:''});if(r.error){fail(r.error);return}toast('Запланировано: '+r.added);loadReady()}catch(e){fail('Не удалось запланировать')}});
  if(one)$('pl_ai').onclick=async()=>{const b=$('pl_ai');b.disabled=true;b.textContent='ИИ думает…';
   try{const r=await post('/api/aimeta',{file:one.file});if(r.error)fail(r.error);else{Object.assign(one,r);$('pl_title').value=r.title;$('pl_desc').value=postText(one);if(!r.ai)fail(NOAI)}}catch(e){fail('ИИ не ответил')}
   b.disabled=false;b.textContent='✨ Придумать заново'}}
@@ -805,7 +808,8 @@ document.addEventListener('click',async e=>{const b=e.target.closest('.fqb');if(
  if(!src){fail('Укажи источник');return}if(!q){fail('Введи фразу');return}b.disabled=true;
  try{const r=await post('/api/search',{source:src,query:q,settings:read()});if(r.error){fail(r.error);return}FQ=q;const M=r.matches||[];
   $('sres').innerHTML=M.length?`<b>Найдено мест: ${M.length}</b>`+M.slice(0,30).map(m=>`<div>${fmt(m.start)}–${fmt(m.end)} · <b>${esc(m.text)}</b></div>`).join('')+'<button class="sm" id="cutq" style="margin-top:8px">Резать эти места</button>':'<div>Ничего не найдено</div>';
-  if(M.length)$('cutq').onclick=()=>{setField('words',FQ);setField('phrase_only',true);$('go').click()}}
+  if(M.length)$('cutq').onclick=async()=>{const old=read();setField('words',FQ);setField('phrase_only',true);await $('go').onclick();
+   setField('words',old.words||'');setField('phrase_only',!!old.phrase_only);await saveAll()}}  // разовый запуск: настройки возвращаем
  catch(x){fail('Поиск не удался')}finally{b.disabled=false}});
 document.addEventListener('keydown',e=>{if(e.key=='Enter'&&e.target.classList.contains('fq'))e.target.parentElement.querySelector('.fqb').click()});
 
@@ -817,7 +821,7 @@ function updUi(u){const b=$('updb');if(!b||!u)return;const i=u.info;b.title='';
  else if(i&&i.new){b.disabled=false;b.classList.remove('sec');b.textContent='Обновить до '+i.latest}
  else{b.disabled=false;b.classList.add('sec');b.textContent='Обновить'}}
 let wasRun=false,lastErr='',profKey='';
-async function tick(){try{const s=await (await api('/api/state')).json();window._s=s;updUi(s.update);
+async function tick(){try{const s=await (await api('/api/state')).json();window._s=s;updUi(s.update);if(s.aux)s.running=false;
  pr=s.presets;watching=!!s.watching;G=s.google||{ready:true,bundled:false};Y=s.yt||{};
  if(!inited){mk();fill(s.settings);bind();inited=true;qSync()}
  else if(!saving)last.profiles=(s.settings.profiles||[]).map(p=>wizPid&&p.id==wizPid?{...p,...(PL().find(x=>x.id==wizPid)||{}),yt_ok:p.yt_ok,yt_channel:p.yt_channel}:p);
@@ -828,18 +832,19 @@ async function tick(){try{const s=await (await api('/api/state')).json();window.
  $('go').disabled=s.running;$('stop').style.display=s.running?'block':'none';
  $('prog').style.display=(s.running||s.error)?'':'none';
  $('pb').style.width=(s.progress*100)+'%';$('log').textContent=s.log.join('\n');$('log').scrollTop=1e9;
- $('status').textContent=s.running?stageText(s):s.error?'Ошибка':s.clips.length?'Готово: '+s.clips.length+' клипов':'Готов к работе';
+ $('status').textContent=s.running?stageText(s):s.error?'Ошибка':s.clips.length?'Готово: '+clipsW(s.clips.length):'Готов к работе';
  window._s=s;timeline(s);$('err').textContent=s.error||'';
  if(s.error&&s.error!==lastErr)fail(s.error);lastErr=s.error||'';
- if(wasRun&&!s.running&&!s.error){toast(s.clips.length?'Готово: '+s.clips.length+' клипов':'Нарезка завершена');done();}
+ if(wasRun&&!s.running&&!s.error){toast(s.clips.length?'Готово: '+clipsW(s.clips.length):'Нарезка завершена');done();}
  wasRun=s.running;
  const key=JSON.stringify([s.running,s.clips.map(c=>[c.file,c.start,c.end,c.title,c.rating,c.thumb])]);
  if(!s.running&&shown!=key){shown=key;CL=s.clips.map(c=>repl[c.file]||c).filter(c=>!dead.has(c.file));drawClips()}
- const pl=(s.plan||[]).map((p,i)=>`<div>${esc(String(p.when).replace('T',' ').slice(0,16))} · ${esc(p.target)} · ${esc(String(p.file).split(/[\\/]/).pop())} ${p.error?'⚠ '+esc(p.error):p.done?'✓':''}
-  ${p.done?'':`<button class="sm sec" data-o="up" data-i="${esc(p.id)}">↑</button><button class="sm sec" data-o="down" data-i="${esc(p.id)}">↓</button><button class="sm" data-o="now" data-i="${esc(p.id)}">Сейчас</button>`}<button class="sm sec" data-o="remove" data-i="${esc(p.id)}">✕</button></div>`).join('');
+ const pl=(s.plan||[]).map(p=>`<div>${esc(String(p.when).replace('T',' ').slice(0,16))} · ${p.target=='youtube'?'YouTube':'Telegram'} · ${esc(p.caption||bn(p.file))} ${p.error?'⚠ '+esc(p.error):p.done?'✓':p.sending?'загружается…':''}
+  ${p.sending?'':(p.done?'':`<button class="sm sec" data-o="up" data-i="${esc(p.id)}">↑</button><button class="sm sec" data-o="down" data-i="${esc(p.id)}">↓</button><button class="sm" data-o="now" data-i="${esc(p.id)}">Сейчас</button>`)+`<button class="sm sec" data-o="remove" data-i="${esc(p.id)}">✕</button>`}</div>`).join('');
  const pk=JSON.stringify(s.plan)+s.queue;if(pk!==window._pk){window._pk=pk;if(view=='pub')loadReady();$('plan').innerHTML=(pl||'Пока пусто')+((s.plan||[]).some(p=>p.done)?'<button class="sm sec" id="pcd">Убрать выложенные</button>':'')+(s.queue?`<div>В очереди нарезки: ${s.queue}</div>`:'');
-  $('plan').querySelectorAll('button[data-o]').forEach(b=>b.onclick=()=>post('/api/plan/'+b.dataset.o,{id:b.dataset.i}));if($('pcd'))$('pcd').onclick=()=>post('/api/plan/clear_done',{})}
- $('hist').innerHTML=(s.history||[]).slice(0,15).map(h=>`<div>${esc(h.when)} · ${esc(String(h.source).slice(0,40))} · ${h.error?'⚠ '+esc(h.error):esc(h.clips)+' клипов'}</div>`).join('')||'Пока пусто';
+  $('plan').querySelectorAll('button[data-o]').forEach(b=>b.onclick=()=>{const o=b.dataset.o,go=async()=>{const r=await post('/api/plan/'+o,{id:b.dataset.i});if(r&&r.error)fail(r.error)};
+   if(o=='now')mini('Выложить сейчас?','<p>Клип уйдёт сразу, не дожидаясь своего времени.</p>','Выложить',go);else if(o=='remove')mini('Убрать из плана?','<p>Клип не выйдет в это время.</p>','Убрать',go);else go()});if($('pcd'))$('pcd').onclick=()=>post('/api/plan/clear_done',{})}
+ $('hist').innerHTML=(s.history||[]).slice(0,15).map(h=>`<div>${esc(h.when)} · ${esc(String(h.source).slice(0,40))} · ${h.error?'⚠ '+esc(h.error):esc(clipsW(h.clips))}</div>`).join('')||'Пока пусто';
 }catch(e){}setTimeout(tick,1500)}
 // --- «Нарезка»: простые поля, выбор файла, этапы, модель ---
 $('q_find').innerHTML=findHtml();

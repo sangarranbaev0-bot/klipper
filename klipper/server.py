@@ -160,11 +160,11 @@ def exclusive(fn):
     with lock:
         if job["running"]:
             raise RuntimeError("Идёт нарезка, дождись конца")
-        job["running"] = True
+        job.update(running=True, aux=True)  # aux: поиск или правка, а не нарезка
     try:
         return fn()
     finally:
-        job["running"] = False
+        job.update(running=False, aux=False)
 
 
 def rerender_clip(body):
@@ -237,13 +237,17 @@ def start_job(body):
         finally:
             core.release(cfg)
             job["running"] = False
-            if queue and not cancel.is_set():  # следующая в очереди
-                nxt = queue.pop(0)
-                if "error" in start_job(nxt):  # слот успела занять автонарезка: возвращаем задачу в начало очереди
-                    queue.insert(0, nxt)
+            next_queued()
 
     threading.Thread(target=work, daemon=True).start()
     return {"ok": True}
+
+
+def next_queued():
+    if queue and not cancel.is_set():  # следующая в очереди
+        nxt = queue.pop(0)
+        if "error" in start_job(nxt):  # слот успела занять автонарезка: возвращаем задачу в начало очереди
+            queue.insert(0, nxt)
 
 
 def run_blocking(url, cfg):
@@ -269,10 +273,13 @@ def run_blocking(url, cfg):
     finally:
         core.release(cfg)
         job["running"] = False
+        next_queued()
 
 
 def set_watch(on):
     w = watch["w"]
+    if on and w and w.is_alive():
+        return  # уже следит; второй порезал бы ту же запись ещё раз, настройки первый читает сам
     if w:
         w.stop.set()
         watch["w"] = None
@@ -385,6 +392,9 @@ def install_update():
         return  # уже качается
     if job.get("running"):
         UPD.update(state="error", err="Идёт нарезка: дождись конца и повтори, иначе она оборвётся")
+        return
+    if watcher.PUB_LOCK.locked():
+        UPD.update(state="error", err="Идёт загрузка ролика: дождись конца и повтори")
         return
     import requests, tempfile
     info = UPD["info"]
@@ -699,7 +709,9 @@ class H(BaseHTTPRequestHandler):
                     if body.get("profile"):
                         item["profile"] = str(body["profile"])
                     new.append(item)
-                again = {(p["file"], p["target"]) for p in new}  # новое время заменяет старое, а не добавляет второй выход
+                again = {(p["file"], p["target"]) for p in new}
+                if any(p.get("sending") and (p["file"], p["target"]) in again for p in st["plan"]):
+                    return self.send_json({"error": "Этот клип уже загружается: дождись конца"})  # новое время заменяет старое, а не добавляет второй выход
                 st["plan"] = [p for p in st["plan"] if p["done"] or (p["file"], p["target"]) not in again] + new
                 watcher.save(st)
             threading.Thread(target=publish_tick, daemon=True).start()  # то, что «сейчас», уходит сразу
@@ -711,7 +723,9 @@ class H(BaseHTTPRequestHandler):
                 plan = st["plan"]
                 idx = next((k for k, p in enumerate(plan) if p["id"] == body.get("id")), -1)
                 if op == "clear_done":
-                    st["plan"] = [p for p in plan if not p["done"]]
+                    st["plan"] = [p for p in plan if not p["done"] or p.get("error")]
+                elif idx >= 0 and plan[idx].get("sending"):
+                    return self.send_json({"error": "Клип уже загружается: дождись конца"})
                 elif idx >= 0:
                     if op == "remove":
                         plan.pop(idx)
@@ -720,7 +734,7 @@ class H(BaseHTTPRequestHandler):
                         now = True
                     elif op in ("up", "down") and not plan[idx]["done"]:  # меняем местами с соседом, который ещё ждёт
                         j = idx - 1 if op == "up" else idx + 1
-                        if 0 <= j < len(plan) and not plan[j]["done"]:
+                        if 0 <= j < len(plan) and not plan[j]["done"] and not plan[j].get("sending"):
                             plan[idx]["when"], plan[j]["when"] = plan[j]["when"], plan[idx]["when"]
                             plan[idx], plan[j] = plan[j], plan[idx]
                 watcher.save(st)
@@ -896,6 +910,10 @@ def publish_tick():
 
 
 def scheduler(every=60):
+    try:
+        watcher.interrupted()
+    except Exception as e:
+        log_line("Расписание: " + safe.redact(e))
     while True:
         try:
             publish_tick()

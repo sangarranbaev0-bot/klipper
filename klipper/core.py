@@ -1025,7 +1025,7 @@ def sample_video():
     if not os.path.isfile(p):
         subprocess.run([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
                         "testsrc2=s=1920x1080:r=25:d=8", "-f", "lavfi", "-i", "sine=f=300:d=8", "-shortest",
-                        "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", p], check=True)
+                        "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", p], check=True, **NO_WINDOW)
     return p
 
 
@@ -1042,7 +1042,7 @@ def preview(src, cfg, out_jpg):
         cut_clip(src, m, tmp, {**cfg, "ad_file": ""}, SAMPLE_WORDS if cfg["subtitles"] else None)
         at = max(0.0, min(0.9, duration(tmp) - 0.2))  # у очень короткого видео кадр берём раньше
         subprocess.run([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-ss", str(at), "-i", tmp,
-                        "-frames:v", "1", "-q:v", "4", out_jpg], check=True)
+                        "-frames:v", "1", "-q:v", "4", out_jpg], check=True, **NO_WINDOW)
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
@@ -1070,7 +1070,7 @@ WHO = {}  # скачанный файл → ник автора, для хешт
 PART_PAD = 10  # запас вокруг момента: подгонка границ по фразам и правка клипа
 
 
-def download(url, folder, progress=None, log=None, fmt=VIDEO_FMT, name="%(id)s", part=None):
+def download(url, folder, progress=None, log=None, fmt=VIDEO_FMT, name="%(id)s", part=None, cancel=None):
     """part=(с, по): скачать только этот отрезок видео (ffmpeg берёт из потока нужные куски)."""
     from yt_dlp import YoutubeDL
     from yt_dlp.postprocessor.ffmpeg import FFmpegPostProcessor
@@ -1080,6 +1080,8 @@ def download(url, folder, progress=None, log=None, fmt=VIDEO_FMT, name="%(id)s",
     said = [0.0]
 
     def hook(d):
+        if cancel and cancel.is_set():
+            raise InterruptedError
         if log and d.get("status") == "downloading" and time.time() - said[0] >= 2:  # живая строка: что качается прямо сейчас
             said[0] = time.time()
             log(download_note(d))
@@ -1099,7 +1101,12 @@ def download(url, folder, progress=None, log=None, fmt=VIDEO_FMT, name="%(id)s",
         # точные границы: иначе кусок начинается с ближайшего ключевого кадра и время съезжает
         opts.update(download_ranges=download_range_func(None, [part]), force_keyframes_at_cuts=True)
     with YoutubeDL(opts) as y:
-        info = y.extract_info(url, download=True)
+        try:
+            info = y.extract_info(url, download=True)
+        except Exception:
+            if cancel and cancel.is_set():  # yt-dlp заворачивает нашу остановку в свою ошибку
+                raise InterruptedError
+            raise
         path = y.prepare_filename(info) if os.path.exists(y.prepare_filename(info)) else \
             os.path.splitext(y.prepare_filename(info))[0] + ".mp4"
         nick = str(info.get("uploader_id") or "")
@@ -1260,7 +1267,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
         if cfg["mode"] != "parts":  # по частям нужно всё видео
             try:
                 log("Скачиваю только звук записи, видео потом возьму отрезками…")
-                source = download(url, out_dir, lambda f: progress(f * 0.15), log, fmt="ba", name="%(id)s.audio")
+                source = download(url, out_dir, lambda f: progress(f * 0.15), log, fmt="ba", name="%(id)s.audio", cancel=cancel)
                 stream = True
             except InterruptedError:
                 raise
@@ -1268,7 +1275,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
                 log(f"Отдельного звука у этой ссылки нет ({safe.redact(e)[:120]}), скачиваю всё видео")
         if not stream:
             log("Скачиваю видео…")
-            source = download(url, out_dir, lambda f: progress(f * 0.15), log)
+            source = download(url, out_dir, lambda f: progress(f * 0.15), log, cancel=cancel)
     source = os.path.abspath(source)
     if not os.path.isfile(source):
         raise FileNotFoundError("Файл не найден: " + source)
@@ -1276,6 +1283,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
     dur = duration(source)
     cfg["start"] = max(0, int(cfg["start"]))
     end = int(cfg["end"]) if cfg["end"] and cfg["end"] < dur else 0
+    named_audio = source
     named = re.sub(r"\.audio\.\w+$", ".mp4", source) if stream else source  # имя клипов как при полном скачивании
     name = re.sub(r"[^\w\-]+", "_", os.path.splitext(os.path.basename(named))[0])[:32]
     name += "_" + hashlib.md5(named.encode("utf8", "replace")).hexdigest()[:4]
@@ -1300,13 +1308,15 @@ def run(source, out_dir, cfg, log, progress, cancel):
     hits = []
     if cfg["words"].strip() and not model_err:
         log("Ищу слова в речи (долго на длинных видео)…")
-        hits = phrase_boost(source, cfg["words"], cfg["whisper_model"], cfg["start"], end, cancel)
+        hits = phrase_boost(source, cfg["words"], cfg["whisper_model"], cfg["start"], end, cancel,
+                            progress=lambda f: progress(0.4 + min(f, 1) * 0.02))
     if rms.size == 0 and cfg["mode"] != "parts":
         raise RuntimeError("В видео нет звука, по громкости искать нечего. Выбери режим «по частям»")
     score = score_energy(rms) * (float(cfg["find_loud"]) / 3) + sound_score(feats, rms.size, cfg)
     if cfg["find_wow"] > 0 and not model_err:
         off_ = cfg["start"]
-        for t_ in wow_times(transcript(source, cfg["whisper_model"], cfg["start"], end, cancel)):
+        for t_ in wow_times(transcript(source, cfg["whisper_model"], cfg["start"], end, cancel,
+                                       lambda f: progress(0.42 + min(f, 1) * 0.03))):
             i_ = int(t_) - off_
             if 0 <= i_ < score.size:
                 score[max(0, i_ - 3): i_ + 4] += cfg["find_wow"] / 10 * cfg["word_boost"]
@@ -1363,10 +1373,19 @@ def run(source, out_dir, cfg, log, progress, cancel):
     snap = cfg["snap_phrases"] and cfg["subtitles"] and cfg["mode"] != "parts"
     # два клипа режутся одновременно только на 4+ ядрах: энкодер x264 и так занимает все ядра
     workers = 2 if (os.cpu_count() or 1) >= 4 else 1
-    done, jobs = [], []
+    done, jobs, failed = [], [], []
 
     def finish(m, out, warn, off, fut):
-        w2 = fut.result()
+        try:
+            w2 = fut.result()
+        except InterruptedError:
+            raise
+        except Exception as e:  # один неудачный клип не должен отменять остальные
+            failed.append(str(e))
+            log("Клип не получился: " + safe.redact(e)[:200])
+            if os.path.exists(out):
+                os.remove(out)
+            return
         warn = "; ".join(x_ for x_ in (warn, w2) if x_) or None
         x_ = m.pop("_x", None) or {}
         m.pop("_meta", None)
@@ -1391,7 +1410,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
                 log(f"Качаю отрезок {len(jobs) + 1} из {want} ({int(b_ - a_)} с видео)…")
                 try:
                     part_dir = os.path.join(out_dir, "_отрезки")
-                    src = os.path.abspath(download(url, part_dir, name=f"%(id)s.{a_}", part=(a_, b_)))
+                    src = os.path.abspath(download(url, part_dir, name=f"%(id)s.{a_}-{int(b_)}", part=(a_, b_), cancel=cancel))
                     sdur, off = duration(src), a_
                     m = {**m, **{k: m[k] - off for k in ("start", "end", "peak") if m.get(k) is not None}}
                 except InterruptedError:
@@ -1399,7 +1418,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
                 except Exception as e:  # сайт не отдаёт отрезки: один раз качаем всё и дальше режем из него
                     log(f"Отрезок не скачался ({safe.redact(e)[:120]}), скачиваю всё видео")
                     source = src = os.path.abspath(download(
-                        url, out_dir, lambda f, p=0.4 + 0.25 * len(done) / max(want, 1): progress(p), log))
+                        url, out_dir, lambda f, p=0.4 + 0.25 * len(done) / max(want, 1): progress(p), log, cancel=cancel))
                     stream = False
             if model_err and (cfg["subtitles"] or cfg["mask_profanity"]):
                 warn = ("Без субтитров: " if cfg["subtitles"] else "Распознавание речи недоступно: ") + model_err
@@ -1421,6 +1440,8 @@ def run(source, out_dir, cfg, log, progress, cancel):
                     warn = f"речь не распознана: {e}"
             if cfg["skip_casino"] and words and is_casino(words):
                 log(f"Пропущен момент {int(peak)} с: казино/ставки")
+                if stream:
+                    os.remove(src)
                 continue
             out = free_name(out_dir, name, len(jobs) + 1)
             m = {**m, "_meta": True}
@@ -1433,7 +1454,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
     if not done:
-        raise RuntimeError("Все найденные моменты оказались с казино/ставками.")
+        raise RuntimeError(failed[0] if failed else "Все найденные моменты оказались с казино/ставками.")
     rate(done, score.max() if score.size else 0, cfg["rating_ref"])
     done.sort(key=lambda c: -c["rating"])
     for c in done:  # оценка в sidecar, чтобы rerender мог её сохранить
@@ -1442,6 +1463,8 @@ def run(source, out_dir, cfg, log, progress, cancel):
         json.dump(used, open(_used_path(out_dir, name), "w"))
     json.dump(done, open(os.path.join(out_dir, f"{name}_clips.json"), "w", encoding="utf8"),
               ensure_ascii=False, indent=1)
+    if stream and os.path.exists(named_audio):  # звук записи (сотни МБ) после нарезки не нужен
+        os.remove(named_audio)
     return done
 
 

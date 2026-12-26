@@ -50,7 +50,7 @@ def test_stream_downloads_only_audio_and_parts(tmp_path, monkeypatch):
     total = core.duration(str(tmp_path / "v.mp4"))
     part = str(tmp_path / "o" / "_отрезки" / parts[0])
     assert len(parts) == 1 and core.duration(part) < total - 10
-    off = int(parts[0].split(".")[1])  # отрезок начинается точно с этой секунды записи
+    off = int(parts[0].split(".")[1].split("-")[0])  # отрезок начинается точно с этой секунды записи
     a, b = pcm(part), pcm(str(tmp_path / "v.mp4"))
     n = len(a) + len(b)
     found = np.argmax(np.fft.irfft(np.fft.rfft(b, n) * np.conj(np.fft.rfft(a, n)), n)[:len(b)]) / 2000

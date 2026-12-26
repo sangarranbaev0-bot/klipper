@@ -28,7 +28,8 @@ def decode(src, start, dur):
 
 def has_audio(path):
     from . import core
-    p = subprocess.run([core.ffmpeg_exe(), "-hide_banner", "-i", path], capture_output=True, text=True, **core.NO_WINDOW)
+    p = subprocess.run([core.ffmpeg_exe(), "-hide_banner", "-i", path], capture_output=True, text=True,
+                       encoding="utf8", errors="replace", **core.NO_WINDOW)
     return "Audio:" in p.stderr
 
 

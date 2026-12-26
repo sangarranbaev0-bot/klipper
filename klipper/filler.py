@@ -4,6 +4,7 @@
 """
 import colorsys
 import os
+import threading
 import math
 import random
 import subprocess
@@ -115,7 +116,15 @@ def generate(style, out, seconds=45, seed=None):
     return out
 
 
+_PARTICLES = threading.Lock()
+
+
 def particles_file(kind):
+    with _PARTICLES:  # два клипа режутся одновременно
+        return _particles(kind)
+
+
+def _particles(kind):
     if kind not in ("snow", "sparks", "embers"):
         raise ValueError("Частицы: snow, sparks или embers")
     """Зацикленный ролик 1080×1920 на чёрном фоне: снег или искры. Кладётся поверх экраном (чёрное не видно)."""
@@ -142,10 +151,11 @@ def particles_file(kind):
             yield cv2.GaussianBlur(img, (0, 0), 1.2)
     p = subprocess.Popen([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24",
                           "-s", "1080x1920", "-r", "30", "-i", "-", "-c:v", "libx264", "-preset", "veryfast",
-                          "-crf", "22", "-pix_fmt", "yuv420p", "-y", out], stdin=subprocess.PIPE, **NO_WINDOW)
+                          "-crf", "22", "-pix_fmt", "yuv420p", "-y", out + ".tmp.mp4"], stdin=subprocess.PIPE, **NO_WINDOW)
     for fr in frames():
         p.stdin.write(fr.tobytes())
     p.stdin.close()
     if p.wait():
         raise RuntimeError("не удалось создать ролик частиц")
+    os.replace(out + ".tmp.mp4", out)  # недописанный файл не должен остаться в кэше
     return out

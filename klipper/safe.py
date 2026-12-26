@@ -5,6 +5,7 @@ import os
 import re
 import tempfile
 import threading
+import time
 
 _lock = threading.Lock()
 HEX = re.compile(r"#?[0-9a-fA-F]{6}")
@@ -25,7 +26,14 @@ def write_json(path, obj):
                 f.flush()
                 os.fsync(f.fileno())
             os.chmod(tmp, 0o600)
-            os.replace(tmp, path)
+            for i in range(20):
+                try:
+                    os.replace(tmp, path)
+                    break
+                except PermissionError:  # Windows: файл в этот миг читают
+                    if i == 19:
+                        raise
+                    time.sleep(0.05)
         except Exception:
             if os.path.exists(tmp):
                 os.unlink(tmp)
