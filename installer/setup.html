@@ -78,5 +78,7 @@ function live(a){if(!a)return;const L=$('lv'),st=a.idle>=15;L.classList.toggle('
  $('lt').textContent=!a.label?'Готовлюсь…':a.label+(a.tot?' · '+a.mb+' из '+a.tot+' МБ':'')+(!st&&a.speed?' · '+a.speed+' МБ/с':'')+(st?' · нет движения '+a.idle+' с (антивирус или сеть)':' · идёт')}
 function start(){try{show('p');A().install($('ai').checked);poll=setInterval(tick,300)}catch(e){$('em').textContent=String(e);show('e')}}
 $('retry').onclick=start;$('run').onclick=()=>A().launch();$('x').onclick=()=>{if(poll&&document.getElementById('s_p').classList.contains('on')&&!confirm('Установка ещё идёт. Закрыть окно?'))return;A().close()};$('min').onclick=()=>A().minimize();
-ready();
+window.addEventListener('error',e=>{try{A()&&A().jslog('ошибка: '+e.message)}catch(_){}});
+window.addEventListener('unhandledrejection',e=>{try{A()&&A().jslog('отказ: '+e.reason)}catch(_){}});
+ready().then(()=>A().jslog('страница запущена')).catch(e=>{$('em').textContent='Страница установщика не запустилась: '+e;show('e');try{A().jslog('ready: '+e)}catch(_){}});
 </script></body></html>

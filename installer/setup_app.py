@@ -130,30 +130,33 @@ def old_inno():
 
 class Api:
     def __init__(self):
-        self.act = Act()
-        self.st = {"phase": "welcome", "pct": 0, "text": "", "step": 0, "err": "", "ai_note": ""}
-        self.app = target_dir()
-        self.win = None
+        self._act = Act()
+        self._st = {"phase": "welcome", "pct": 0, "text": "", "step": 0, "err": "", "ai_note": ""}
+        self._app = target_dir()
+        self._win = None
 
     def info(self):
         try:
             from klipper import VERSION
         except Exception:
             VERSION = ""
-        return {"version": VERSION, "dir": str(self.app), "update": (self.app / "Klipper.exe").exists()}
+        return {"version": VERSION, "dir": str(self._app), "update": (self._app / "Klipper.exe").exists()}
+
+    def jslog(self, m):
+        log("js: " + str(m)[:300])
 
     def progress(self):
-        return dict(self.st, act=self.act.snap())
+        return dict(self._st, act=self._act.snap())
 
     def install(self, ai):
-        if self.st["phase"] == "work":
+        if self._st["phase"] == "work":
             return
-        self.act = Act()
-        self.st.update(phase="work", pct=0, err="")
+        self._act = Act()
+        self._st.update(phase="work", pct=0, err="")
         threading.Thread(target=self._run, args=(bool(ai),), daemon=True).start()
 
     def _run(self, ai):
-        st = self.st
+        st = self._st
         w_unpack = 0.35 if ai else 0.95
         try:
             st.update(step=0, text="Закрываю запущенный Клиппер…")
@@ -166,18 +169,18 @@ class Api:
                                                         creationflags=0x08000000).stdout:
                     break
                 time.sleep(0.2)
-            if (self.app / "_internal").exists():
+            if (self._app / "_internal").exists():
                 st.update(text="Убираю старые файлы…")
-                shutil.rmtree(self.app / "_internal", ignore_errors=True)  # старые библиотеки не должны оставаться
+                shutil.rmtree(self._app / "_internal", ignore_errors=True)  # старые библиотеки не должны оставаться
             log("распаковка")
             st.update(text="Распаковываю программу (антивирус может замедлить)…")
-            safe_extract(HERE / "payload.zip", self.app,
+            safe_extract(HERE / "payload.zip", self._app,
                          lambda f: st.update(pct=int(f * w_unpack * 100), text=f"Распаковываю программу: {int(f * 100)}%"),
-                         self.act)
+                         self._act)
             log("ярлыки")
             st.update(step=1, text="Создаю ярлыки…", pct=int((w_unpack + 0.02) * 100))
             from klipper import VERSION
-            shortcuts_and_registry(self.app, VERSION)
+            shortcuts_and_registry(self._app, VERSION)
             if ai:
                 log("ИИ")
                 st.update(step=2, text="Проверяю ИИ…")
@@ -186,7 +189,7 @@ class Api:
                     def ai_cb(f, t):
                         m = re.search(r"(\d+) из (\d+) МБ", t)
                         if m:  # «Скачиваю … X из Y МБ» → в живую строку
-                            self.act.set(t.split(":")[0], int(m[1]) << 20, int(m[2]) << 20)
+                            self._act.set(t.split(":")[0], int(m[1]) << 20, int(m[2]) << 20)
                         st.update(pct=int((w_unpack + 0.02 + f * 0.83) * 100), text=t)
                     aisetup.install_all(ai_cb)
                 except Exception as e:  # программа ставится и без ИИ
@@ -197,17 +200,17 @@ class Api:
             st.update(phase="error", err=f"{e} (подробности: {LOG})")
 
     def launch(self):
-        subprocess.Popen([str(self.app / "Klipper.exe")], cwd=str(self.app), creationflags=0x00000008 | 0x00000200,
+        subprocess.Popen([str(self._app / "Klipper.exe")], cwd=str(self._app), creationflags=0x00000008 | 0x00000200,
                          close_fds=True, env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"})
         self.close()
 
     def close(self):
-        if self.win:
-            self.win.destroy()
+        if self._win:
+            self._win.destroy()
 
     def minimize(self):
-        if self.win:
-            self.win.minimize()
+        if self._win:
+            self._win.minimize()
 
 
 def main():
@@ -220,13 +223,27 @@ def main():
         import webview
     except Exception as e:
         return _fatal("Не удалось запустить окно установки: " + str(e))
+    log(f"запуск установщика, frozen={getattr(sys, 'frozen', False)}, dir={HERE}")
     api = Api()
-    api.win = webview.create_window(NAME, url=str(HERE / "setup.html"), js_api=api, width=860, height=520,
+    api._win = webview.create_window(NAME, url=str(HERE / "setup.html"), js_api=api, width=860, height=520,
                                     frameless=True, easy_drag=False, resizable=False, background_color="#0B0D12")
     try:
-        webview.start()
+        webview.start(_watchdog, api)
     except Exception as e:
         _fatal("Не удалось открыть окно установки. Установите Microsoft Edge WebView2 Runtime и запустите установщик снова.\n" + str(e))
+
+
+def _watchdog(api):
+    """Если страница не запустила установку за 8 секунд (сломан JS или мост), запускаем из Python."""
+    time.sleep(8)
+    if api._st["phase"] == "welcome":
+        log("страница не запустила установку, запускаю из Python")
+        api.install(True)
+        while api._st["phase"] == "work":
+            time.sleep(1)
+        if api._st["phase"] == "done":
+            time.sleep(10)
+            api.launch()
 
 
 def _fatal(msg):

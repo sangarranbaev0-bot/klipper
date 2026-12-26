@@ -31,3 +31,13 @@ def test_act_idle_and_label():
     assert d["mb"] == 5 and d["tot"] == 10 and d["idle"] == 0 and "a.dll" in d["label"]
     a.t -= 20  # движения не было 20 с
     assert a.snap()["idle"] >= 20
+
+
+def test_api_exposes_only_methods():
+    # pywebview обходит все публичные атрибуты Api, в том числе окно: из-за этого мост зависал и установка не стартовала
+    import sys
+    sys.path.insert(0, "installer")
+    import setup_app as sa
+    a = sa.Api()
+    bad = [n for n in dir(a) if not n.startswith("_") and not callable(getattr(a, n))]
+    assert bad == [], bad
