@@ -650,11 +650,26 @@ def clean_banners(v):
     return out
 
 
+def green_screen(f):
+    """Цвет хромакея, если реклама снята на зелёном фоне (смотрим углы первого кадра), иначе пусто."""
+    from . import core
+    px = subprocess.run([core.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-i", f, "-frames:v", "1", "-vf",
+                         "scale=16:16:flags=neighbor,format=rgb24", "-f", "rawvideo", "-"],
+                        capture_output=True, **core.NO_WINDOW).stdout
+    if len(px) < 768:
+        return ""
+    green = [c for c in (px[i * 3:i * 3 + 3] for i in (0, 15, 240, 255)) if c[1] > 180 and c[0] < 100 and c[2] < 100]
+    return "0x%02X%02X%02X" % tuple(green[0]) if len(green) >= 3 else ""
+
+
 def _bg(b):
     """Фильтр «убрать фон баннера»: хромакей по цвету. auto — цвет левого верхнего пикселя первого кадра."""
     from . import core
     k = b.get("bg")
-    if k in BG_KEY:
+    green = green_screen(b["file"])
+    if green:  # зелёный фон убирается сам, что бы ни стояло в настройке
+        c, sim = green, 0.3
+    elif k in BG_KEY:
         c, sim = BG_KEY[k]
     elif k == "auto":
         r = subprocess.run([core.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-i", b["file"], "-frames:v", "1",

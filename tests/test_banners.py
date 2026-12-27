@@ -64,7 +64,7 @@ def test_background_removed(src, tmp_path):
     ban = tmp_path / "green.mp4"
     mk(["-f", "lavfi", "-i", "color=c=0x00FF00:s=640x360:r=30:d=3,drawbox=x=220:y=110:w=200:h=140:color=red:t=fill",
         "-c:v", "libx264", "-pix_fmt", "yuv420p"], ban)
-    for bg, hidden in (("", False), ("green", True), ("auto", True)):
+    for bg, hidden in (("", True), ("green", True), ("auto", True)):  # зелёный фон убирается и без настройки
         c = tmp_path / f"c{bg or 'n'}.mp4"; shutil.copy(src / "clip.mp4", c)
         extras.apply_banners(str(c), [{"file": str(ban), "mode": "over", "at": 1, "size": 100, "pos": "center", "bg": bg}])
         corner = px(c, 2, 30, 700)                       # угол баннера, на нём зелёный фон

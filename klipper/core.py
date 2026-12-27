@@ -1002,6 +1002,13 @@ def pick_ad(cfg, when, file=""):
     return out
 
 
+def _fit(at, file, total):
+    """Сдвигает начало раньше, чтобы ролик успел доиграть до конца клипа."""
+    if file.lower().endswith(extras.IMG_EXT) or not os.path.isfile(file):
+        return at
+    return max(0.0, min(at, total - duration(file)))
+
+
 def _put_ads(clip, cfg):
     banners = cfg.get("banners") or []
     at = None
@@ -1009,7 +1016,7 @@ def _put_ads(clip, cfg):
         total = duration(clip)
         at = {"start": min(3.0, total / 2), "middle": total / 2, "late": total * 0.8}[cfg["ad_time"]]
         # баннер «по кругу» идёт весь клип, время ему не нужно
-        banners = [b if b.get("loop") else {**b, "at": at, "until": 0} for b in banners]
+        banners = [b if b.get("loop") else {**b, "at": _fit(at, b["file"], total), "until": 0} for b in banners]
     if cfg["ad_file"]:
         insert_ad(clip, cfg["ad_file"], cfg["ad_when"] if at is None else at)
     if banners:
@@ -1047,8 +1054,10 @@ def insert_ad(clip, ad, when="middle"):
         raise FileNotFoundError("Реклама не найдена: " + ad)
     total = duration(clip)
     t = total / 2 if when == "middle" else total if when == "end" else min(float(when), total)
-    if extras.alpha_info(ad)[0]:  # прозрачный ролик ложится поверх видео, иначе вместо прозрачности был бы чёрный фон
-        extras.apply_banners(clip, [{"file": ad, "mode": "over", "size": 100, "pos": "center", "at": t}])
+    if extras.alpha_info(ad)[0] or extras.green_screen(ad):  # прозрачный или зелёный фон: кладём поверх идущего видео
+        w, h = extras.clip_size(clip)
+        t = max(0.0, min(t, total - duration(ad)))  # чтобы реклама успела доиграть
+        extras.apply_banners(clip, [{"file": ad, "mode": "over", "size": 56 if w > h else 100, "pos": "center", "at": t}])
         return
     has_a = "Audio:" in subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", ad], capture_output=True, text=True, encoding="utf8", errors="replace",
                                        **NO_WINDOW).stderr

@@ -517,3 +517,24 @@ def test_cleanup_removes_clean_copy(tmp_path, monkeypatch):
     watcher.made_add([{"file": str(clip)}])
     watcher.cleanup({"keep_days": 1}, [tmp_path], now=clip.stat().st_mtime + 2 * 86400)
     assert not clip.exists() and not keep.exists()
+
+
+def test_green_screen_ad_is_keyed(tmp_path):
+    import subprocess
+
+    def ff(*a):
+        subprocess.run([core.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", *a], check=True)
+
+    def px(f, t, x, y):
+        r = subprocess.run([core.ffmpeg_exe(), "-loglevel", "error", "-ss", str(t), "-i", f, "-frames:v", "1",
+                            "-vf", f"format=rgb24,crop=1:1:{x}:{y}", "-f", "rawvideo", "-"], capture_output=True, check=True)
+        return tuple(r.stdout[:3])
+
+    clip, ad = str(tmp_path / "c.mp4"), str(tmp_path / "ad.mp4")
+    ff("-f", "lavfi", "-i", "color=blue:s=1080x1920:d=10:r=30", "-pix_fmt", "yuv420p", clip)
+    ff("-f", "lavfi", "-i", "color=0x0FFF05:s=1080x1920:d=3:r=30,drawbox=x=340:y=700:w=400:h=400:color=red:t=fill",
+       "-pix_fmt", "yuv420p", ad)
+    core.redo_ads(clip, core.pick_ad({**core.DEFAULTS}, "late", ad))
+    assert abs(core.duration(clip) - 10) < 0.3
+    assert px(clip, 8.5, 540, 900)[0] > 200 and px(clip, 8.5, 20, 20)[2] > 200  # реклама видна, вокруг видео
+    assert px(clip, 9.8, 540, 900)[0] > 200 and px(clip, 6.0, 540, 900)[2] > 200  # доиграла до конца, начала в 7 с
