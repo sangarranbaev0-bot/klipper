@@ -8,6 +8,10 @@ on:
         description: "Выпустить релиз (false: только собрать и проверить размеры)"
         type: boolean
         default: true
+      windows_only:
+        description: "Только Windows (когда у GitHub нет свободных Mac)"
+        type: boolean
+        default: false
   push:
     tags: ["v*"]
 permissions:
@@ -16,7 +20,7 @@ jobs:
   build:
     strategy:
       matrix:
-        os: [windows-latest, macos-latest]
+        os: ${{ fromJSON(inputs.windows_only && '["windows-latest"]' || '["windows-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -87,7 +91,7 @@ jobs:
         id: v
         run: echo "tag=v$(python3 -c 'import re;print(re.search(r"[0-9.]+",open("klipper/__init__.py").read()).group())')" >> "$GITHUB_OUTPUT"
       - name: Checksums
-        run: cd files && for f in Klipper-Setup.exe Klipper.dmg; do sha256sum "$f" > "$f.sha256"; done
+        run: cd files && for f in Klipper-Setup.exe Klipper.dmg; do [ ! -f "$f" ] || sha256sum "$f" > "$f.sha256"; done
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.v.outputs.tag }}
