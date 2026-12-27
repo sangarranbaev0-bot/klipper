@@ -326,8 +326,9 @@ def with_ad(cfg, source="", pid="", presets=None):
         extra.update({k: v for k, v in look.items() if k in LOOK})
     if profs[0].get("video_format"):  # формат, выбранный в связке
         extra["video_format"] = profs[0]["video_format"]
-    if profs[0].get("ad_time"):
-        extra["ad_time"] = profs[0]["ad_time"]
+    for k in ("ad_time", "ad_pause"):
+        if profs[0].get(k):
+            extra[k] = profs[0][k]
     ads = [b for p in profs for b in p.get("ads") or []]
     if ads:
         extra["banners"] = ads

@@ -99,6 +99,7 @@ def clean_profiles(v):
             ads = [{"file": p["ad_image"], "mode": "over", "size": p.get("ad_size", 60), "pos": p.get("ad_pos", "bottom")}]
         q["ads"] = clean_banners(ads)
         q["ad_time"] = p.get("ad_time") if p.get("ad_time") in ("start", "middle", "late") else ""
+        q["ad_pause"] = p.get("ad_pause") if p.get("ad_pause") in ("yes", "no") else ""
         for k, ok in (("sources", lambda x: True), ("publish_times", TIME.fullmatch)):
             lst = p.get(k) if isinstance(p.get(k), list) else []
             q[k] = [str(x).strip()[:300] for x in lst if str(x).strip() and ok(str(x).strip())][:50]

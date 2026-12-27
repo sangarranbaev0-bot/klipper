@@ -195,7 +195,7 @@ def ad_apply(body):
             cfg = linked
             break
     when = str(body.get("time"))
-    cfg = core.pick_ad(cfg, when, str(body.get("adfile") or "").strip().strip('"'))
+    cfg = core.pick_ad(cfg, when, str(body.get("adfile") or "").strip().strip('"'), body.get("pause"))
     if when != "none" and not (cfg["ad_file"] or cfg.get("banners")):
         raise ValueError("Не выбран файл рекламы")
     exclusive(lambda: core.redo_ads(str(f), cfg))
@@ -232,7 +232,7 @@ def start_job(body):
         cfg = publish.with_ad(cfg, pid=pid, presets=presets()) if pid else cfg  # баннер связки ложится поверх клипов
         ad = body.get("ad")
         if isinstance(ad, dict):  # выбор из окна перед нарезкой
-            cfg = core.pick_ad(cfg, str(ad.get("time")), str(ad.get("file") or "").strip().strip('"'))
+            cfg = core.pick_ad(cfg, str(ad.get("time")), str(ad.get("file") or "").strip().strip('"'), ad.get("pause"))
         job.update(running=True, log=[], progress=0.0, clips=[], error=None, signal=None, link=cfg.get("link", ""), t0=time.time())
         cancel.clear()
         cfg = {**cfg, "_on_signal": lambda g: job.update(signal=g)}  # дорожка стрима для интерфейса

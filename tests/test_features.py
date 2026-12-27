@@ -538,3 +538,19 @@ def test_green_screen_ad_is_keyed(tmp_path):
     assert abs(core.duration(clip) - 10) < 0.3
     assert px(clip, 8.5, 540, 900)[0] > 200 and px(clip, 8.5, 20, 20)[2] > 200  # реклама видна, вокруг видео
     assert px(clip, 9.8, 540, 900)[0] > 200 and px(clip, 6.0, 540, 900)[2] > 200  # доиграла до конца, начала в 7 с
+
+
+def test_ad_pause_choice(tmp_path):
+    import subprocess
+
+    def ff(*a):
+        subprocess.run([core.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", *a], check=True)
+
+    clip, green, plain = str(tmp_path / "c.mp4"), str(tmp_path / "g.mp4"), str(tmp_path / "p.mp4")
+    ff("-f", "lavfi", "-i", "color=blue:s=540x960:d=10:r=30", "-pix_fmt", "yuv420p", clip)
+    for f, c in ((green, "0x0FFF05"), (plain, "red")):
+        ff("-f", "lavfi", "-i", f"color={c}:s=540x960:d=3:r=30", "-pix_fmt", "yuv420p", f)
+    for ad in (green, plain):
+        for pause, want in ((True, 13), (False, 10)):
+            core.redo_ads(clip, core.pick_ad({**core.DEFAULTS}, "middle", ad, pause))
+            assert abs(core.duration(clip) - want) < 0.3, (ad, pause)
