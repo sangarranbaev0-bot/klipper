@@ -13,7 +13,7 @@ import uuid
 import time
 from pathlib import Path
 
-from . import publish, safe
+from . import core, publish, safe
 
 STATE = Path.home() / ".klipper_state.json"
 
@@ -119,8 +119,9 @@ def cleanup(cfg, roots, now=None):
             if path.suffix.lower() == ".mp4" and any(path.is_relative_to(Path(r).resolve()) for r in roots):
                 base = path.with_suffix("")
                 extra = [Path(f"{base}{x}") for x in (".jpg", ".srt", ".klipper.json")]
+                extra.append(Path(core.clean_copy(path)))
                 try:  # кусок стрима от прежних версий, после удаления клипа не нужен
-                    src = Path(json.loads(extra[-1].read_text("utf8"))["source"]).resolve()
+                    src = Path(json.loads(extra[2].read_text("utf8"))["source"]).resolve()
                     if src.parent.name == "_отрезки" and src.parent.parent == path.parent:
                         extra.append(src)
                 except Exception:

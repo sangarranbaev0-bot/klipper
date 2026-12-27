@@ -41,7 +41,7 @@ def test_stop_pauses_main_video_then_continues(src, tmp_path):
     assert abs(core.duration(str(c)) - 13) < .4           # клип + 3 секунды баннера
     assert px(c, 2, 540, 960)[2] > 200                    # до паузы: основной
     assert px(c, 5, 540, 960)[0] > 200                    # пауза: баннер в центре
-    assert px(c, 5, 5, 5)[2] < 230                        # вокруг баннера кадр затемнён
+    assert px(c, 5, 5, 5)[2] > 200                        # вокруг баннера кадр не затемняется
     assert px(c, 8, 540, 960)[2] > 200                    # после баннера: основной продолжился
 
 

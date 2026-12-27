@@ -37,6 +37,7 @@ def test_structure_and_manual_run(tmp_path, monkeypatch):
         pg.fill("#lp [data-k=clips]", "2")
         pg.uncheck("#lp [data-k=subtitles]")  # без сети модель Whisper не скачать
         pg.click("#go")
+        pg.click("#adok")  # окно «когда показать рекламу»
         pg.wait_for_selector("#clips video", state="attached", timeout=90000)
         assert pg.locator("#clips video").count() >= 1
         pg.wait_for_selector("#moms button", timeout=8000)  # моменты остаются на столе вместе с дорожкой

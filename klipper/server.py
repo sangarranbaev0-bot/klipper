@@ -181,6 +181,27 @@ def rerender_clip(body):
     return {"clip": new}
 
 
+def ad_apply(body):
+    """Переставить (или убрать) рекламу в одном готовом клипе."""
+    if watcher.PUB_LOCK.locked():
+        raise ValueError("Идёт загрузка ролика: дождись конца и повтори")
+    f = Path(find_clip(body["file"])["file"]).resolve()
+    if not f.is_file() or not f.is_relative_to(OUT_DIR().resolve()):
+        raise ValueError("Файл клипа не найден")
+    cfg = merge_settings(body.get("settings", {}))
+    for p in cfg.get("profiles") or []:  # клип лежит в папке своего стримера: берём баннеры его связки
+        linked = publish.with_ad(cfg, pid=p["id"], presets=presets())
+        if linked.get("out_sub") == f.parent.name:
+            cfg = linked
+            break
+    when = str(body.get("time"))
+    cfg = core.pick_ad(cfg, when, str(body.get("adfile") or "").strip().strip('"'))
+    if when != "none" and not (cfg["ad_file"] or cfg.get("banners")):
+        raise ValueError("Не выбран файл рекламы")
+    exclusive(lambda: core.redo_ads(str(f), cfg))
+    return {"ok": True}
+
+
 def discard_clip(f):
     c = find_clip(f)
     d = OUT_DIR() / "_discarded"
@@ -189,6 +210,7 @@ def discard_clip(f):
         p = Path(c.get(k) or "")
         if p.is_file() and p.resolve().is_relative_to(OUT_DIR().resolve()):
             shutil.move(str(p), str(d / p.name))  # не удаляем насовсем, можно достать
+    Path(core.clean_copy(c["file"])).unlink(missing_ok=True)
     job["clips"] = [x for x in job["clips"] if x is not c]
     with watcher.PLAN_LOCK:  # и из расписания, и из вкладки «Публикация»
         st = watcher.load()
@@ -208,6 +230,9 @@ def start_job(body):
         if pid and not publish.find_profile(cfg, pid):
             return {"error": "Такой связки нет"}
         cfg = publish.with_ad(cfg, pid=pid, presets=presets()) if pid else cfg  # баннер связки ложится поверх клипов
+        ad = body.get("ad")
+        if isinstance(ad, dict):  # выбор из окна перед нарезкой
+            cfg = core.pick_ad(cfg, str(ad.get("time")), str(ad.get("file") or "").strip().strip('"'))
         job.update(running=True, log=[], progress=0.0, clips=[], error=None, signal=None, link=cfg.get("link", ""), t0=time.time())
         cancel.clear()
         cfg = {**cfg, "_on_signal": lambda g: job.update(signal=g)}  # дорожка стрима для интерфейса
@@ -768,6 +793,8 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"file": f})
         if self.path == "/api/rerender":
             return self.send_json(rerender_clip(body))
+        if self.path == "/api/ads/apply":
+            return self.send_json(ad_apply(body))
         if self.path == "/api/clip/discard":
             return self.send_json(discard_clip(body["file"]))
         if self.path == "/api/signals":

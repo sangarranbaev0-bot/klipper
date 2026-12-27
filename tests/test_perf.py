@@ -12,7 +12,7 @@ def test_snap_start_to_phrase_and_end_extends():
 
 
 def test_snap_limits_and_disabled():
-    far = [("а", 0.0, 0.3), ("б", 0.4, 12.0)]
+    far = [("а", 0.0, 0.3), ("б", 0.4, 40.0)]
     assert core.snap_to_phrases(far, 5.0, 6.0, 100, CFG) == (5.0, 6.0)
     assert core.snap_to_phrases(W, 14.8, 15.4, 100, {**CFG, "snap_phrases": False}) == (14.8, 15.4)
     assert core.snap_to_phrases([], 14.8, 15.4, 100, CFG) == (14.8, 15.4)
@@ -82,3 +82,11 @@ def test_run_without_model_gives_warn(tmp_path, monkeypatch):
     logs = []
     res = core.run(v, str(tmp_path / "o"), cfg, logs.append, lambda p: None, None)
     assert res and "Нет сети" in res[0]["warn"] and any("Нет сети" in l for l in logs)
+
+
+def test_snap_end_waits_for_the_thought():
+    w = [("и", 10.0, 11.0), ("тут.", 11.1, 12.0), ("он", 12.1, 16.0), ("сказал", 16.6, 19.0), ("всё.", 19.1, 21.0), ("Дальше", 23.0, 24.0)]
+    assert core.snap_to_phrases(w, 10.0, 14.0, 100, CFG)[1] == 21.15  # короткий вздох на 16 с не конец
+    nonstop = [("а", float(i), i + 0.9) for i in range(60)]
+    nonstop[25] = ("а", 25.0, 25.3)  # единственная заметная пауза
+    assert round(core.snap_to_phrases(nonstop, 0.0, 14.0, 100, CFG)[1], 2) == 25.45

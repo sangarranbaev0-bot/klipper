@@ -300,7 +300,7 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
  <div id="ctb"><select id="sort" aria-label="Сортировка"><option value="rating">По оценке</option><option value="time">По времени</option></select>
   <select id="dest" aria-label="Куда отправлять"><option value="youtube">На YouTube</option><option value="telegram">В Telegram</option></select>
   <button class="sec sm" id="best">Выбрать лучшие</button><input id="bestn" type="number" min="1" value="3" aria-label="Сколько лучших">
-  <button class="sm" id="sendsel">Запланировать отмеченные</button><button class="link" id="sig">Почему этот момент</button></div>
+  <button class="sm" id="sendsel">Запланировать отмеченные</button><button class="sec sm adredo">Вставить рекламу</button><button class="link" id="sig">Почему этот момент</button></div>
  <div class="sigw" id="sigw"><canvas id="sigcv"></canvas><div class="hint">Синий — звук, зелёный — чат, белый — итоговая оценка; фон — найденные моменты (клик по моменту подсветит клип).</div></div>
  <div id="clips"></div>
  <details class="more"><summary>История запусков</summary><div id="hist" class="plan"></div><button class="sec sm" id="hclr" style="margin-top:6px">Очистить историю</button></details>
@@ -308,7 +308,7 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 <section class="view" id="v_pub">
  <div class="vh"><h1>Публикация</h1></div>
  <div class="pbar"><select id="pdest" aria-label="Куда публиковать"><option value="youtube">На YouTube</option><option value="telegram">В Telegram</option></select>
-  <button class="sec sm" id="pall">Отметить все</button><button class="sm" id="pplan">Запланировать отмеченные</button></div>
+  <button class="sec sm" id="pall">Отметить все</button><button class="sm" id="pplan">Запланировать отмеченные</button><button class="sec sm adredo">Вставить рекламу</button></div>
  <div id="ready"></div>
  <details class="more" open><summary>План публикаций</summary><div id="plan" class="plan"></div></details>
 </section>
@@ -318,6 +318,14 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
  <nav id="snav" aria-label="Разделы настроек"></nav><div id="panes"></div>
  <aside id="pv"><div class="hint" style="margin:0 0 6px">Так будет выглядеть клип <span id="pvs"></span></div><img id="pvi" alt="Предпросмотр кадра" style="width:100%;aspect-ratio:9/16;object-fit:contain;background:#000;border-radius:var(--r2);border:1px solid var(--line)"></aside></dialog>
 <dialog id="mini"><h3 id="mini_t"></h3><div id="mini_b"></div><div class="bt"><button id="mini_ok"></button><button class="sec" id="mini_x">Отмена</button></div></dialog>
+<dialog id="addlg" aria-labelledby="adh"><h3 id="adh"></h3><div id="adr">
+ <label class="chk"><input type="radio" name="adt" value="start"> В начале, с 3-й секунды</label>
+ <label class="chk"><input type="radio" name="adt" value="middle"> В середине</label>
+ <label class="chk"><input type="radio" name="adt" value="late"> Ближе к концу</label>
+ <label class="chk"><input type="radio" name="adt" value="none"> Без рекламы</label></div>
+ <div class="hint" id="adn"></div><input id="adp" placeholder="Путь к файлу рекламы" aria-label="Путь к файлу рекламы" hidden>
+ <button class="sec sm" id="adpick">Другой файл…</button>
+ <div class="bt"><button id="adok"></button><button class="sec" id="adx">Отмена</button></div></dialog>
 <dialog id="cmd" aria-label="Палитра команд"><input id="cmdq" placeholder="Что сделать? (Ctrl+K)" autocomplete="off"><ul id="cmdl"></ul></dialog>
 <dialog id="cheat"><h3>Горячие клавиши</h3><table>
  <tr><td><kbd>Ctrl+K</kbd></td><td>Палитра команд</td></tr><tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></td><td>Автопилот, Нарезка, Клипы</td></tr>
@@ -585,6 +593,7 @@ function adHtml(p){const L=p.ads||[];
    <label>С секунды<input class="adk" data-k="at" type="number" min="0" step="0.5" value="${+a.at||0}"></label>
    <label>По секунду (0 — пока не кончится)<input class="adk" data-k="until" type="number" min="0" step="0.5" value="${+a.until||0}"></label>`}</div></div>`).join('')
   :`<div class="hint" style="margin:var(--s1) 0">Видео или картинка. Ляжет на каждый клип этой связки: поверх один раз или с паузой основного видео.</div>`)
+  +(L.length?`<label>Когда показывать (для автопилота)<select class="adtime">${opts({'':'Как задано у баннера',start:'В начале, с 3-й секунды',middle:'В середине',late:'Ближе к концу'},p.ad_time||'')}</select></label>`:'')
   +(L.length<5?`<button class="sec sm" data-m="ad" style="margin-top:var(--s2)">${L.length?'Ещё баннер':'Вставить баннер'}</button>`:'')+`</div>`}
 const STAT_D={7:'7 дней',28:'28 дней',90:'90 дней',365:'год',0:'всё время'};
 function statHtml(p,ok){if(!ok)return '';
@@ -665,6 +674,7 @@ $('links').addEventListener('change',async e=>{if(e.target.classList.contains('l
   if(e.target.dataset.k=='times'){const T=e.target.value.split(/[,; ]+/).map(x=>x.trim()).filter(Boolean);
     if(!T.every(x=>/^([01]?\d|2[0-3]):[0-5]\d$/.test(x))){fail('Время пиши так: 12:00, 18:00');return}p.publish_times=T.map(x=>x.padStart(5,'0'))}else p.max_clips=Math.max(0,Math.min(50,+e.target.value||0));
   await saveAll();toast('Расписание сохранено','info');apRender(window._s,true);return}
+ if(e.target.classList.contains('adtime')){const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id);if(!p)return;p.ad_time=e.target.value;await saveAll();toast('Сохранено','info');return}
  if(e.target.classList.contains('vfmt')){const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id);if(!p)return;p.video_format=e.target.value;apKey='';await saveAll();toast('Формат сохранён','info');return}
  if(e.target.id=='stdays'){ls('klipper-stdays',e.target.value);loadStats(e.target.closest('.link-c').dataset.id);return}
  if(e.target.classList.contains('adk')){const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id),a=p&&(p.ads||[])[+e.target.closest('.adi').dataset.i];
@@ -676,10 +686,11 @@ $('links').addEventListener('click',async e=>{const b=e.target.closest('button[d
  const mn=card.querySelector('.mn');if(mn)mn.open=false;
  if(m=='ytc'){await saveAll();ytStart(p.id)}
  else if(m=='make'){const src=(p.sources||[])[0];if(!src){fail('У связки нет канала стримера');return}
-  await saveAll();const r=await post('/api/start',{source:src,profile:p.id,latest:true,settings:read()});if(r.error)fail(r.error);else toast('Режу свежую запись, это займёт несколько минут','info')}
+  const ad=await askAd(p.id,'Когда показать рекламу?','Начать нарезку');if(!ad)return;
+  await saveAll();const r=await post('/api/start',{source:src,profile:p.id,latest:true,ad,settings:read()});if(r.error)fail(r.error);else toast('Режу свежую запись, это займёт несколько минут','info')}
  else if(m=='stref')loadStats(p.id,true)
  else if(m=='folder'){const r=await post('/api/open',{profile:p.id});if(r&&r.error)fail(r.error)}
- else if(m=='pick'){const go=async src=>{await saveAll();const r=await post('/api/start',{source:src,profile:p.id,settings:read()});if(r.error)fail(r.error);else toast('Режу выбранную запись','info')};
+ else if(m=='pick'){const go=async src=>{const ad=await askAd(p.id,'Когда показать рекламу?','Начать нарезку');if(!ad)return;await saveAll();const r=await post('/api/start',{source:src,profile:p.id,ad,settings:read()});if(r.error)fail(r.error);else toast('Режу выбранную запись','info')};
   mini('Какую запись резать?','<div id="rec_l" class="hint">Ищу записи…</div><label>Или вставь ссылку на запись</label><input id="rec_u" placeholder="https://…" autocomplete="off">','Резать',async()=>{
    const u=$('rec_u').value.trim(),c=document.querySelector('input[name=rec]:checked'),src=u||(c&&c.value);if(!src){fail('Выбери запись или вставь ссылку');return false}await go(src)});
   post('/api/records',{profile:p.id}).then(r=>{const l=$('rec_l');if(!l)return;if(r.error){l.textContent=r.error;return}
@@ -696,9 +707,26 @@ $('links').addEventListener('click',async e=>{const b=e.target.closest('button[d
  if(m=='tg')$('mn_find').onclick=async()=>{await saveAll();const r=await post('/api/tg/connect',{token:$('mn_tok').value.trim(),profile:p.id});if(r.error)fail(r.error);else{$('mn_chat').value=r.chat;toast('Чат найден')}}});
 function profSel(){const L=PL(),o=$('prof').value;$('profw').style.display=L.length?'block':'none';
  $('prof').innerHTML=L.map(p=>`<option value="${esc(p.id)}">${esc(p.name||'Без названия')}</option>`).join('');if(L.some(p=>p.id==o))$('prof').value=o}
+// --- когда показывать рекламу ---
+function askAd(pid,title,ok){const d=$('addlg'),p=PL().find(x=>x.id==pid)||{},own=(p.ads||[])[0],any=PL().flatMap(x=>x.ads||[])[0];
+ const set=read().ad_file||'',linked=(own&&own.file)||set;let file=linked?'':(any?any.file:'');
+ const t=p.ad_time||ls('klipper-adtime')||(linked||file?'middle':'none');d.querySelector(`[name=adt][value=${t}]`).checked=true;
+ const show=()=>$('adn').textContent=file?'Файл: '+bn(file):linked?'Файл: '+bn(linked):'Файл рекламы не выбран';show();
+ $('adh').textContent=title;$('adok').textContent=ok;$('adp').hidden=true;$('adp').value='';
+ $('adpick').onclick=async()=>{if(noWin()){$('adp').hidden=false;$('adp').focus();return}const v=await window.pywebview.api.pick_media('banner');if(v){file=v;show();if($('adr').querySelector(':checked').value=='none')d.querySelector('[value=middle]').checked=true}};
+ return new Promise(res=>{const done=v=>{d.onclose=null;d.close();res(v)};d.onclose=()=>res(null);$('adx').onclick=()=>done(null);
+  $('adok').onclick=()=>{const time=d.querySelector('[name=adt]:checked').value,f=$('adp').value.trim()||file;
+   if(time!='none'&&!f&&!linked){fail('Выбери файл рекламы: «Другой файл…»');return}ls('klipper-adtime',time);done({time,file:f})};d.showModal()})}
+document.addEventListener('click',async e=>{const b=e.target.closest('.adredo');if(!b)return;
+ await loadReady();const marked=RD.filter(c=>RDSEL.has(c.file)),L=view=='pub'&&marked.length?marked:RD;if(!L.length){fail('Готовых клипов нет');return}
+ const ad=await askAd('','Реклама в готовых клипах: '+L.length,'Переделать');if(!ad)return;const all=document.querySelectorAll('.adredo');all.forEach(x=>x.disabled=true);let n=0,bad=0;
+ for(const c of L){b.textContent=`Переделываю ${++n} из ${L.length}…`;
+  try{const r=await post('/api/ads/apply',{file:c.file,time:ad.time,adfile:ad.file,settings:read()});if(r.error){bad++;fail(r.error)}else ver[c.file]=Date.now()}catch(x){bad++}}
+ all.forEach(x=>{x.disabled=false;x.textContent='Вставить рекламу'});drawClips();loadReady();if(n>bad)toast('Переделано клипов: '+(n-bad))});
 // --- запуск вручную, клипы ---
 $('go').onclick=async()=>{const src=$('source').value.trim();if(!src){fail('Укажи ссылку или файл');return}
- const r=await post('/api/start',{source:src,settings:read()});$('err').textContent=r.error||'';if(r.error){fail(r.error);return}shown='';CL=[];dead.clear();repl={};KEEP.clear();drawClips()};
+ const ad=await askAd('','Когда показать рекламу?','Начать нарезку');if(!ad)return;
+ const r=await post('/api/start',{source:src,ad,settings:read()});$('err').textContent=r.error||'';if(r.error){fail(r.error);return}shown='';CL=[];dead.clear();repl={};KEEP.clear();drawClips()};
 $('stop').onclick=()=>post('/api/cancel');$('open').onclick=()=>post('/api/open');
 const fmt=t=>{t=Math.floor(t);const h=Math.floor(t/3600),m=Math.floor(t%3600/60),p=n=>String(n).padStart(2,'0');return (h?h+':'+p(m):m)+':'+p(t%60)};
 let CL=[],KEEP=new Set(),dead=new Set(),repl={},ver={},RUN=false;
@@ -728,7 +756,7 @@ let RD=[];const RDSEL=new Set(),relUrl=r=>'/clip/'+r.split('/').map(encodeURICom
 const nice=w=>w.slice(8,10)+'.'+w.slice(5,7)+' в '+w.slice(11,16);
 async function loadReady(){try{RD=(await post('/api/ready',{})).clips||[]}catch(e){return}
  $('ready').innerHTML=RD.length?RD.map(c=>{const poster=c.thumb?relUrl(c.rel.replace(/[^/]*$/,'')+bn(c.thumb)):'',f=encodeURIComponent(c.file);
-  return `<div class="clip" data-f="${f}"><div class="th"><video src="${esc(relUrl(c.rel))}"${poster?` poster="${esc(poster)}"`:''} controls playsinline preload="${poster?'none':'metadata'}"></video></div>
+  return `<div class="clip" data-f="${f}"><div class="th"><video src="${esc(relUrl(c.rel)+(ver[c.file]?'?r='+ver[c.file]:''))}"${poster?` poster="${esc(poster)}"`:''} controls playsinline preload="${poster?'none':'metadata'}"></video></div>
   <div class="ti">${esc(c.title||bn(c.file))}</div><div class="when${c.error?' bad':c.when?' set':''}">${c.error?esc(c.error):c.when?'Выйдет '+esc(nice(c.when)):'Время не назначено'}</div>
   <label class="chk keep"><input type="checkbox" class="pk"${RDSEL.has(c.file)?' checked':''}> Отметить</label>
   <div class="b"><button class="sm pri" data-p="plan">${c.when?'Изменить время':'Запланировать'}</button><button class="sm sec" data-p="del">Удалить</button></div></div>`}).join(''):'<div class="empty">Все нарезанные клипы опубликованы, или их ещё нет.</div>'}

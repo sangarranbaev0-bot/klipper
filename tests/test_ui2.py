@@ -253,6 +253,7 @@ def test_manual_and_clips_tabs(ui):
     pg.click("#nav b[data-v=manual]")
     pg.fill("#source", "/nope.mp4")
     pg.press("#source", "Enter")
+    pg.click("#adok")
     pg.wait_for_timeout(500)
     assert reqs and json.loads(reqs[0])["source"] == "/nope.mp4"
 
@@ -409,6 +410,7 @@ def test_signals_and_search(ui, monkeypatch):
     pg.wait_for_selector("#cutq")
     assert pg.locator("#sres b >> nth=1").inner_text() == "вот <b>она</b> фраза"
     pg.click("#cutq")
+    pg.click("#adok")
     pg.wait_for_timeout(300)
     assert starts and starts[0]["settings"]["words"] == "фраза" and starts[0]["settings"]["phrase_only"] is True
 

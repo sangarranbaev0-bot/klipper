@@ -65,7 +65,8 @@ DEFAULTS = {
     "overlay_image": "", "overlay_pos": "bottom", "overlay_size": 60,  # картинка/логотип поверх (ширина, % кадра)
     "blur_on": True,        # размытие включено (области остаются в настройках, даже когда выключено)
     "particles": "",        # snow | sparks | "" — частицы поверх клипа
-    "ad_file": "", "ad_when": "middle",   # свой рекламный ролик: middle | end | секунда
+    "ad_file": "", "ad_when": "middle", "ad_time": "",  # ad_time: start | middle | late, выбор перед нарезкой
+      # свой рекламный ролик: middle | end | секунда
     "part_text": "",        # подпись у частей, например «Часть {n} из {total}»
     "update_repo": "sangarranbaev0-bot/klipper",      # «владелец/репозиторий» на GitHub, где лежат релизы
     "twitch_client": "",    # свой Client-ID, если встроенный перестал работать
@@ -740,10 +741,13 @@ def make_ass(words, cfg, label="", hook="", hi=None):
     return head + "\n".join(lines) + "\n"
 
 
+MORE = 20  # на сколько секунд клип можно продлить, чтобы мысль договорили
+
+
 def snap_to_phrases(words, start, end, dur, cfg):
     """Подгоняет границы клипа под фразы. words — [(слово, с, по)] в секундах всего видео.
     Фраза кончается на паузе от 0.5 с или на . ? ! …  Начало сдвигается не больше чем на 3 с раньше,
-    конец продлевается не больше чем на 4 с (и не за длину видео). Нет слов или выключено: без изменений."""
+    конец продлевается до конца мысли, не больше чем на MORE с (и не за длину видео). Нет слов или выключено: без изменений."""
     if not (cfg.get("snap_phrases") and words):
         return start, end
     ph, cur = [], [words[0]]
@@ -757,10 +761,14 @@ def snap_to_phrases(words, start, end, dur, cfg):
         if ps + 0.05 < start < pe - 0.05 and start - ps <= 3:
             start = max(0.0, ps - 0.1)
             break
-    for ps, pe in ph:
-        if ps + 0.05 < end < pe - 0.05 and pe - end <= 4:
-            end = min(float(dur), pe + 0.15)
-            break
+    # конец: тянем до конца мысли — длинной паузы или конца предложения с паузой, а не до ближайшего вздоха
+    gaps = [(w[2], (words[i + 1][1] - w[2]) if i + 1 < len(words) else math.inf, w[0].rstrip().endswith((".", "?", "!", "…")))
+            for i, w in enumerate(words)]
+    stop = next((e for e, g, dot in gaps if (g >= 1.0 or dot and g >= 0.35) and e + g > end), None)
+    if stop is None or stop > end + MORE:  # говорят без остановки: берём самую длинную паузу в пределах запаса
+        stop = max(((g, e) for e, g, _ in gaps if end <= e <= end + MORE and g < math.inf), default=(0, None))[1]
+    if stop is not None and stop > end - 0.05:
+        end = min(float(dur), stop + 0.15)
     return start, end
 
 
@@ -892,12 +900,9 @@ def _cut_clip(src, m, out, cfg, words, work):
         except Exception as e:
             m["_x"] = {}
             warn.append(f"метаданные не созданы: {e}")
-    if cfg["ad_file"]:
-        insert_ad(out, cfg["ad_file"], cfg["ad_when"])
-    if cfg.get("banners"):  # баннеры связки: до заставок, время считается по самому клипу
-        extras.apply_banners(out, cfg["banners"])
     if cfg["intro_file"] or cfg["outro_file"]:
         extras.wrap_clip(out, cfg["intro_file"], cfg["outro_file"])
+    add_ads(out, cfg)  # последней: копия без рекламы позволяет потом переставить её
     return "; ".join(warn) or None
 
 
@@ -976,12 +981,75 @@ def _finalize(src, out, m, raw, words, x, cfg, rm, warn):
     return res
 
 
+CLEAN = "_без_рекламы"  # копии клипов без рекламы, удаляются вместе с клипом
+AD_TIMES = ("start", "middle", "late")
+
+
+def clean_copy(clip):
+    return os.path.join(os.path.dirname(os.path.abspath(clip)), CLEAN, os.path.basename(clip))
+
+
+def pick_ad(cfg, when, file=""):
+    """Настройки с выбором пользователя: когда показать рекламу и, если указан, другой файл."""
+    if when == "none":
+        return {**cfg, "ad_file": "", "banners": [], "ad_time": ""}
+    out = {**cfg, "ad_time": when if when in AD_TIMES else ""}
+    if file:
+        if file.lower().endswith(extras.IMG_EXT):
+            out.update(ad_file="", banners=[{"file": file, "mode": "over", "size": 60, "pos": "bottom", "dur": 5}])
+        else:
+            out.update(ad_file=file, banners=[])
+    return out
+
+
+def _put_ads(clip, cfg):
+    banners = cfg.get("banners") or []
+    at = None
+    if cfg.get("ad_time") in AD_TIMES:
+        total = duration(clip)
+        at = {"start": min(3.0, total / 2), "middle": total / 2, "late": total * 0.8}[cfg["ad_time"]]
+        # баннер «по кругу» идёт весь клип, время ему не нужно
+        banners = [b if b.get("loop") else {**b, "at": at, "until": 0} for b in banners]
+    if cfg["ad_file"]:
+        insert_ad(clip, cfg["ad_file"], cfg["ad_when"] if at is None else at)
+    if banners:
+        extras.apply_banners(clip, banners)
+
+
+def add_ads(clip, cfg):
+    if cfg["ad_file"] or cfg.get("banners"):
+        keep = clean_copy(clip)
+        os.makedirs(os.path.dirname(keep), exist_ok=True)
+        shutil.copy2(clip, keep)
+        _put_ads(clip, cfg)
+
+
+def redo_ads(clip, cfg):
+    """Ставит рекламу в готовый клип заново (без рекламы в настройках — убирает). Ошибка клип не портит."""
+    keep = clean_copy(clip)
+    if not os.path.isfile(keep):
+        os.makedirs(os.path.dirname(keep), exist_ok=True)
+        shutil.copy2(clip, keep)
+    tmp = keep + ".new.mp4"
+    try:
+        shutil.copyfile(keep, tmp)
+        _put_ads(tmp, cfg)
+        shutil.copystat(keep, tmp)  # срок хранения считается от нарезки, не от вставки рекламы
+        os.replace(tmp, clip)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
 def insert_ad(clip, ad, when="middle"):
     """Вставляет свой рекламный ролик в клип: в середину, в конец или на секунде N."""
     if not os.path.isfile(ad):
         raise FileNotFoundError("Реклама не найдена: " + ad)
     total = duration(clip)
     t = total / 2 if when == "middle" else total if when == "end" else min(float(when), total)
+    if extras.alpha_info(ad)[0]:  # прозрачный ролик ложится поверх видео, иначе вместо прозрачности был бы чёрный фон
+        extras.apply_banners(clip, [{"file": ad, "mode": "over", "size": 100, "pos": "center", "at": t}])
+        return
     has_a = "Audio:" in subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", ad], capture_output=True, text=True, encoding="utf8", errors="replace",
                                        **NO_WINDOW).stderr
     fmt = "aformat=sample_rates=44100:channel_layouts=stereo"
@@ -1293,12 +1361,9 @@ def compile_video(done, said, name, out_dir, cfg, log):
         for p in [lst] + [c["file"] for c in done]:
             if os.path.exists(p):
                 os.remove(p)
-    if cfg["ad_file"]:
-        insert_ad(out, cfg["ad_file"], cfg["ad_when"])
-    if cfg.get("banners"):
-        extras.apply_banners(out, cfg["banners"])
     if cfg["intro_file"] or cfg["outro_file"]:
         extras.wrap_clip(out, cfg["intro_file"], cfg["outro_file"])
+    add_ads(out, cfg)
     m = {"peak": None, "start": 0, "end": duration(out), "score": max(c["score"] for c in done)}
     x = _finalize("", out, m, words, words, np.zeros(0, np.float32), cfg, None, [])
     best = max(done, key=lambda c: c["rating"])
@@ -1366,7 +1431,8 @@ def run(source, out_dir, cfg, log, progress, cancel):
     log(f"Видео {int(dur // 60)} мин. Ищу яркие моменты по звуку…")
     feats = {}
     rms = audio_energy(source, cfg["start"], end, cancel, lambda f: progress(0.15 + f * 0.25), dur, feats)
-    need_words = cfg["subtitles"] or cfg["mask_profanity"] or cfg["skip_casino"] or cfg["find_wow"] > 0
+    need_words = (cfg["subtitles"] or cfg["mask_profanity"] or cfg["skip_casino"] or cfg["find_wow"] > 0
+                  or cfg["snap_phrases"] and cfg["mode"] != "parts")
     model_err = None
     if (need_words or cfg["words"].strip()) and not model_ready(cfg["whisper_model"]):
         step = [-1]
@@ -1449,7 +1515,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
         raise RuntimeError("Ярких моментов не нашлось. Уменьши отступы или длину минимального промежутка.")
     want = min(want, len(cand))
     log(f"Кандидатов: {len(cand)}. Режу клипы…")
-    snap = cfg["snap_phrases"] and cfg["subtitles"] and cfg["mode"] != "parts"
+    snap = cfg["snap_phrases"] and cfg["mode"] != "parts"
     # два клипа режутся одновременно только на 4+ ядрах: энкодер x264 и так занимает все ядра
     workers = 2 if (os.cpu_count() or 1) >= 4 else 1
     done, jobs, failed = [], [], []
@@ -1514,7 +1580,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
             if need_words:
                 try:
                     back = 6 if cfg["extend_start"] else 3
-                    ws, we = (max(0.0, m["start"] - back), min(sdur, m["end"] + 4)) if snap else (m["start"], m["end"])
+                    ws, we = (max(0.0, m["start"] - back), min(sdur, m["end"] + MORE + 2)) if snap else (m["start"], m["end"])
                     raw = transcribe_clip(src, ws, we, cfg)
                     if snap:  # слова вокруг клипа нужны, чтобы найти границы фраз
                         a2, b2 = snap_to_phrases([(w, ws + s_, ws + e_) for w, s_, e_ in raw], m["start"], m["end"], sdur, cfg)
@@ -1598,6 +1664,7 @@ def rerender(meta_path, start, end, edits, cfg, out=None, cancel=None):
             ws.append((t.strip(), max(0.0, w["s"] - start), min(end - start, w["e"] - start)))
     cfg = {**DEFAULTS, **saved, **(cfg or {})}
     cfg["video_format"] = saved.get("video_format", "shorts")  # правка не меняет формат готового клипа
+    cfg["ad_time"] = saved.get("ad_time", "")
     if cfg["video_format"] != "shorts":
         cfg["layout"] = "wide"
     folder = os.path.dirname(os.path.abspath(meta_path))

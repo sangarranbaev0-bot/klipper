@@ -1,3 +1,4 @@
+import pathlib
 import sys
 """Новые функции клиппера: автозумы, стили субтитров, паузы, хук, звук, вставки, поиск, метаданные, rerender, сигналы."""
 import json
@@ -474,3 +475,45 @@ def test_compilation_and_wide_video_render(tmp_path):
     one = core.run(src, str(tmp_path / "o2"), {**cfg, "video_format": "video", "video_n": 1, "video_min": 1},
                    lambda s: None, lambda f: None, None)
     assert extras.clip_size(one[0]["file"]) == (1920, 1080) and "#shorts" not in one[0]["tags"]
+
+
+def test_ad_time_redo_and_transparent_banner(tmp_path):
+    import subprocess
+    from klipper import extras
+
+    def ff(*a):
+        subprocess.run([core.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", *a], check=True)
+
+    def px(f, t, x, y):
+        r = subprocess.run([core.ffmpeg_exe(), "-loglevel", "error", "-ss", str(t), "-i", f, "-frames:v", "1",
+                            "-vf", f"format=rgb24,crop=1:1:{x}:{y}", "-f", "rawvideo", "-"], capture_output=True, check=True)
+        return tuple(r.stdout[:3])
+
+    clip, ad = str(tmp_path / "c.mp4"), str(tmp_path / "ad.webm")
+    ff("-f", "lavfi", "-i", "color=blue:s=1080x1920:d=10:r=30", "-pix_fmt", "yuv420p", clip)
+    ff("-f", "lavfi", "-i", "color=red@0.0:s=200x200:d=2:r=30,format=rgba,drawbox=x=50:y=50:w=100:h=100:color=red@1:t=fill:replace=1",
+       "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", ad)
+    assert extras.alpha_info(ad)[0]
+    cfg = core.pick_ad({**core.DEFAULTS}, "start", ad)
+    core.redo_ads(clip, cfg)
+    assert abs(core.duration(clip) - 10) < 0.3  # прозрачный ролик лёг поверх, клип не удлинился
+    assert px(clip, 3.5, 540, 960)[0] > 200  # сам баннер
+    assert px(clip, 3.5, 20, 960 - 520)[2] > 200  # прозрачная часть: видно видео, не чёрный фон
+    assert px(clip, 1.0, 540, 960)[2] > 200  # до 3-й секунды рекламы нет
+    core.redo_ads(clip, core.pick_ad(cfg, "late", ad))  # переставили: старая не остаётся
+    assert px(clip, 3.5, 540, 960)[2] > 200 and px(clip, 8.5, 540, 960)[0] > 200
+    core.redo_ads(clip, core.pick_ad(cfg, "none"))
+    assert px(clip, 8.5, 540, 960)[2] > 200
+
+
+def test_cleanup_removes_clean_copy(tmp_path, monkeypatch):
+    from klipper import watcher
+    monkeypatch.setattr(watcher, "STATE", tmp_path / "state.json")
+    clip = tmp_path / "a_1.mp4"
+    keep = pathlib.Path(core.clean_copy(str(clip)))
+    keep.parent.mkdir()
+    clip.write_bytes(b"x")
+    keep.write_bytes(b"x")
+    watcher.made_add([{"file": str(clip)}])
+    watcher.cleanup({"keep_days": 1}, [tmp_path], now=clip.stat().st_mtime + 2 * 86400)
+    assert not clip.exists() and not keep.exists()

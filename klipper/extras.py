@@ -667,6 +667,16 @@ def _bg(b):
     return f",colorkey={c}:{sim}:0.1"
 
 
+def alpha_info(f):
+    """(есть ли прозрачность, ключи декодера). Обычный декодер webm прозрачность теряет, и фон становится чёрным."""
+    from . import core
+    s = subprocess.run([core.ffmpeg_exe(), "-hide_banner", "-i", f], capture_output=True, text=True, encoding="utf8",
+                       errors="replace", **core.NO_WINDOW).stderr
+    if re.search(r"alpha_mode\s*:\s*1", s, re.I):
+        return True, ["-c:v", "libvpx-vp9" if "Video: vp9" in s else "libvpx"]
+    return bool(re.search(r"Video:.*?(yuva|argb|rgba|bgra|abgr|gbrap)", s)), []
+
+
 def _banner_src(b):
     """Входные ключи ffmpeg и длина баннера. Картинка показывается b['dur'] секунд."""
     from . import core
@@ -679,7 +689,7 @@ def _banner_src(b):
     d = core.duration(f)
     if d <= 0:
         raise ValueError("Баннер не читается: " + f)
-    return ["-i", f], min(d, 60.0), has_audio(f)
+    return [*alpha_info(f)[1], "-i", f], min(d, 60.0), has_audio(f)
 
 
 def _banner_over(clip, b, total):
@@ -691,7 +701,7 @@ def _banner_over(clip, b, total):
     if b.get("loop"):  # повторять баннер, пока не кончится показ (для рекламы на весь ролик)
         d, b_audio = end - at, False
         ins = (["-loop", "1", "-framerate", "30", "-t", f"{d:.2f}", "-i", b["file"]] if b["file"].lower().endswith(IMG_EXT)
-               else ["-stream_loop", "-1", "-t", f"{d:.2f}", "-i", b["file"]])
+               else [*alpha_info(b["file"])[1], "-stream_loop", "-1", "-t", f"{d:.2f}", "-i", b["file"]])
     d = min(d, end - at)
     if d <= 0.05:
         return
@@ -724,7 +734,7 @@ def _banner_stop(clip, b, total):
     g = (f"[0:v]trim=0:{t:.3f},setpts=PTS-STARTPTS,{norm}[v1];"
          f"[0:v]trim=start={t:.3f},setpts=PTS-STARTPTS,{norm}[v3];"
          f"[0:v]trim=start={t:.3f},setpts=PTS-STARTPTS,select=eq(n\\,0),loop=loop=-1:size=1,trim=duration={d:.3f},"
-         f"setpts=PTS-STARTPTS,fps=30,eq=brightness=-0.35,format=yuv420p[fz];"
+         f"setpts=PTS-STARTPTS,fps=30,format=yuv420p[fz];"
          f"[1:v]scale={w}:-2,format=rgba{_bg(b)},setpts=PTS-STARTPTS[bv];[fz][bv]overlay=(W-w)/2:(H-h)/2:eof_action=pass,"
          f"setsar=1,format=yuv420p[v2];")
     clip_a = has_audio(clip)
