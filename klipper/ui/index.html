@@ -813,7 +813,8 @@ document.addEventListener('click',async e=>{const b=e.target.closest('.fqb');if(
  if(!src){fail('Укажи источник');return}if(!q){fail('Введи фразу');return}b.disabled=true;
  try{const r=await post('/api/search',{source:src,query:q,settings:read()});if(r.error){fail(r.error);return}FQ=q;const M=r.matches||[];
   $('sres').innerHTML=M.length?`<b>Найдено мест: ${M.length}</b>`+M.slice(0,30).map(m=>`<div>${fmt(m.start)}–${fmt(m.end)} · <b>${esc(m.text)}</b></div>`).join('')+'<button class="sm" id="cutq" style="margin-top:8px">Резать эти места</button>':'<div>Ничего не найдено</div>';
-  if(M.length)$('cutq').onclick=async()=>{const old=read();setField('words',FQ);setField('phrase_only',true);await $('go').onclick();
+  if(M.length)$('cutq').onclick=async()=>{const old=read();setField('words',FQ.trim().split(/\s+/).join(', '));  // как в поиске: любое из слов
+   setField('phrase_only',true);await $('go').onclick();
    setField('words',old.words||'');setField('phrase_only',!!old.phrase_only);await saveAll()}}  // разовый запуск: настройки возвращаем
  catch(x){fail('Поиск не удался')}finally{b.disabled=false}});
 document.addEventListener('keydown',e=>{if(e.key=='Enter'&&e.target.classList.contains('fq'))e.target.parentElement.querySelector('.fqb').click()});

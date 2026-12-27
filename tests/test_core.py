@@ -108,3 +108,12 @@ def test_words_use_absolute_time():
     sc = np.zeros(100)
     got = core.pick_moments(sc, {**core.DEFAULTS, "start": 600, "clips": 1, "word_boost": 5, "skip_start": 0, "min_gap": 10}, extra_hits=[650])
     assert got and got[0]["peak"] in range(648, 653)
+
+
+def test_phrase_boost_matches_like_search(monkeypatch):
+    from klipper import core
+    ws = [("Ну,", 1.0, 1.2), ("это", 2.0, 2.2), ("«жёсть!»", 3.0, 3.4), ("какая", 4.0, 4.4), ("я", 5.0, 5.1), ("ясно", 6.0, 6.2)]
+    monkeypatch.setattr(core, "transcript", lambda *a, **k: ws)
+    hits = lambda q: core.phrase_boost("v", q, "m", 0, 0)
+    assert hits("жесть") == [3.0] and hits("это жесть") == [2.0] and hits("я") == [5.0]
+    assert hits("какая, это") == [2.0, 4.0] and hits("жесть это") == [] and hits(" , ") == []

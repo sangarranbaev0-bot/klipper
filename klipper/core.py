@@ -331,48 +331,42 @@ def transcript(path, model, start=0, end=0, cancel=None, progress=None):
     return out
 
 
-def _stems(words):
-    stems = []
-    for w in re.split(r"[,\n]", words):
-        w = w.strip().lower()
-        if w:
-            stems.append(w if " " in w else w[: max(3, len(w) - 2)])
-    return stems
+def _norm(w):
+    return re.sub(r"[^\w]", "", w.lower()).replace("ё", "е")
+
+
+def _stems(phrase):
+    """Слова фразы без окончаний."""
+    return [t if len(t) < 4 else t[: max(4, len(t) - 2)] for t in map(_norm, phrase.split()) if t]
+
+
+def _hit(word, stem):
+    return word.startswith(stem) if len(stem) >= 4 else word == stem  # короткие слова только целиком
 
 
 def phrase_boost(path, words, model, start, end, cancel=None, progress=None):
-    """[время] там, где в речи встретились нужные слова. Окончания не важны."""
-    stems = _stems(words)
-    if not stems:
+    """[время] там, где в речи встретились нужные слова или фразы (через запятую). Окончания не важны."""
+    phrases = [p for p in map(_stems, re.split(r"[,\n]", words)) if p]
+    if not phrases:
         return []
     ws = transcript(path, model, start, end, cancel, progress)
-    hits = [s for w, s, _ in ws if any(w.lower().strip(" .,!?…").startswith(st) for st in stems if " " not in st)]
-    multi = [st for st in stems if " " in st]
-    if multi:
-        txt, pos = "", []
-        for w, s, _ in ws:
-            pos.append((len(txt), s))
-            txt += w.lower().strip(" .,!?…") + " "
-        for st in multi:
-            for m in re.finditer(re.escape(st), txt):
-                hits.append(max((p for p in pos if p[0] <= m.start()), key=lambda p: p[0])[1])
-    return sorted(hits)
+    toks = [_norm(w) for w, _, _ in ws]
+    return sorted(ws[i][1] for p in phrases for i in range(len(toks) - len(p) + 1)
+                  if all(_hit(toks[i + k], st) for k, st in enumerate(p)))
 
 
 def search_phrases(source, query, cfg, cancel=None):
     """Поиск слов запроса в речи всего видео (или отрезка start/end из настроек): [{start, end, text}]."""
     cfg = {**DEFAULTS, **cfg}
-    toks = [t for t in re.findall(r"\w+", query.lower()) if t]
-    if not toks:
+    pre = _stems(query)
+    if not pre:
         return []
-    pre = [t if len(t) < 4 else t[: max(4, len(t) - 2)] for t in toks]
     source = os.path.abspath(source)
     if not os.path.isfile(source):
         raise FileNotFoundError("Файл не найден: " + source)
     end = int(cfg["end"]) if cfg["end"] else 0
     ws = transcript(source, cfg["whisper_model"], max(0, int(cfg["start"])), end, cancel)
-    hit = [i for i, (w, _, _) in enumerate(ws) if any((n.startswith(p) if len(t) >= 4 else n == t)
-           for n in [re.sub(r"[^\w]", "", w.lower())] for t, p in zip(toks, pre))]
+    hit = [i for i, (w, _, _) in enumerate(ws) if any(_hit(_norm(w), p) for p in pre)]
     res = []
     for i in hit:  # соседние совпадения ближе 8 секунд склеиваем
         if res and ws[i][1] - ws[res[-1][1]][2] < 8:
@@ -1335,11 +1329,14 @@ def run(source, out_dir, cfg, log, progress, cancel):
                 score[max(0, i_ - 3): i_ + 4] += cfg["find_wow"] / 10 * cfg["word_boost"]
     for a_, b_ in cfg["skip_ranges"]:  # заставки и повторы из режима папки
         score[max(0, int(a_ - cfg["start"])): max(0, int(b_ - cfg["start"]))] = 0
-    if cfg["phrase_only"]:
+    if cfg["phrase_only"] and not cfg["words"].strip():
+        log("Галочка «только мои слова» стоит, а слова не заданы: режу по обычным моментам")
+    elif cfg["phrase_only"]:
         if model_err:
             raise RuntimeError(model_err)
         if not hits:
-            raise RuntimeError("Этих слов в речи не нашлось")
+            raise RuntimeError(f"Этих слов в речи не нашлось: «{cfg['words'].strip()}». Измени слова или сними галочку "
+                               "«Резать только там, где сказаны мои слова»")
         score = np.zeros_like(score)  # остаются только места со словами
     times = _chat_times(url, dur, cfg, log, cancel, progress)
     if times:
