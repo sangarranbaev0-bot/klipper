@@ -334,7 +334,14 @@ def check_update(repo, api="https://api.github.com"):
     from . import VERSION
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo or ""):
         raise ValueError("Впиши репозиторий в виде владелец/название")
-    r = requests.get(f"{api}/repos/{repo}/releases/latest", timeout=15, headers={"Accept": "application/vnd.github+json"})
+    for attempt in range(3):  # обрыв связи с GitHub (VPN, антивирус) часто проходит со второго раза
+        try:
+            r = requests.get(f"{api}/repos/{repo}/releases/latest", timeout=15, headers={"Accept": "application/vnd.github+json"})
+            break
+        except (requests.ConnectionError, requests.Timeout):
+            if attempt == 2:
+                raise ValueError("Нет связи с GitHub. Проверь интернет или включи/выключи VPN и нажми «Обновить» ещё раз")
+            time.sleep(1)
     if r.status_code == 404:
         raise ValueError("У репозитория нет релизов (или он закрыт)")
     r.raise_for_status()
