@@ -1,4 +1,4 @@
-import json, time
+import json, os, time
 import pytest
 from klipper import server, watcher, publish, safe
 from tests.test_server2 import call
@@ -332,3 +332,36 @@ def test_download_note_is_readable_and_log_does_not_grow():
     server.log_line("Скачано 2 МБ")
     assert server.job["log"] == ["Скачано 2 МБ"]
     server.job["log"] = old
+
+
+def test_reconnect_marker_and_countdown(tmp_path, monkeypatch):
+    import sys, types
+
+    class RefreshError(Exception):
+        pass
+
+    class Cred:
+        valid, refresh_token = False, "r"
+
+        def refresh(self, _):
+            raise RefreshError
+
+        def to_json(self):
+            return "{}"
+
+    flow = types.SimpleNamespace(from_client_secrets_file=lambda *a: types.SimpleNamespace(run_local_server=lambda **k: Cred()))
+    for name, attrs in {"google.auth.transport.requests": {"Request": object},
+                        "google.oauth2.credentials": {"Credentials": types.SimpleNamespace(from_authorized_user_file=lambda f: Cred())},
+                        "google_auth_oauthlib.flow": {"InstalledAppFlow": flow}}.items():
+        monkeypatch.setitem(sys.modules, name, types.SimpleNamespace(**attrs))
+    _tok(tmp_path, monkeypatch, [])
+    txt = tmp_path / "channel_a1.txt"
+    txt.write_text("K")
+    os.utime(txt, (1000, 1000))
+    assert publish.yt_until("a1") == 1000 + 7 * 86400 and not publish.yt_expired("a1")
+    with pytest.raises(RuntimeError):
+        publish._creds("", "a1", login=False)
+    assert publish.yt_expired("a1")
+    monkeypatch.setattr(publish, "google_client_path", lambda c="": "x")
+    publish._creds("", "a1", force=True)  # переподключение поверх старого входа
+    assert not publish.yt_expired("a1") and publish.yt_until("a1") > 1000 + 7 * 86400

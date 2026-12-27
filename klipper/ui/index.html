@@ -586,7 +586,7 @@ function statHtml(p,ok){if(!ok)return '';
  <div id="stbox" data-id="${esc(p.id)}" class="hint">Загружаю…</div></div>`}
 const nf=n=>n==null?'скрыто':Number(n).toLocaleString('ru-RU');
 async function loadStats(pid,fresh){const box=$('stbox');if(!box||box.dataset.id!=pid)return;const days=+($('stdays').value||28),p=PL().find(x=>x.id==pid)||{};
- if(p.yt_stats===false){box.textContent='Чтобы видеть статистику, подключи YouTube заново: добавилось разрешение на неё.';return}
+ if(p.yt_stats===false){box.textContent='Чтобы видеть статистику, нажми «Переподключить»: добавилось разрешение на неё.';return}
  box.textContent='Загружаю…';
  try{const r=await post('/api/yt/stats',{profile:pid,days,fresh:!!fresh});if(!box.isConnected)return;
   if(r.error){box.textContent=r.error;return}
@@ -598,11 +598,16 @@ function schedHtml(p){const t=(p.publish_times||[]).join(', ');
   <div class="row"><label>Время выкладки (каждый день, через запятую)<input class="sch" data-k="times" value="${esc(t)}" placeholder="12:00, 18:00" autocomplete="off"></label>
   <label>Клипов с одной записи<input class="sch" data-k="max" type="number" min="0" max="50" value="${+p.max_clips||0}"></label></div>
   <div class="hint">${t?'Клипы встают в очередь на эти часы по одному.':'Время пустое: клипы выкладываются сразу после нарезки.'} 0 клипов — выкладывать все. Лучшие идут первыми.</div></div>`}
+function ytLeft(p){const h=Math.floor((p.yt_until*1000-Date.now())/36e5);
+ return !p.yt_until?'':h<0?'7 дней прошли: Google может попросить войти снова.':'Следующее переподключение через '+(h>=24?Math.floor(h/24)+' дн '+h%24+' ч':h?h+' ч':'меньше часа')}
+function reHtml(p,ok){const w=Y.profile==p.id&&Y.state=='waiting',dead=ok&&p.yt_expired;
+ const msg=w?'Открыл браузер Google: войди и выбери канал…':Y.profile==p.id&&Y.state=='error'?Y.err||'Не удалось подключить YouTube':ok&&!dead?ytLeft(p):'';
+ return `<div style="margin-top:var(--s2)">${!ok?'<span class="pill warn">YouTube не подключён</span> ':dead?'<span class="pill warn">YouTube просит переподключить</span> ':''}<button class="${!ok||dead?'sm':'link'}" data-m="ytc"${w?' disabled':''}>${ok?'Переподключить':'Подключить YouTube'}</button>${msg?`<div class="hint" style="margin:0" role="status">${esc(msg)}</div>`:''}</div>`}
 function linkHtml(p,s){const ok=ytOk(p),nm=ytName(p),pl=PLN[platOf((p.sources||[])[0]||'')]||'',run=!!(s&&s.running);
  return `<div class="card link-c" data-id="${esc(p.id)}" role="tabpanel"><div class="lh"><div><div class="lt">${esc(p.name||'Стример')} → ${esc(ok&&nm?nm:'Мой канал')}</div>
   <div class="ls">${esc(pl)}${pl?' · ':''}${esc((p.sources||[]).join(', '))}</div></div>
   <details class="mn"><summary aria-label="Меню связки">⋯</summary><div class="pop"><button data-m="rename">Переименовать</button>${ok?'<button data-m="ytoff">Отключить YouTube</button>':''}<button data-m="tg">Добавить Telegram</button><button class="danger" data-m="del">Удалить</button></div></details></div>
-  ${ok?'':`<div style="margin-top:var(--s2)"><span class="pill warn">YouTube не подключён</span> <button class="sm" data-m="ytc">Подключить YouTube</button></div>`}
+  ${reHtml(p,ok)}
   <div class="acts"><button data-m="make"${run?' disabled':''}>${run?'Идёт нарезка…':'Сделать клип'}</button><button class="sec" data-m="pick"${run?' disabled':''}>Выбрать запись…</button><button class="link" data-m="folder">Открыть папку</button></div>
   <div class="hint">«Сделать клип» берёт последний стрим. «Выбрать запись» — любой из недавних или по ссылке.</div>
   ${run&&s.link==p.id?'<div class="lprog" role="status"><div id="lpst"></div><div class="pbar"><i id="lpbar"></i></div><div class="hint" id="lpeta" style="margin:0"></div></div>':''}
@@ -635,7 +640,7 @@ function apRender(s,force){s=s||window._s||{plan:[]};const L=PL().filter(p=>p.id
  $('wiz').style.display=showW?'':'none';$('wz_x').style.display=L.length?'':'none';$('addlink').style.display=L.length&&!showW?'':'none';
  $('wz_go').textContent=watching?'Добавить связку':'Включить автопилот';
  if(!L.some(p=>p.id==selLink))selLink=(L[0]||{}).id||'';
- const k=JSON.stringify([L,(s.plan||[]).filter(p=>p.profile),Y,watching,wizPid,wizOpen,selLink,!!s.running,s.link||'']);if(!force&&(k==apKey||document.querySelector('#links .mn[open],#links input:focus,#links select:focus')))return;apKey=k;
+ const k=JSON.stringify([L,(s.plan||[]).filter(p=>p.profile),Y,watching,wizPid,wizOpen,selLink,!!s.running,s.link||'',L.map(ytLeft)]);if(!force&&(k==apKey||document.querySelector('#links .mn[open],#links input:focus,#links select:focus')))return;apKey=k;
  $('ltabs').innerHTML=showW?'':L.map(p=>`<b class="chip${p.id==selLink?' on':''}" role="tab" aria-selected="${p.id==selLink}" tabindex="0" data-id="${esc(p.id)}">${esc(p.name||'Стример')}</b>`).join('');
  const cur=L.find(p=>p.id==selLink);$('links').innerHTML=cur&&!showW?linkHtml(cur,s):'';if(cur&&!showW){loadLinkClips(cur.id);loadStats(cur.id)}
  $('wz_ytst').innerHTML='';

@@ -91,7 +91,8 @@ def public_settings():
     d = load_settings()
     d.update({k: "***" for k in SECRETS if d.get(k)})
     d["profiles"] = [dict(p, tg_token="***" if p.get("tg_token") else "", yt_ok=publish.yt_ok(p["id"]),
-                          yt_channel=publish.yt_channel(p["id"]), yt_stats=publish.yt_stats_ok(p["id"])) for p in d.get("profiles", [])]
+                          yt_channel=publish.yt_channel(p["id"]), yt_stats=publish.yt_stats_ok(p["id"]),
+                          yt_until=publish.yt_until(p["id"]), yt_expired=publish.yt_expired(p["id"])) for p in d.get("profiles", [])]
     return d
 
 
@@ -795,6 +796,7 @@ class H(BaseHTTPRequestHandler):
             def auth():
                 try:
                     title = publish.yt_connect(client, p["id"])
+                    STATS.clear()
                     YT.update(state="ok", channel=title)
                     log_line(f"YouTube подключён: {title}")
                 except Exception as e:

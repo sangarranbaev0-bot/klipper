@@ -71,15 +71,38 @@ def yt_channel(name=""):
         return ""
 
 
+TOKEN_DAYS = 7  # проект Google в режиме Testing: вход действует 7 дней
+
+
+def yt_until(name=""):
+    """Когда (unix-время) Google попросит войти снова: считаем от последнего входа."""
+    try:
+        return int(os.path.getmtime(_tok(name, "txt"))) + TOKEN_DAYS * 86400
+    except OSError:
+        return 0
+
+
+def yt_expired(name=""):
+    """Google уже отказал сохранённому входу."""
+    return os.path.isfile(_tok(name, "dead"))
+
+
+def _alive(name):
+    try:
+        os.unlink(_tok(name, "dead"))
+    except OSError:
+        pass
+
+
 def yt_disconnect(name=""):
-    for ext in ("json", "txt"):
+    for ext in ("json", "txt", "dead"):
         try:
             os.unlink(_tok(name, ext))
         except OSError:
             pass
 
 
-def _creds(secrets_file="", name="", login=True):
+def _creds(secrets_file="", name="", login=True, force=False):
     """Вход в YouTube. У каждого профиля свой токен в папке пользователя, а не рядом с программой (она может быть только для чтения)."""
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
@@ -90,21 +113,27 @@ def _creds(secrets_file="", name="", login=True):
         if not secrets_file:
             raise RuntimeError("Нет файла доступа Google (client_secret.json)")
     cred = None
-    if os.path.exists(tok):
+    if os.path.exists(tok) and not force:  # force: «Переподключить» всегда открывает вход Google
         try:
             cred = Credentials.from_authorized_user_file(tok)  # права берём из самого токена: старый токен без статистики продолжает грузить видео
             if not cred.valid:
                 if not cred.refresh_token:
                     raise ValueError
                 cred.refresh(Request())
+                _alive(name)
         except Exception as e:
             if type(e).__name__ != "RefreshError" and not isinstance(e, ValueError):
                 raise  # нет сети и подобное: не открываем вход заново
             cred = None  # токен старый, отозван или без нужных прав: входим заново
+            with open(_tok(name, "dead"), "w"):
+                pass  # интерфейс покажет «Переподключить»
     if cred is None and not login:
-        raise RuntimeError("Нужно заново подключить YouTube")
+        raise RuntimeError("YouTube просит переподключить: нажми «Переподключить»")
     if cred is None:
         cred = InstalledAppFlow.from_client_secrets_file(secrets_file, SCOPES).run_local_server(port=0)
+        _alive(name)
+        if os.path.exists(_tok(name, "txt")):
+            os.utime(_tok(name, "txt"))  # новый вход: отсчёт 7 дней заново
     os.makedirs(TOKENS, exist_ok=True)
     safe.write_json(tok, json.loads(cred.to_json()))
     return cred
@@ -168,11 +197,19 @@ def yt_clip_stats(name, vid, days=0, build=None):
 def yt_connect(secrets_file="", name=""):
     """Открывает браузер Google: выбери нужный канал. Возвращает его название, дальше загрузки идут без вопросов."""
     from googleapiclient.discovery import build
-    cred = _creds(secrets_file, name)
+    try:
+        with open(_tok(name), encoding="utf8") as f:
+            old = json.load(f)
+    except (OSError, ValueError):
+        old = None
+    cred = _creds(secrets_file, name, force=True)
     items = build("youtube", "v3", credentials=cred).channels().list(part="snippet", mine=True).execute().get("items", [])
     title = items[0]["snippet"]["title"] if items else ""
     if not title:
-        yt_disconnect(name)
+        if old:
+            safe.write_json(_tok(name), old)  # выбрали не тот аккаунт: прежний вход не теряем
+        else:
+            yt_disconnect(name)
         raise RuntimeError("У этого аккаунта Google нет канала YouTube. Создай канал и повтори")
     fd = os.open(_tok(name, "txt"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf8") as f:
