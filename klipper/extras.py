@@ -84,12 +84,30 @@ def zoom_expr(times, pct):
     return f"(1+{p:.3f}*({terms}))"
 
 
-def zoom_filter(times, pct):
+def frame(cfg):
+    """(ширина, высота) готового клипа."""
+    return (1080, 1920) if cfg.get("video_format", "shorts") == "shorts" else (1920, 1080)
+
+
+def clip_size(path):
+    """(ширина, высота) готового видео; не прочиталось: вертикальный клип."""
+    from . import core
+    try:
+        err = subprocess.run([core.ffmpeg_exe(), "-hide_banner", "-i", path], capture_output=True, text=True,
+                             encoding="utf8", errors="replace", **core.NO_WINDOW).stderr
+        w, h = re.search(r"Video:.*?, (\d{2,5})x(\d{2,5})", err).groups()
+        return int(w), int(h)
+    except Exception:
+        return 1080, 1920
+
+
+def zoom_filter(times, pct, size=(1080, 1920)):
     """Фильтры для кадра 1080×1920 (после любой раскладки): scale по кадрам и обрезка обратно по центру."""
     if not times:
         return ""
     z = zoom_expr(times, pct)
-    return f",scale=w='trunc(1080*{z}/2)*2':h='trunc(1920*{z}/2)*2':eval=frame:flags=bilinear,crop=1080:1920"
+    w, h = size
+    return f",scale=w='trunc({w}*{z}/2)*2':h='trunc({h}*{z}/2)*2':eval=frame:flags=bilinear,crop={w}:{h}"
 
 
 # ---------- паузы и «эээ» ----------
@@ -299,10 +317,10 @@ def short(t, n):
     return (" ".join(w[:n]).rstrip(" ,;:-—.") if len(w) > n else " ".join(w))[:80]
 
 
-def make_tags(streamer=""):
+def make_tags(streamer="", shorts=True):
     """Хештеги у всех клипов одни и те же плюс ник стримера."""
     nick = re.sub(r"\W+", "", str(streamer)).lower()
-    return ["#twitch", "#shorts", "#playerok"] + (["#" + nick] if nick else [])
+    return ["#twitch"] + (["#shorts"] if shorts else []) + ["#playerok"] + (["#" + nick] if nick else [])
 
 
 _CPU = []
@@ -322,20 +340,30 @@ def _generate(base, body, timeout):
 
 
 def ai_improve(text, cfg):
-    """(название, описание) в пару слов от локальной Ollama по расшифровке клипа. Нет ответа: None."""
+    """(название, описание) от локальной Ollama по расшифровке клипа. Нет ответа: None."""
     try:
         import requests
         base = _ollama(cfg)
         if not base or not text.strip():
             return None
-        prompt = ("Это расшифровка короткого вертикального видео из стрима. Придумай подписи строго по теме того, "
-                  "что в нём происходит. Название: 2-4 слова. Описание: тоже пара слов (3-6), не повторяй название. "
-                  "Без общих слов вроде «яркий момент», без хештегов, не выдумывай того, чего нет в расшифровке. Пиши на "
-                  "языке расшифровки. Верни ТОЛЬКО JSON {\"title\":\"...\",\"description\":\"...\"}.\nРасшифровка: " + text[:1500])
+        wide = cfg.get("video_format", "shorts") != "shorts"
+        if len(text) > 1500:  # длинное видео: начало, середина и конец, а не только начало
+            mid = len(text) // 2
+            text = text[:500] + " … " + text[mid - 250:mid + 250] + " … " + text[-500:]
+        who = str(cfg.get("streamer") or "").strip()
+        prompt = (f"Ты пишешь заголовки для YouTube-канала с нарезками стримов. Ниже расшифровка "
+                  f"{'горизонтального видео' if wide else 'короткого вертикального видео'}"
+                  f"{' стримера ' + who if who else ''}. Придумай название и описание, чтобы захотелось открыть: "
+                  "интрига, эмоция, юмор или неожиданный вопрос, по желанию один эмодзи. Опирайся только на то, что "
+                  "есть в расшифровке, ничего не выдумывай. Не пересказывай фразы дословно и не пиши «яркий момент», "
+                  "«лучшие моменты», «нарезка стрима». Название: 3-7 слов. Описание: "
+                  f"{'2-3 предложения' if wide else 'одно живое предложение до 15 слов'}, не повторяет название. "
+                  "Без хештегов. Пиши на языке расшифровки. Верни ТОЛЬКО JSON "
+                  "{\"title\":\"...\",\"description\":\"...\"}.\nРасшифровка: " + text)
         r = _generate(base, {"model": str(cfg.get("ollama_model") or "qwen2.5:3b"), "prompt": prompt, "stream": False,
-                             "format": "json", "keep_alive": "10m", "options": {"temperature": 0.7}}, 180)  # первый ответ ждёт загрузку модели
+                             "format": "json", "keep_alive": "10m", "options": {"temperature": 0.95, "repeat_penalty": 1.15}}, 180)  # первый ответ ждёт загрузку модели
         d = json.loads(r.json()["response"])
-        t, de = short(d["title"], 5), short(d["description"], 8)
+        t, de = short(d["title"], 8), short(d["description"], 45 if wide else 18)
         return (t, de) if t and de else None
     except Exception:
         return None
@@ -418,16 +446,19 @@ def make_thumb(clip, out_jpg, title, peak_t, cfg=None):
     from . import core
     d = max(core.duration(clip), 0.5)
     t = min(max(peak_t, 0.0), max(d - 0.2, 0.0))
+    W, H = clip_size(clip)
+    W, H = (1920, 1080) if W > H else (1080, 1920)
+    aw, ah = W // 4, H // 4
     try:
         import cv2
         n = 8
         p = subprocess.run([core.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-i", clip, "-vf",
-                            f"fps={n}/{d:.3f},scale=270:480", "-frames:v", str(n), "-pix_fmt", "gray", "-f", "rawvideo", "-"],
+                            f"fps={n}/{d:.3f},scale={aw}:{ah}", "-frames:v", str(n), "-pix_fmt", "gray", "-f", "rawvideo", "-"],
                            capture_output=True, **core.NO_WINDOW)
         det = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
         best = 0
-        for i in range(len(p.stdout) // (270 * 480)):
-            img = np.frombuffer(p.stdout, np.uint8, 270 * 480, i * 270 * 480).reshape(480, 270)
+        for i in range(len(p.stdout) // (aw * ah)):
+            img = np.frombuffer(p.stdout, np.uint8, aw * ah, i * aw * ah).reshape(ah, aw)
             f = det.detectMultiScale(img, 1.1, 5, minSize=(24, 24))
             a = max((r[2] * r[3] for r in f), default=0)
             if a > best:
@@ -435,7 +466,7 @@ def make_thumb(clip, out_jpg, title, peak_t, cfg=None):
     except Exception:
         pass
     r = subprocess.run([core.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-ss", f"{t:.2f}", "-i", clip,
-                        "-frames:v", "1", "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
+                        "-frames:v", "1", "-vf", f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}",
                         "-q:v", "3", "-y", out_jpg], capture_output=True, **core.NO_WINDOW)
     if r.returncode or not os.path.isfile(out_jpg):
         raise RuntimeError("обложка не создана")
@@ -448,15 +479,15 @@ def make_thumb(clip, out_jpg, title, peak_t, cfg=None):
             f = ImageFont.truetype(font, 84)
             lines, cur = [], ""
             for w in title.upper().split():
-                if cur and dr.textlength(cur + " " + w, font=f) > 960:
+                if cur and dr.textlength(cur + " " + w, font=f) > W - 120:
                     lines.append(cur)
                     cur = w
                 else:
                     cur = (cur + " " + w).strip()
             lines.append(cur)
-            y = 200
+            y = 200 if H > W else 70
             for ln in lines[:4]:
-                x = (1080 - dr.textlength(ln, font=f)) / 2
+                x = (W - dr.textlength(ln, font=f)) / 2
                 dr.text((x, y), ln, font=f, fill=(255, 229, 0), stroke_width=8, stroke_fill=(0, 0, 0))
                 y += 104
             im.save(out_jpg, quality=90)
@@ -522,11 +553,12 @@ def wrap_clip(clip, intro="", outro=""):
         if p and not os.path.isfile(p):
             raise FileNotFoundError("Вставка не найдена: " + p)
     fmt = "aformat=sample_rates=44100:channel_layouts=stereo"
+    W, H = clip_size(clip)
     g, ins, seq = "", [], ""
     for i, p in enumerate(parts):
         d = core.duration(p)
         ins += ["-i", p]
-        g += (f"[{i}:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1,"
+        g += (f"[{i}:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps=30,setsar=1,"
               f"format=yuv420p,setpts=PTS-STARTPTS[v{i}];")
         g += (f"[{i}:a]{fmt},asetpts=PTS-STARTPTS[a{i}];" if has_audio(p) else
               f"anullsrc=r=44100:cl=stereo,atrim=0:{d:.3f},asetpts=PTS-STARTPTS[a{i}];")

@@ -5,7 +5,7 @@ import os
 import re
 import requests
 
-from . import safe
+from . import extras, safe
 from .safe import redact
 
 API = "https://api.telegram.org"
@@ -222,7 +222,10 @@ def yt_upload(secrets_file, path, title, desc="", tags=(), privacy="private", na
     from googleapiclient.discovery import build
     from googleapiclient.http import MediaFileUpload
     yt = build("youtube", "v3", credentials=_creds(secrets_file, name))
-    body = {"snippet": {"title": title[:100], "description": desc if "#shorts" in desc.lower() else desc + "\n#Shorts", "tags": list(tags)},
+    w, h = extras.clip_size(path)
+    if w <= h and "#shorts" not in desc.lower():  # горизонтальное видео не помечаем как Shorts
+        desc += "\n#Shorts"
+    body = {"snippet": {"title": title[:100], "description": desc, "tags": list(tags)},
             "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False}}
     if publish_at:  # отложенный выход: YouTube требует «private» и сам открывает ролик в это время
         body["status"].update(privacyStatus="private", publishAt=publish_at)
@@ -321,6 +324,8 @@ def with_ad(cfg, source="", pid="", presets=None):
     if isinstance(look, dict):  # у стримера свой пресет нарезки и оформления
         from .safe import LOOK
         extra.update({k: v for k, v in look.items() if k in LOOK})
+    if profs[0].get("video_format"):  # формат, выбранный в связке
+        extra["video_format"] = profs[0]["video_format"]
     ads = [b for p in profs for b in p.get("ads") or []]
     if ads:
         extra["banners"] = ads

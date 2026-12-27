@@ -69,6 +69,9 @@ PSTR = ("name", "tg_token", "tg_chat", "yt_secrets", "yt_title", "yt_desc", "yt_
 TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
 
+FORMATS = ("shorts", "video", "compilation")
+
+
 def clean_profiles(v):
     """Профили публикации: известные поля, свой id, не больше 30."""
     out, seen = [], set()
@@ -89,6 +92,7 @@ def clean_profiles(v):
             q["max_clips"] = max(0, min(50, int(p.get("max_clips") or 0)))
         except (TypeError, ValueError):
             q["max_clips"] = 0
+        q["video_format"] = p.get("video_format") if p.get("video_format") in FORMATS else ""
         from .extras import clean_banners
         ads = p.get("ads")
         if ads is None and p.get("ad_image"):  # баннер из версии 1.1.1: одна картинка поверх всего клипа
@@ -121,6 +125,9 @@ def clean_settings(src, defaults):
                 v = [_rect(r) for r in v]
             elif k == "particles":
                 if v not in ("", "snow", "sparks", "embers"):
+                    continue
+            elif k == "video_format":
+                if v not in FORMATS:
                     continue
             elif k == "sub_pos":
                 if v not in ("top", "middle", "bottom"):

@@ -442,3 +442,35 @@ def test_bundled_model_counts_as_ready(tmp_path, monkeypatch):
     monkeypatch.setattr(core.os.path, "dirname", lambda p, _o=core.os.path.dirname: str(tmp_path) if p.endswith("core.py") else _o(p))
     assert core.bundled_model("small") == str(d) and core.model_ready("small")
     assert core.bundled_model("large-v3") == ""
+
+
+def test_video_format_shape_and_profile():
+    from klipper import publish, safe
+    base = dict(core.DEFAULTS)
+    assert core.shape(base) is base
+    v = core.shape({**base, "video_format": "video"})
+    assert v["layout"] == "wide" and v["clips"] == 3 and v["pre"] + v["post"] == 180 and v["min_gap"] == 210
+    c = core.shape({**base, "video_format": "compilation"})
+    assert c["clips"] == 12 and extras.frame(c) == (1920, 1080)
+    assert core.shape({**base, "video_format": "compilation", "mode": "parts"})["video_format"] == "video"
+    assert extras.make_tags("a", False) == ["#twitch", "#playerok", "#a"]
+    assert safe.clean_settings({"video_format": "x"}, core.DEFAULTS) == {}
+    cfg = {**base, "profiles": [{"id": "p", "name": "n", "video_format": "compilation"}]}
+    assert publish.with_ad(cfg, pid="p")["video_format"] == "compilation"
+    head = core.make_ass([("слово", 0, 1)], c)
+    assert "PlayResX: 1920" in head and "PlayResY: 1080" in head
+
+
+def test_compilation_and_wide_video_render(tmp_path):
+    from conftest import make_video
+    from test_core import burst_env
+    src = make_video(tmp_path / "v.mp4", burst_env())
+    cfg = {"subtitles": False, "skip_casino": False, "ai_pick": False, "ai_text": False, "use_chat": False,
+           "video_format": "compilation", "fx_progress": True, "particles": "snow", "fx_autozoom": True}
+    out = tmp_path / "out"
+    done = core.run(src, str(out), cfg, lambda s: None, lambda f: None, None)
+    assert len(done) == 1 and extras.clip_size(done[0]["file"]) == (1920, 1080)
+    assert extras.clip_size(done[0]["thumb"]) == (1920, 1080) and not list((out / "_отрезки").iterdir())
+    one = core.run(src, str(tmp_path / "o2"), {**cfg, "video_format": "video", "video_n": 1, "video_min": 1},
+                   lambda s: None, lambda f: None, None)
+    assert extras.clip_size(one[0]["file"]) == (1920, 1080) and "#shorts" not in one[0]["tags"]

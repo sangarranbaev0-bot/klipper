@@ -100,7 +100,7 @@ kbd{font:11px var(--mono);background:var(--bg);border:1px solid var(--line);bord
 #clips,#ready{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:var(--s4);margin-top:var(--s4)}
 .clip{background:var(--panel);border:1px solid var(--line);border-radius:var(--r2);overflow:hidden;display:flex;flex-direction:column}
 .clip.hl{border-color:var(--ac);box-shadow:0 0 0 2px #6D7CFF55}
-.th{position:relative;background:#000}.th video,.th img{width:100%;aspect-ratio:9/16;object-fit:cover;display:block}
+.th{position:relative;background:#000}.th video,.th img{width:100%;aspect-ratio:9/16;object-fit:contain;display:block}
 .badge{position:absolute;top:var(--s2);left:var(--s2);max-width:calc(100% - 16px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:700;color:#0E0F13;background:var(--ok)}
 .badge.w{background:var(--warn)}.badge.l{background:var(--mut)}
 .clip .ti{padding:var(--s3) var(--s3) 0;font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -207,6 +207,7 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 #moms span{min-width:0;overflow:hidden}#moms b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#moms small{color:var(--mut);font-weight:500}
 .frame{flex:1;min-height:0;aspect-ratio:9/16;max-width:100%;border-radius:16px;overflow:hidden;background:#000;outline:1px solid #33363F;display:grid;place-items:center}
 .frame>*{width:100%;height:100%;object-fit:contain;min-height:0}.frame [hidden]{display:none}
+.frame.wide{flex:none;width:100%;height:auto;aspect-ratio:16/9}.r2[hidden]{display:none}
 #stcap{color:var(--mut);font-size:13px;display:flex;gap:12px;align-items:center;min-height:32px}#stcap button{margin:0;min-height:32px}
 #tl{border-top:1px solid var(--line);background:#1B1D22;padding:12px 16px;min-width:0}
 .tc{display:flex;justify-content:space-between;color:var(--mut);font-size:12px;margin-bottom:6px;font-variant-numeric:tabular-nums}
@@ -273,6 +274,8 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
  <aside id="lp" class="card" aria-label="Быстрые настройки">
   <label style="margin-top:0">Пресет</label><select id="lpset"></select>
   <label>Кадр</label><div class="seg" id="q_layout"><button type="button" data-v="facecam">С вебкой</button><button type="button" data-v="filler">Вебка + залипалки</button><button type="button" data-v="center">Без вебки</button><button type="button" data-v="blur">Весь кадр</button></div>
+  <label>Формат</label><select class="q" data-k="video_format" aria-label="Формат"><option value="shorts">Shorts (вертикальные)</option><option value="video">Обычные видео 16:9</option><option value="compilation">Подборка 16:9 (одно длинное)</option></select>
+  <div id="q_wide" hidden><div class="r2"><div data-f="video"><label>Видео за раз</label><input class="q" data-k="video_n" type="number" min="1" max="20"></div><div data-f="video"><label>Длина, мин</label><input class="q" data-k="video_min" type="number" min="1" max="9"></div></div><div data-f="compilation"><label>Длина подборки, мин</label><input class="q" data-k="comp_min" type="number" min="3" max="30"></div><div class="hint">Видео 16:9 берёт весь кадр: раскладка с вебкой здесь не применяется.</div></div>
   <h4>Клипы</h4>
   <div class="r2"><div><label>Клипов</label><input class="q" data-k="clips" type="number" min="1" max="50"></div><div><label>Длина, сек</label><div class="r2"><input class="q" data-k="len_min" type="number" min="3" max="170" aria-label="От"><input class="q" data-k="len_max" type="number" min="5" max="180" aria-label="До"></div></div></div>
   <label class="chk"><input class="q" data-k="skip_casino" type="checkbox"> Без казино</label>
@@ -345,8 +348,10 @@ const STYLES=[['classic','Классика'],['yellow','Жёлтый'],['karaoke
 const PICK={music_file:'audio',intro_file:'video',outro_file:'video'};
 const LBL={'Нарезка':'Поиск и нарезка','Оформление':'Оформление','Уникализация':'Уникализация','Звук':'Звук','Публикация':'Публикация (общие)','Сервис':'Общее'};
 // тип: n число, t текст, b флажок, s список, c вебка (4 числа), l через запятую, r строки; '+' — дальше идёт «Дополнительно»
+const FMT=[['shorts','Shorts (вертикальные)'],['video','Обычные видео 16:9'],['compilation','Подборка 16:9 (одно длинное)']];
 const TABS={
 'Нарезка':[
+ ['video_format','Формат','s',FMT],['video_n','Обычных видео за раз','n'],['video_min','Длина обычного видео, мин','n'],['comp_min','Длина подборки, мин','n'],
  ['mode','Что резать','s',[['best','Лучшие моменты'],['parts','Всё видео по частям']]],
  ['clips','Клипов','n'],['len_min','Минимальная длина клипа, сек','n'],['pre','Секунд до пика','n'],['post','Секунд после пика','n'],['no_repeat','Не повторять уже нарезанные моменты','b'],'+',
  ['min_gap','Мин. пауза между клипами, сек','n'],
@@ -608,6 +613,7 @@ function linkHtml(p,s){const ok=ytOk(p),nm=ytName(p),pl=PLN[platOf((p.sources||[
   <div class="ls">${esc(pl)}${pl?' · ':''}${esc((p.sources||[]).join(', '))}</div></div>
   <details class="mn"><summary aria-label="Меню связки">⋯</summary><div class="pop"><button data-m="rename">Переименовать</button>${ok?'<button data-m="ytoff">Отключить YouTube</button>':''}<button data-m="tg">Добавить Telegram</button><button class="danger" data-m="del">Удалить</button></div></details></div>
   ${reHtml(p,ok)}
+  <label>Формат видео</label><select class="vfmt" aria-label="Формат видео">${opts(Object.fromEntries([['','Как в «Нарезке»'],...FMT]),p.video_format||'')}</select>
   <div class="acts"><button data-m="make"${run?' disabled':''}>${run?'Идёт нарезка…':'Сделать клип'}</button><button class="sec" data-m="pick"${run?' disabled':''}>Выбрать запись…</button><button class="link" data-m="folder">Открыть папку</button></div>
   <div class="hint">«Сделать клип» берёт последний стрим. «Выбрать запись» — любой из недавних или по ссылке.</div>
   ${run&&s.link==p.id?'<div class="lprog" role="status"><div id="lpst"></div><div class="pbar"><i id="lpbar"></i></div><div class="hint" id="lpeta" style="margin:0"></div></div>':''}
@@ -658,6 +664,7 @@ $('links').addEventListener('change',async e=>{if(e.target.classList.contains('l
   if(e.target.dataset.k=='times'){const T=e.target.value.split(/[,; ]+/).map(x=>x.trim()).filter(Boolean);
     if(!T.every(x=>/^([01]?\d|2[0-3]):[0-5]\d$/.test(x))){fail('Время пиши так: 12:00, 18:00');return}p.publish_times=T.map(x=>x.padStart(5,'0'))}else p.max_clips=Math.max(0,Math.min(50,+e.target.value||0));
   await saveAll();toast('Расписание сохранено','info');apRender(window._s,true);return}
+ if(e.target.classList.contains('vfmt')){const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id);if(!p)return;p.video_format=e.target.value;apKey='';await saveAll();toast('Формат сохранён','info');return}
  if(e.target.id=='stdays'){ls('klipper-stdays',e.target.value);loadStats(e.target.closest('.link-c').dataset.id);return}
  if(e.target.classList.contains('adk')){const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id),a=p&&(p.ads||[])[+e.target.closest('.adi').dataset.i];
   if(a){const k=e.target.dataset.k,v=e.target.value;if(k=='mode'){a.mode=v=='stop'?'stop':'over';a.loop=v=='loop';if(a.loop){a.at=0;a.until=0}}else a[k]=e.target.type=='number'?Math.max(0,+v||0):v;await saveAll();if(k=='mode')apRender(window._s,true);else toast('Сохранено','info')}return}
@@ -861,6 +868,10 @@ function qSync(){const a=document.activeElement,g=k=>$('f_'+k);if(!g('clips'))re
   if(k=='len_max'){e.value=(+g('pre').value||0)+(+g('post').value||0);return}
   const f=g(k);if(!f)return;
   if(e.type=='checkbox')e.checked=f.checked;else{const m=+e.dataset.m||1;e.value=m==1?f.value:Math.round((+f.value||0)*m);if(e.type=='range'&&e.nextElementSibling)e.nextElementSibling.textContent=e.value}});
+ const vf=g('video_format').value||'shorts',wide=vf!='shorts';$('q_wide').hidden=!wide;
+ document.querySelectorAll('#q_wide [data-f]').forEach(e=>e.hidden=e.dataset.f!=vf);
+ document.querySelector('#lp [data-k=clips]').closest('.r2').hidden=wide;
+ document.querySelector('.stage .frame').classList.toggle('wide',wide);
  const l=g('layout').value;document.querySelectorAll('#q_layout button').forEach(b=>b.classList.toggle('on',b.dataset.v==l));
  if(a!==$('q_top')&&a!==$('q_top_own')){const h=g('hook_text').value,t=g('top_text').value,m=h=='auto'?'auto':(t||h)?'own':($('q_top').value=='own'?'own':'none');$('q_top').value=m;$('q_top_own').style.display=m=='own'?'':'none';if(m=='own')$('q_top_own').value=t||h}
  $('q_ad').checked=!!g('ad_file').value&&g('ad_when').value=='middle';styleSync()}

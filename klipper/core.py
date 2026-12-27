@@ -23,6 +23,10 @@ DEFAULTS = {
     "skip_start": 0,        # не искать в первых N сек
     "skip_end": 0,          # и в последних N сек
     "layout": "center",     # center | facecam | blur
+    "video_format": "shorts",  # shorts (9:16) | video (обычные ролики 16:9) | compilation (одна подборка 16:9)
+    "video_n": 3,           # сколько обычных видео за раз
+    "video_min": 3,         # длина обычного видео, мин
+    "comp_min": 10,         # длина подборки, мин
     "facecam": [0.0, 0.0, 0.262, 0.262],  # x, y, w, h долями кадра
     "subtitles": True,
     "whisper_model": "small",
@@ -434,6 +438,9 @@ def mask_word(w):
 def layout_graph(cfg, face=None):
     """Граф ffmpeg: вход [0:v] (и [1:v] у залипалки), выход без метки, к нему дописываются субтитры."""
     lay = cfg["layout"]
+    if lay == "wide":  # обычное видео 16:9: весь кадр, при другой пропорции поля
+        return ("[0:v]scale=1920:1080:force_original_aspect_ratio=decrease,"
+                "pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1")
     if lay == "facecam":
         x, y, w, h = cfg["facecam"]
         return (f"[0:v]split[a][b];[a]crop=iw*{w}:ih*{h}:iw*{x}:ih*{y},"
@@ -506,8 +513,9 @@ def fx_chain(cfg, rng, dur):
         f.append(f"scale=iw*{z:.4f}:ih*{z:.4f}")
     if a:
         f.append(f"rotate={math.radians(a):.5f}:ow=iw:oh=ih:fillcolor=black")
+    W, H = extras.frame(cfg)
     if z > 1.0001:
-        f.append("crop=1080:1920")
+        f.append(f"crop={W}:{H}")
     if cfg["fx_hue"]:
         f.append(f"hue=h={k(cfg['fx_hue']) * rng.choice((-1, 1)):.1f}")
     if cfg["fx_grain"]:
@@ -520,7 +528,7 @@ def fx_chain(cfg, rng, dur):
         f.append(f"drawbox=0:0:iw:ih:color={_hex(cfg['fx_border_color'])}:t={int(cfg['fx_border'])}")
     prog = ""
     if cfg["fx_progress"]:
-        prog = (f"[m];color=c={_hex(cfg['fx_progress_color'])}:s=1080x14:r=30:d={dur:.2f}[bar];"
+        prog = (f"[m];color=c={_hex(cfg['fx_progress_color'])}:s={W}x14:r=30:d={dur:.2f}[bar];"
                 f"[m][bar]overlay=x='-w+w*t/{dur:.2f}':y=H-h:shortest=1")
     return ("," + ",".join(f)) if f else "", prog
 
@@ -678,18 +686,24 @@ def make_ass(words, cfg, label="", hook="", hi=None):
     dy = max(-900, min(900, int(cfg.get("sub_dy") or 0)))
     pos = cfg.get("sub_pos")
     al, mv = (8, max(0, 200 + (-dy))) if pos == "top" else (2, max(0, 960 - int(n * .6) + dy)) if pos == "middle" else (2, max(0, mv + dy))
+    W, H = extras.frame(cfg)
+    wide = W > H
+    top_y, label_y, hook_y = (50, 140, 220) if wide else (160, 330, 520)
+    if wide:  # горизонтальный кадр: буквы мельче, отступы свои
+        n = max(10, int(n * .72))
+        mv = max(0, 60 - dy) if pos == "top" else max(0, 540 - int(n * .6) + dy) if pos == "middle" else max(0, 70 + dy)
     label = ass_text(label)
     hn = max(10, int(n * .9))
-    head = ("[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n\n[V4+ Styles]\n" + st +
+    head = (f"[Script Info]\nScriptType: v4.00+\nPlayResX: {W}\nPlayResY: {H}\n\n[V4+ Styles]\n" + st +
             f"Style: Default,{f},{int(n * k)},{pc},{sc},{oc},{bc},{bold},0,0,0,100,100,0,0,{bs},{ol},{sh},{al},60,60,{mv},1\n"
-            f"Style: Top,{f},{int(n * .8)},&H0000E5FF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,6,2,8,60,60,160,1\n"
-            f"Style: Hook,{f},{hn},&H00FFFFFF,&H000000FF,&H00000000,&HB4000000,-1,0,0,0,100,100,0,0,3,14,0,8,70,70,520,1\n\n"
+            f"Style: Top,{f},{int(n * .8)},&H0000E5FF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,6,2,8,60,60,{top_y},1\n"
+            f"Style: Hook,{f},{hn},&H00FFFFFF,&H000000FF,&H00000000,&HB4000000,-1,0,0,0,100,100,0,0,3,14,0,8,70,70,{hook_y},1\n\n"
             "[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n")
     lines = []
     if cfg["top_text"].strip():
         lines.append(f"Dialogue: 0,0:00:00.00,9:00:00.00,Top,,0,0,0,,{ass_text(cfg['top_text'])}")
     if label:
-        lines.append(f"Dialogue: 0,0:00:00.00,9:00:00.00,Top,,0,0,330,,{label.upper()}")
+        lines.append(f"Dialogue: 0,0:00:00.00,9:00:00.00,Top,,0,0,{label_y},,{label.upper()}")
     hook = " ".join(ass_text(hook).split())
     if hook:  # появление: выезд из 70% с прозрачности и плавное исчезновение
         hs = max(0.5, min(float(cfg.get("hook_secs", 2.5)), 10.0))
@@ -818,7 +832,8 @@ def _cut_clip(src, m, out, cfg, words, work):
     if pre:
         graph = pre + graph.replace("[0:v]", cur, 1)
     fx, prog = fx_chain(cfg, random.Random(out), dur2)
-    graph += extras.zoom_filter(zooms, int(extras.num(cfg, "autozoom_pct", 1, 20, 8))) + fx + prog
+    W, H = extras.frame(cfg)
+    graph += extras.zoom_filter(zooms, int(extras.num(cfg, "autozoom_pct", 1, 20, 8)), (W, H)) + fx + prog
     inputs = ["-ss", str(m["start"]), "-i", src]
     n = 1  # номер следующего входа ffmpeg
     if cfg["layout"] == "filler":
@@ -839,7 +854,7 @@ def _cut_clip(src, m, out, cfg, words, work):
         from . import filler
         pv = filler.particles_file(cfg["particles"])
         inputs += ["-stream_loop", "-1", "-i", pv]
-        graph += (f"[g{n}];[{n}:v]format=gbrp[p{n}];[g{n}]format=gbrp[q{n}];"
+        graph += (f"[g{n}];[{n}:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},format=gbrp[p{n}];[g{n}]format=gbrp[q{n}];"
                   f"[q{n}][p{n}]blend=all_mode=screen:shortest=1")
         n += 1
     hook = ""
@@ -900,7 +915,7 @@ def folder_nick(folder, cfg):
 
 def describe(words, cfg):
     """(название, описание, хештеги, писал ли ИИ): пара слов по теме клипа, без ИИ из самой речи."""
-    tags = extras.make_tags(cfg.get("streamer", ""))
+    tags = extras.make_tags(cfg.get("streamer", ""), extras.frame(cfg)[1] > extras.frame(cfg)[0])
     if cfg["ai_text"] and words and _ollama_up(cfg):
         got = extras.ai_improve(extras._text(words), cfg)
         if got:
@@ -972,9 +987,9 @@ def insert_ad(clip, ad, when="middle"):
     fmt = "aformat=sample_rates=44100:channel_layouts=stereo"
     adur = duration(ad)
     a2 = f"[1:a]{fmt},asetpts=PTS-STARTPTS[a2];" if has_a else f"anullsrc=r=44100:cl=stereo,atrim=0:{adur:.2f}[a2];"
-    parts = [("v1", "a1", f"trim=0:{t:.3f}", f"atrim=0:{t:.3f}")]
+    W, H = extras.clip_size(clip)
     g = (f"[0:v]trim=0:{t:.3f},setpts=PTS-STARTPTS[v1];[0:a]{fmt},atrim=0:{t:.3f},asetpts=PTS-STARTPTS[a1];"
-         f"[1:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1,setpts=PTS-STARTPTS[v2];{a2}")
+         f"[1:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps=30,setsar=1,setpts=PTS-STARTPTS[v2];{a2}")
     seq = "[v1][a1][v2][a2]"
     cnt = 2
     if t < total - 0.1:
@@ -997,7 +1012,7 @@ def insert_ad(clip, ad, when="middle"):
 
 def test_render(src, cfg, t, out, seconds=6):
     """Быстрый пробный клип с текущими настройками, чтобы посмотреть оформление."""
-    cfg = {**DEFAULTS, **cfg, "crf": 30}
+    cfg = shape({**DEFAULTS, **cfg, "crf": 30})
     d_ = duration(src)
     t = max(0.0, min(float(t), d_ - seconds))  # у короткого видео начинаем с начала
     m = {"start": t, "end": min(t + seconds, d_), "part_label": part_label(cfg, 1, 1)}
@@ -1026,7 +1041,7 @@ def sample_video():
 
 def preview(src, cfg, out_jpg):
     """Один кадр с текущим оформлением (без распознавания речи: субтитры показываются на примерных словах)."""
-    cfg = {**DEFAULTS, **cfg, "crf": 38}
+    cfg = shape({**DEFAULTS, **cfg, "crf": 38})
     if not (src and os.path.isfile(src)):
         src = sample_video()
     d = duration(src)
@@ -1237,9 +1252,63 @@ def _used_path(out_dir, name):
     return os.path.join(out_dir, f"{name}_used.json")
 
 
+def shape(cfg):
+    """Обычные видео и подборка: кадр 16:9 и свои длины моментов."""
+    f = cfg.get("video_format") or "shorts"
+    if f == "shorts":
+        return cfg
+    if f == "compilation" and cfg["mode"] == "parts":
+        f = "video"
+    c = {**cfg, "video_format": f, "layout": "wide"}
+    if cfg["mode"] == "parts":
+        return c
+    if f == "video":
+        sec = int(extras.num(cfg, "video_min", 1, 9, 3) * 60)
+        c.update(clips=int(extras.num(cfg, "video_n", 1, 20, 3)), pre=int(sec * .65), post=sec - int(sec * .65),
+                 min_gap=sec + 30, len_min=0)
+    else:  # подборка: моменты около 50 с
+        c.update(clips=math.ceil(extras.num(cfg, "comp_min", 3, 30, 10) * 60 / 50), pre=30, post=20, min_gap=60, len_min=0)
+    return c
+
+
+def compile_video(done, said, name, out_dir, cfg, log):
+    """Склеивает моменты по порядку в одно видео; реклама, баннеры и заставки кладутся на него один раз."""
+    done = sorted(done, key=lambda c: c["start"])
+    seg_dir = os.path.dirname(done[0]["file"])
+    words, t = [], 0.0
+    for c in done:
+        words += [(w, s + t, e + t) for w, s, e in said.get(c["file"]) or []]
+        t += duration(c["file"])
+    lst = os.path.join(seg_dir, "list.txt")
+    with open(lst, "w", encoding="utf8") as f:
+        f.writelines(f"file '{os.path.basename(c['file'])}'\n" for c in done)
+    out = free_name(out_dir, name, 1)
+    log(f"Склеиваю подборку из {len(done)} моментов…")
+    try:
+        r = _run(["-f", "concat", "-safe", "0", "-i", "list.txt", "-c", "copy", "-movflags", "+faststart", "-y",
+                  os.path.abspath(out)], cwd=seg_dir)
+        if r.returncode:
+            raise RuntimeError("подборка не склеилась: " + r.stderr.strip()[-300:])
+    finally:
+        for p in [lst] + [c["file"] for c in done]:
+            if os.path.exists(p):
+                os.remove(p)
+    if cfg["ad_file"]:
+        insert_ad(out, cfg["ad_file"], cfg["ad_when"])
+    if cfg.get("banners"):
+        extras.apply_banners(out, cfg["banners"])
+    if cfg["intro_file"] or cfg["outro_file"]:
+        extras.wrap_clip(out, cfg["intro_file"], cfg["outro_file"])
+    m = {"peak": None, "start": 0, "end": duration(out), "score": max(c["score"] for c in done)}
+    x = _finalize("", out, m, words, words, np.zeros(0, np.float32), cfg, None, [])
+    best = max(done, key=lambda c: c["rating"])
+    warn = "; ".join(sorted({c["warn"] for c in done if c.get("warn")})) or None
+    return [{**m, "file": out, "warn": warn, "rating": best["rating"], "label": best["label"], **x}]
+
+
 def run(source, out_dir, cfg, log, progress, cancel):
     """source — путь к файлу или ссылка. Возвращает список готовых клипов (лучшие первыми)."""
-    cfg = {**DEFAULTS, **cfg}
+    cfg = shape({**DEFAULTS, **cfg})
     os.makedirs(out_dir, exist_ok=True)
     if os.path.isdir(source):  # папка с сериями или видео: режем каждый файл по очереди
         vids = sorted(f for f in os.listdir(source) if f.lower().endswith((".mp4", ".mkv", ".mov", ".avi", ".webm", ".ts")))
@@ -1384,6 +1453,14 @@ def run(source, out_dir, cfg, log, progress, cancel):
     # два клипа режутся одновременно только на 4+ ядрах: энкодер x264 и так занимает все ядра
     workers = 2 if (os.cpu_count() or 1) >= 4 else 1
     done, jobs, failed = [], [], []
+    comp = cfg["video_format"] == "compilation"
+    said, once = {}, {}
+    clip_dir = out_dir
+    if comp:  # моменты режутся без рекламы и заставок: они один раз ложатся на готовую подборку
+        once = dict(cfg)
+        cfg = {**cfg, "ad_file": "", "intro_file": "", "outro_file": "", "banners": [], "hook_text": "", "music_file": ""}
+        clip_dir = os.path.join(out_dir, "_отрезки")
+        os.makedirs(clip_dir, exist_ok=True)
 
     def finish(m, out, warn, off, fut):
         try:
@@ -1453,8 +1530,9 @@ def run(source, out_dir, cfg, log, progress, cancel):
             if cfg["skip_casino"] and words and is_casino(words):
                 log(f"Пропущен момент {int(peak)} с: казино/ставки")
                 continue
-            out = free_name(out_dir, name, len(jobs) + 1)
-            m = {**m, "_meta": True}
+            out = free_name(clip_dir, name + ("_part" if comp else ""), len(jobs) + 1)
+            said[out] = words
+            m = {**m, "_meta": not comp}
             jobs.append((m, out, warn, off, pool.submit(cut_clip, src, m, out, cfg, words)))
             used.append(peak)
             if workers == 1:
@@ -1466,6 +1544,11 @@ def run(source, out_dir, cfg, log, progress, cancel):
     if not done:
         raise RuntimeError(failed[0] if failed else "Все найденные моменты оказались с казино/ставками.")
     rate(done, score.max() if score.size else 0, cfg["rating_ref"])
+    if cfg["video_format"] != "shorts":
+        for c in done:
+            c["label"] = c["label"].replace("В Shorts", "Отличный")
+    if comp:
+        done = compile_video(done, said, name, out_dir, once, log)
     done.sort(key=lambda c: -c["rating"])
     for c in done:  # оценка в sidecar, чтобы rerender мог её сохранить
         _patch_meta(c.get("meta"), rating=c["rating"], label=c["label"])
@@ -1487,6 +1570,8 @@ def rerender(meta_path, start, end, edits, cfg, out=None, cancel=None):
         src = meta["source"]
     except (OSError, ValueError, KeyError, TypeError):
         raise RuntimeError("Не удалось прочитать файл данных клипа: " + str(meta_path))
+    if src == "":
+        raise RuntimeError("Подборку из нескольких моментов подрезать нельзя")
     if not os.path.isfile(src):
         raise RuntimeError("Исходное видео не найдено: " + str(src) + ". Скачанный стрим удаляется после нарезки; свой файл верни на прежнее место.")
     try:
@@ -1495,8 +1580,10 @@ def rerender(meta_path, start, end, edits, cfg, out=None, cancel=None):
         raise ValueError("Границы клипа должны быть числами")
     if not (math.isfinite(start) and math.isfinite(end)) or start >= end:
         raise ValueError("Начало должно быть раньше конца")
-    if not 3 <= end - start <= 180:
-        raise ValueError("Длина клипа должна быть от 3 до 180 секунд")
+    saved = meta.get("cfg", {})
+    top = 600 if saved.get("video_format", "shorts") != "shorts" else 180
+    if not 3 <= end - start <= top:
+        raise ValueError(f"Длина клипа должна быть от 3 до {top} секунд")
     total = duration(src)
     if start < 0 or end > total + 0.5:
         raise ValueError(f"Границы выходят за видео (длина {total:.1f} с)")
@@ -1509,7 +1596,10 @@ def rerender(meta_path, start, end, edits, cfg, out=None, cancel=None):
             raise ValueError("Текст слова должен быть строкой")
         if t.strip() and w["e"] > start and w["s"] < end:
             ws.append((t.strip(), max(0.0, w["s"] - start), min(end - start, w["e"] - start)))
-    cfg = {**DEFAULTS, **meta.get("cfg", {}), **(cfg or {})}
+    cfg = {**DEFAULTS, **saved, **(cfg or {})}
+    cfg["video_format"] = saved.get("video_format", "shorts")  # правка не меняет формат готового клипа
+    if cfg["video_format"] != "shorts":
+        cfg["layout"] = "wide"
     folder = os.path.dirname(os.path.abspath(meta_path))
     cfg["streamer"] = meta.get("streamer") or folder_nick(folder, cfg)
     if not out:
