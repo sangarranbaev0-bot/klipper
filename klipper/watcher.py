@@ -350,7 +350,8 @@ class Watcher(threading.Thread):
         else:
             profs = [dict(cfg, id=None)]  # профилей нет: общие настройки, как раньше
         for p in profs:
-            targets = [t for t, on in (("telegram", p.get("tg_auto")), ("youtube", p.get("yt_auto"))) if on]
+            targets = [t for t, on in (("telegram", p.get("tg_auto")), ("youtube", p.get("yt_auto")),
+                                   ("tiktok", p.get("tt_auto"))) if on]
             mx = int(p.get("max_clips") or 0)
             send = clips[:mx] if mx else clips  # лучшие клипы первыми; остальные остаются в папке, но не публикуются
             if not targets or not send:

@@ -86,7 +86,7 @@ def clean_profiles(v):
         for k in PSTR:
             q[k] = str(p.get(k, ""))[:500]
         q["yt_privacy"] = p.get("yt_privacy") if p.get("yt_privacy") in ("private", "unlisted", "public") else "private"
-        for k in ("tg_auto", "yt_auto", "tg_as_file"):
+        for k in ("tg_auto", "yt_auto", "tt_auto", "tg_as_file"):
             q[k] = bool(p.get(k))
         try:
             q["max_clips"] = max(0, min(50, int(p.get("max_clips") or 0)))

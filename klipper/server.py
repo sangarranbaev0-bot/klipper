@@ -7,7 +7,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import aisetup, core, extras, filler, publish, safe, watcher
+from . import aisetup, core, extras, filler, publish, safe, tiktok, watcher
 
 UI = Path(__file__).parent / "ui"
 OUT = Path.home() / "Videos" / "Klipper" if sys.platform == "win32" else Path.home() / "Movies" / "Klipper"
@@ -51,11 +51,14 @@ cancel = threading.Event()
 lock = threading.Lock()
 
 
-SECRETS = ("tg_token",)  # хранятся в системном хранилище ключей, если оно есть
+SECRETS = ("tg_token", "tt_secret")  # хранятся в системном хранилище ключей, если оно есть
 TOKEN = secrets.token_urlsafe(24)  # ключ сессии: без него /api/* не отвечает, чужой локальный процесс не подключится
 MODEL = {"state": "idle", "pct": 0, "err": ""}
 STATS = {}  # (связка, период) -> (время, ответ): YouTube отдаёт статистику с задержкой, чаще раза в 5 минут не спрашиваем
 YT = {"profile": "", "state": "idle", "channel": "", "err": ""}  # вход в YouTube идёт в браузере, страница опрашивает это состояние
+
+
+TT = {"profile": "", "state": "idle", "err": ""}  # вход в TikTok, как YT
 
 
 def merge_settings(new):
@@ -92,7 +95,7 @@ def public_settings():
     d.update({k: "***" for k in SECRETS if d.get(k)})
     d["profiles"] = [dict(p, tg_token="***" if p.get("tg_token") else "", yt_ok=publish.yt_ok(p["id"]),
                           yt_channel=publish.yt_channel(p["id"]), yt_stats=publish.yt_stats_ok(p["id"]),
-                          yt_until=publish.yt_until(p["id"]), yt_expired=publish.yt_expired(p["id"])) for p in d.get("profiles", [])]
+                          tt_ok=tiktok.ok(p["id"]), tt_name=tiktok.account(p["id"]), yt_until=publish.yt_until(p["id"]), yt_expired=publish.yt_expired(p["id"])) for p in d.get("profiles", [])]
     return d
 
 
@@ -576,7 +579,7 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({**job, "settings": public_settings(), "out_dir": str(OUT),
                                    "watching": bool(watch["w"]), "presets": presets(),
                                    "plan": watcher.load().get("plan", []), "styles": filler.STYLES,
-                                   "queue": len(queue), "update": UPD, "ai": ai_state(), "model": MODEL, "yt": YT,
+                                   "queue": len(queue), "update": UPD, "ai": ai_state(), "model": MODEL, "yt": YT, "tt": TT,
                                    "google": {"ready": bool(publish.google_client_path()), "bundled": publish.bundled_client()}, "history": read_history()})
         if path == "/api/frame":
             try:
@@ -731,7 +734,7 @@ class H(BaseHTTPRequestHandler):
                     f = Path(str(it["file"])).resolve()
                     if f.suffix.lower() != ".mp4" or str(f) not in known or not f.is_relative_to(root):
                         raise ValueError("Можно отправлять только клипы из этой программы")
-                    if body.get("target") not in ("youtube", "telegram"):
+                    if body.get("target") not in ("youtube", "telegram", "tiktok"):
                         raise ValueError("Неизвестно, куда публиковать")
                     when = datetime.fromisoformat(it["when"]) if it.get("when") else datetime.now()
                     item = {"file": known[str(f)], "target": body["target"], "done": False, "id": uuid.uuid4().hex[:10],
@@ -837,6 +840,30 @@ class H(BaseHTTPRequestHandler):
                     YT.update(state="error", err=safe.redact(e) or "Вход не удался")
                     log_line("YouTube не подключён: " + safe.redact(e))
             threading.Thread(target=auth, daemon=True).start()
+            return self.send_json({"ok": True})
+        if self.path == "/api/tt/connect":
+            cfg = load_settings()
+            pid = publish.find_profile(cfg, body["profile"])["id"] if body.get("profile") else ""
+            if not cfg.get("tt_key") or not cfg.get("tt_secret"):
+                raise ValueError("Впиши Client key и Client secret приложения TikTok: «Все настройки» → «Публикация»")
+            if TT["state"] == "waiting":
+                raise RuntimeError("Вход в TikTok уже идёт: закончи его в браузере")
+            TT.update(profile=pid, state="waiting", err="")
+
+            def login():
+                try:
+                    who = tiktok.connect(cfg["tt_key"].strip(), cfg["tt_secret"].strip(), pid)
+                    TT.update(state="ok")
+                    log_line(f"TikTok подключён: {who}")
+                except Exception as e:
+                    TT.update(state="error", err=safe.redact(e) or "Вход не удался")
+                    log_line("TikTok не подключён: " + safe.redact(e))
+            threading.Thread(target=login, daemon=True).start()
+            return self.send_json({"ok": True})
+        if self.path == "/api/tt/disconnect":
+            pid = publish.find_profile(load_settings(), body["profile"])["id"] if body.get("profile") else ""
+            tiktok.disconnect(pid)
+            TT.update(profile="", state="idle", err="")
             return self.send_json({"ok": True})
         if self.path == "/api/yt/stats":
             p = publish.find_profile(load_settings(), str(body.get("profile") or ""))

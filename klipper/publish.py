@@ -5,7 +5,7 @@ import os
 import re
 import requests
 
-from . import extras, safe
+from . import extras, safe, tiktok
 from .safe import redact
 
 API = "https://api.telegram.org"
@@ -286,7 +286,7 @@ def ahead(cfg, item):
 
 def publish_one(cfg, item):
     """item: {file, caption, target, profile?}. С профилем берутся только его ключи и каналы, общие настройки не подмешиваются."""
-    name = ""
+    name, app = "", cfg
     later = ahead(cfg, item)  # до подмены cfg профилем: ahead ищет профиль в общих настройках
     if item.get("profile"):
         cfg = find_profile(cfg, item["profile"])
@@ -309,6 +309,10 @@ def publish_one(cfg, item):
             at = dt.datetime.fromisoformat(item["when"]).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         return yt_upload(cfg.get("yt_secrets", ""), item["file"], item.get("caption") or cfg.get("yt_title") or "Клип",
                          desc, tags, item.get("privacy") or cfg.get("yt_privacy", "private"), name, at)
+    elif item["target"] == "tiktok":  # ключи приложения общие, вход у каждой связки свой
+        if not tiktok.ok(name):
+            raise RuntimeError("TikTok не подключён" + (f" в профиле «{cfg.get('name')}»" if name else ""))
+        tiktok.upload(app.get("tt_key", ""), app.get("tt_secret", ""), item["file"], name)
     else:
         raise ValueError("неизвестная цель: " + item["target"])
 

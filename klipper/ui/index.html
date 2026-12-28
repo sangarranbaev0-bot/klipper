@@ -300,7 +300,7 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 <section class="view" id="v_clips">
  <div class="vh"><h1>Клипы</h1><button id="open" class="link">Открыть папку с клипами</button></div>
  <div id="ctb"><select id="sort" aria-label="Сортировка"><option value="rating">По оценке</option><option value="time">По времени</option></select>
-  <select id="dest" aria-label="Куда отправлять"><option value="youtube">На YouTube</option><option value="telegram">В Telegram</option></select>
+  <select id="dest" aria-label="Куда отправлять"><option value="youtube">На YouTube</option><option value="telegram">В Telegram</option><option value="tiktok">В TikTok (черновик)</option></select>
   <button class="sec sm" id="best">Выбрать лучшие</button><input id="bestn" type="number" min="1" value="3" aria-label="Сколько лучших">
   <button class="sm" id="sendsel">Запланировать отмеченные</button><button class="sec sm adredo">Вставить рекламу</button><button class="link" id="sig">Почему этот момент</button></div>
  <div class="sigw" id="sigw"><canvas id="sigcv"></canvas><div class="hint">Синий — звук, зелёный — чат, белый — итоговая оценка; фон — найденные моменты (клик по моменту подсветит клип).</div></div>
@@ -309,7 +309,7 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 </section>
 <section class="view" id="v_pub">
  <div class="vh"><h1>Публикация</h1></div>
- <div class="pbar"><select id="pdest" aria-label="Куда публиковать"><option value="youtube">На YouTube</option><option value="telegram">В Telegram</option></select>
+ <div class="pbar"><select id="pdest" aria-label="Куда публиковать"><option value="youtube">На YouTube</option><option value="telegram">В Telegram</option><option value="tiktok">В TikTok (черновик)</option></select>
   <button class="sec sm" id="pall">Отметить все</button><button class="sm" id="pplan">Запланировать отмеченные</button><button class="sec sm adredo">Вставить рекламу</button></div>
  <div id="ready"></div>
  <details class="more" open><summary>План публикаций</summary><div id="plan" class="plan"></div></details>
@@ -405,6 +405,7 @@ const TABS={
  ['ai_text','ИИ пишет название, описание и хештеги','b'],['export_srt','Сохранять файл субтитров .srt рядом с клипом','b'],['caption','Подпись к клипу','t'],'+',
  ['tg_token','Telegram: токен своего бота (от @BotFather)','t'],['tg_chat','Telegram: id чата','t'],
  ['tg_auto','Сами слать клипы в Telegram по плану','b'],['tg_as_file','Слать файлом без сжатия','b'],
+ ['tt_key','TikTok: Client key приложения','t'],['tt_secret','TikTok: Client secret','t'],
  ['yt_secrets','YouTube: путь к client_secret.json','t'],['yt_auto','Сами выкладывать на YouTube Shorts','b'],
  ['yt_privacy','Кто увидит','s',[['private','Только я'],['unlisted','По ссылке'],['public','Все']]],
  ['yt_title','Название, если нет подписи','t'],['yt_desc','Описание','t'],['yt_tags','Теги (через запятую)','t'],
@@ -526,7 +527,8 @@ function bind(){bindPick();
  $('panes').addEventListener('input',()=>{if(PV.has(cur)&&setOpen()){clearTimeout(pvT);pvT=setTimeout(pvGo,800)}});
  $('panes').addEventListener('change',()=>{if(PV.has(cur)&&setOpen()){clearTimeout(pvT);pvT=setTimeout(pvGo,300)}});
  showQuit()}
-let pr={},watching=false,G={ready:true,bundled:false},Y={};
+let pr={},watching=false,G={ready:true,bundled:false},Y={},TT={};
+const DEST={youtube:'На YouTube',telegram:'В Telegram',tiktok:'В TikTok'},PLACE={youtube:'YouTube',telegram:'Telegram',tiktok:'TikTok'};
 // --- Автопилот: связки «стример → мой канал» = профили публикации ---
 const PL=()=>(last.profiles=last.profiles||[]);
 const KICK='Kick в автопилоте пока не поддерживается, вставь ссылку на запись во вкладке Нарезка';
@@ -622,11 +624,16 @@ function ytLeft(p){const h=Math.floor((p.yt_until*1000-Date.now())/36e5);
 function reHtml(p,ok){const w=Y.profile==p.id&&Y.state=='waiting',dead=ok&&p.yt_expired;
  const msg=w?'Открыл браузер Google: войди и выбери канал…':Y.profile==p.id&&Y.state=='error'?Y.err||'Не удалось подключить YouTube':ok&&!dead?ytLeft(p):'';
  return `<div style="margin-top:var(--s2)">${!ok?'<span class="pill warn">YouTube не подключён</span> ':dead?'<span class="pill warn">YouTube просит переподключить</span> ':''}<button class="${!ok||dead?'sm':'link'}" data-m="ytc"${w?' disabled':''}>${ok?'Переподключить':'Подключить YouTube'}</button>${msg?`<div class="hint" style="margin:0" role="status">${esc(msg)}</div>`:''}</div>`}
+function ttHtml(p){const w=TT.profile==p.id&&TT.state=='waiting';
+ const msg=w?'Открыл браузер TikTok: войди и нажми «Разрешить»…':TT.profile==p.id&&TT.state=='error'?TT.err:'';
+ return `<div style="margin-top:var(--s2)">${p.tt_ok?`<span class="pill">TikTok: ${esc(p.tt_name||'подключён')}</span> <button class="link" data-m="ttoff">Отключить</button>`:`<button class="sec sm" data-m="ttc"${w?' disabled':''}>Подключить TikTok</button>`}${msg?`<div class="hint" style="margin:0" role="status">${esc(msg)}</div>`:''}
+  ${p.tt_ok?`<label class="sw"><input type="checkbox" class="ttsw"${p.tt_auto?' checked':''}><i></i><span>Автопилот шлёт и в TikTok</span></label><div class="hint">Клип приходит черновиком: открой уведомление в приложении TikTok и опубликуй.</div>`:''}</div>`}
 function linkHtml(p,s){const ok=ytOk(p),nm=ytName(p),pl=PLN[platOf((p.sources||[])[0]||'')]||'',run=!!(s&&s.running);
  return `<div class="card link-c" data-id="${esc(p.id)}" role="tabpanel"><div class="lh"><div><div class="lt">${esc(p.name||'Стример')} → ${esc(ok&&nm?nm:'Мой канал')}</div>
   <div class="ls">${esc(pl)}${pl?' · ':''}${esc((p.sources||[]).join(', '))}</div></div>
   <details class="mn"><summary aria-label="Меню связки">⋯</summary><div class="pop"><button data-m="rename">Переименовать</button>${ok?'<button data-m="ytoff">Отключить YouTube</button>':''}<button data-m="tg">Добавить Telegram</button><button class="danger" data-m="del">Удалить</button></div></details></div>
   ${reHtml(p,ok)}
+  ${ttHtml(p)}
   <label>Формат видео</label><select class="vfmt" aria-label="Формат видео">${opts(Object.fromEntries([['','Как в «Нарезке»'],...FMT]),p.video_format||'')}</select>
   <div class="acts"><button data-m="make"${run?' disabled':''}>${run?'Идёт нарезка…':'Сделать клип'}</button><button class="sec" data-m="pick"${run?' disabled':''}>Выбрать запись…</button><button class="link" data-m="folder">Открыть папку</button></div>
   <div class="hint">«Сделать клип» берёт последний стрим. «Выбрать запись» — любой из недавних или по ссылке.</div>
@@ -660,7 +667,7 @@ function apRender(s,force){s=s||window._s||{plan:[]};const L=PL().filter(p=>p.id
  $('wiz').style.display=showW?'':'none';$('wz_x').style.display=L.length?'':'none';$('addlink').style.display=L.length&&!showW?'':'none';
  $('wz_go').textContent=watching?'Добавить связку':'Включить автопилот';
  if(!L.some(p=>p.id==selLink))selLink=(L[0]||{}).id||'';
- const k=JSON.stringify([L,(s.plan||[]).filter(p=>p.profile),Y,watching,wizPid,wizOpen,selLink,!!s.running,s.link||'',L.map(ytLeft)]);if(!force&&(k==apKey||document.querySelector('#links .mn[open],#links input:focus,#links select:focus')))return;apKey=k;
+ const k=JSON.stringify([L,(s.plan||[]).filter(p=>p.profile),Y,watching,wizPid,wizOpen,selLink,!!s.running,s.link||'',L.map(ytLeft),TT]);if(!force&&(k==apKey||document.querySelector('#links .mn[open],#links input:focus,#links select:focus')))return;apKey=k;
  $('ltabs').innerHTML=showW?'':L.map(p=>`<b class="chip${p.id==selLink?' on':''}" role="tab" aria-selected="${p.id==selLink}" tabindex="0" data-id="${esc(p.id)}">${esc(p.name||'Стример')}</b>`).join('');
  const cur=L.find(p=>p.id==selLink);$('links').innerHTML=cur&&!showW?linkHtml(cur,s):'';if(cur&&!showW){loadLinkClips(cur.id);loadStats(cur.id)}
  $('wz_ytst').innerHTML='';
@@ -684,12 +691,14 @@ $('links').addEventListener('change',async e=>{if(e.target.classList.contains('l
  if(e.target.id=='stdays'){ls('klipper-stdays',e.target.value);loadStats(e.target.closest('.link-c').dataset.id);return}
  if(e.target.classList.contains('adk')){const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id),a=p&&(p.ads||[])[+e.target.closest('.adi').dataset.i];
   if(a){const k=e.target.dataset.k,v=e.target.value;if(k=='mode'){a.mode=v=='stop'?'stop':'over';a.loop=v=='loop';if(a.loop){a.at=0;a.until=0}}else a[k]=e.target.type=='number'?Math.max(0,+v||0):v;await saveAll();if(k=='mode')apRender(window._s,true);else toast('Сохранено','info')}return}
+ if(e.target.classList.contains('ttsw')){const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id);if(!p)return;p.tt_auto=e.target.checked;apKey='';await saveAll();toast('Сохранено','info');return}
  if(!e.target.classList.contains('pubsw'))return;const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id);if(!p)return;
  p.yt_privacy=e.target.checked?'public':'private';apKey='';await saveAll();toast(e.target.checked?'Клипы будут публиковаться для всех':'Клипы будут грузиться приватными','info');apRender(window._s,true)});
 $('links').addEventListener('click',async e=>{const b=e.target.closest('button[data-m]');if(!b)return;
  if(b.dataset.m=='csref'){loadClipStats(b.closest('.cs'),true);return}const card=b.closest('.link-c'),pid=card.dataset.id,P=()=>PL().find(x=>x.id==pid)||{},p=P(),m=b.dataset.m;if(!p.id)return;
  const mn=card.querySelector('.mn');if(mn)mn.open=false;
  if(m=='ytc'){await saveAll();ytStart(p.id)}
+ else if(m=='ttc'||m=='ttoff'){await saveAll();const r=await post(m=='ttc'?'/api/tt/connect':'/api/tt/disconnect',{profile:p.id});if(r.error){fail(r.error);return}if(m=='ttoff'){P().tt_ok=false;toast('TikTok отключён','info')}apKey='';tick()}
  else if(m=='make'){const src=(p.sources||[])[0];if(!src){fail('У связки нет канала стримера');return}
   const ad=await askAd(p.id,'Когда показать рекламу?','Начать нарезку');if(!ad)return;
   await saveAll();const r=await post('/api/start',{source:src,profile:p.id,latest:true,ad,settings:read()});if(r.error)fail(r.error);else toast('Режу свежую запись, это займёт несколько минут','info')}
@@ -750,7 +759,7 @@ async function planDlg(L,target){
   (one?`<button type="button" class="sec sm" id="pl_ai">✨ Придумать заново</button><label>Название<input id="pl_title" maxlength="100" value="${esc(one.title||'')}"></label><label>Описание и хештеги<textarea id="pl_desc" rows="4">${esc(postText(one))}</textarea></label>`
       :`<label>Следующие через, часов<input type="number" id="pl_step" min="0" step="0.5" value="4"></label><p>Название, описание и хештеги возьмутся из каждого клипа.</p>`)+
   (yt?`<label>Кто увидит<select id="pl_pv">${[['public','Все'],['unlisted','По ссылке'],['private','Только я']].map(([v,t])=>`<option value="${v}"${v==pv?' selected':''}>${t}</option>`).join('')}</select></label>`:'')+
-  `<p>${yt?'Открытый ролик («Все») сразу загрузится на YouTube и сам выйдет в это время, из программы он пропадёт. Менять время потом нужно в студии YouTube. Остальные ждут в Клиппере, он должен быть открыт.':'В назначенное время Клиппер должен быть открыт. Если закрыт, клип выйдет при следующем запуске.'}</p>`,
+  `<p>${target=='tiktok'?'В это время клип уйдёт черновиком во «Входящие» TikTok: опубликовать и вписать описание нужно в приложении. Не больше 5 черновиков за сутки. Клиппер должен быть открыт.':yt?'Открытый ролик («Все») сразу загрузится на YouTube и сам выйдет в это время, из программы он пропадёт. Менять время потом нужно в студии YouTube. Остальные ждут в Клиппере, он должен быть открыт.':'В назначенное время Клиппер должен быть открыт. Если закрыт, клип выйдет при следующем запуске.'}</p>`,
   'Запланировать',async()=>{const t0=$('pl_when').value?new Date($('pl_when').value):new Date(),step=one?0:Math.max(0,+$('pl_step').value||0);
    const items=L.map((c,i)=>({file:c.file,when:localDt(new Date(+t0+i*step*36e5)),title:one?$('pl_title').value:c.title||'',desc:one?$('pl_desc').value:postText(c),privacy:yt?$('pl_pv').value:''}));
    try{const r=await post('/api/plan/add',{items,target,profile:$('pl_prof')?$('pl_prof').value:''});if(r.error){fail(r.error);return}toast('Запланировано: '+r.added);loadReady()}catch(e){fail('Не удалось запланировать')}});
@@ -779,7 +788,7 @@ function card(c){const n=bn(c.file),cl=c.rating>=8?'':c.rating>=5?'w':'l',rt=Mat
  <div class="ti" title="${esc(c.description||'')}">${esc(c.title||n)}</div><div class="meter"><i style="width:${rt*10}%"></i></div>
  <div class="m">${fmt(c.start)}–${fmt(c.end)} · ${fmt(Math.max(0,c.end-c.start))}${c.tags&&c.tags.length?' · '+c.tags.slice(0,3).map(t=>'#'+esc(String(t).replace(/^#+/,''))).join(' '):''}</div>
  <label class="chk keep"><input type="checkbox" class="kp"${KEEP.has(c.file)?' checked':''}> Оставить</label>
- <div class="b"><button class="sm pri" data-a="${d}">${d=='telegram'?'В Telegram':'На YouTube'}</button><button class="sm sec" data-a="edit">Править</button>
+ <div class="b"><button class="sm pri" data-a="${d}">${DEST[d]}</button><button class="sm sec" data-a="edit">Править</button>
  <details class="mn"><summary aria-label="Ещё">⋯</summary><div class="pop"><button data-a="folder">Открыть папку</button><button class="danger" data-a="discard">Отбраковать</button></div></details></div></div>`}
 function drawClips(){moments();$('ctb').classList.toggle('on',CL.length>0);$('sigw').classList.toggle('on',$('sigw').classList.contains('on')&&CL.length>0);
  $('clips').innerHTML=CL.length?sorted().map(card).join(''):`<div class="empty">${RUN?'Клипы появятся здесь, когда нарезка закончится':'Пока нет клипов. Открой «Нарезка», вставь ссылку на видео и нажми «Сделать клипы». Клипы автопилота выходят на YouTube по расписанию.'}</div>`}
@@ -869,7 +878,7 @@ function updUi(u){const b=$('updb');if(!b||!u)return;const i=u.info;b.title='';
  else{b.disabled=false;b.classList.add('sec');b.textContent='Обновить'}}
 let wasRun=false,lastErr='',profKey='';
 async function tick(){try{const s=await (await api('/api/state')).json();window._s=s;updUi(s.update);if(s.aux)s.running=false;
- pr=s.presets;watching=!!s.watching;G=s.google||{ready:true,bundled:false};Y=s.yt||{};
+ pr=s.presets;watching=!!s.watching;G=s.google||{ready:true,bundled:false};Y=s.yt||{};TT=s.tt||{};
  if(!inited){mk();fill(s.settings);bind();inited=true;qSync()}
  else if(!saving)last.profiles=(s.settings.profiles||[]).map(p=>wizPid&&p.id==wizPid?{...p,...(PL().find(x=>x.id==wizPid)||{}),yt_ok:p.yt_ok,yt_channel:p.yt_channel}:p);
  {const k=JSON.stringify(PL().map(p=>[p.id,p.name]));if(k!==profKey){profKey=k;profSel()}}
@@ -886,7 +895,7 @@ async function tick(){try{const s=await (await api('/api/state')).json();window.
  wasRun=s.running;
  const key=JSON.stringify([s.running,s.clips.map(c=>[c.file,c.start,c.end,c.title,c.rating,c.thumb])]);
  if(!s.running&&shown!=key){shown=key;CL=s.clips.map(c=>repl[c.file]||c).filter(c=>!dead.has(c.file));drawClips()}
- const pl=(s.plan||[]).map(p=>`<div>${esc(String(p.when).replace('T',' ').slice(0,16))} · ${p.target=='youtube'?'YouTube':'Telegram'} · ${esc(p.caption||bn(p.file))} ${p.error?'⚠ '+esc(p.error):p.done?'✓':p.sending?'загружается…':''}
+ const pl=(s.plan||[]).map(p=>`<div>${esc(String(p.when).replace('T',' ').slice(0,16))} · ${PLACE[p.target]} · ${esc(p.caption||bn(p.file))} ${p.error?'⚠ '+esc(p.error):p.done?'✓':p.sending?'загружается…':''}
   ${p.sending?'':(p.done?'':`<button class="sm sec" data-o="up" data-i="${esc(p.id)}">↑</button><button class="sm sec" data-o="down" data-i="${esc(p.id)}">↓</button><button class="sm" data-o="now" data-i="${esc(p.id)}">Сейчас</button>`)+`<button class="sm sec" data-o="remove" data-i="${esc(p.id)}">✕</button>`}</div>`).join('');
  const pk=JSON.stringify(s.plan)+s.queue;if(pk!==window._pk){window._pk=pk;if(view=='pub')loadReady();$('plan').innerHTML=(pl||'Пока пусто')+((s.plan||[]).some(p=>p.done)?'<button class="sm sec" id="pcd">Убрать выложенные</button>':'')+(s.queue?`<div>В очереди нарезки: ${s.queue}</div>`:'');
   $('plan').querySelectorAll('button[data-o]').forEach(b=>b.onclick=()=>{const o=b.dataset.o,go=async()=>{const r=await post('/api/plan/'+o,{id:b.dataset.i});if(r&&r.error)fail(r.error)};

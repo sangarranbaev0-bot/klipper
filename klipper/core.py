@@ -83,6 +83,7 @@ DEFAULTS = {
     "keep_days": 7,         # через сколько дней после нарезки удалять неопубликованный клип (0 = не удалять)
     "caption": "",
     "tg_token": "", "tg_chat": "", "tg_auto": False, "tg_as_file": False,
+    "tt_key": "", "tt_secret": "", "tt_auto": False,
     "yt_secrets": "", "yt_auto": False, "yt_privacy": "private", "yt_title": "", "yt_desc": "", "yt_tags": "",
     "fx_autozoom": False,   # плавные наезды кадра на пиках громкости
     "autozoom_pct": 8,      # сила наезда, % (1..20)
