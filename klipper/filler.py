@@ -124,6 +124,16 @@ def particles_file(kind):
         return _particles(kind)
 
 
+def default_file():
+    """Залипалка на случай, когда своя не выбрана: рисуется один раз."""
+    out = os.path.join(os.path.expanduser("~"), ".klipper_filler_default.mp4")
+    with _PARTICLES:
+        if not os.path.exists(out):
+            generate("rings", out + ".part.mp4", 30, seed=7)
+            os.replace(out + ".part.mp4", out)
+    return out
+
+
 def _particles(kind):
     if kind not in ("snow", "sparks", "embers"):
         raise ValueError("Частицы: snow, sparks или embers")

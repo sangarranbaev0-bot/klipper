@@ -43,3 +43,11 @@ def test_camera_follows_speaker(tmp_path, monkeypatch):
         core.cut_clip(src, {"start": 0, "end": 3}, out, {**cfg, "layout": lay, "filler_video": src, "cut_pauses": True})
         assert core.extras.clip_size(out) == (1080, 1920), lay
     assert "gte(t,3.00)" in dialog.graph(boxes, [(0.0, 0), (5.0, 1)], keep=[(0.0, 2.0), (4.0, 10.0)])
+
+
+def test_filler_without_own_video(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    src, out = str(tmp_path / "s.mp4"), str(tmp_path / "o.mp4")
+    subprocess.run([core.ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:d=4", "-pix_fmt", "yuv420p", src], check=True)
+    core.cut_clip(src, {"start": 0, "end": 3}, out, {**core.DEFAULTS, "layout": "filler", "subtitles": False, "device": "cpu"})
+    assert core.extras.clip_size(out) == (1080, 1920) and (tmp_path / ".klipper_filler_default.mp4").is_file()

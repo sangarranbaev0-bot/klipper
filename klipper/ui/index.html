@@ -276,7 +276,7 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
   <label style="margin-top:0">Пресет</label><select id="lpset"></select>
   <label>Кадр</label><div class="seg" id="q_layout"><button type="button" data-v="facecam">С вебкой</button><button type="button" data-v="fill">Залипалка</button><button type="button" data-v="center">Без вебки</button><button type="button" data-v="blur">Весь кадр</button><button type="button" data-v="dialog">Диалог</button></div>
   <div class="hint">Можно включить несколько: например «С вебкой», «Залипалка» и «Диалог».</div>
-  <div id="q_fill" hidden><label>Ролик-залипалка</label><div class="pr"><input class="q" data-k="filler_video" aria-label="Ролик-залипалка" placeholder="свой mp4"><button type="button" class="sec sm" data-pick="video">Выбрать…</button></div></div>
+  <div id="q_fill" hidden><label>Ролик-залипалка</label><div class="pr"><input class="q" data-k="filler_video" aria-label="Ролик-залипалка" placeholder="пусто — своя анимация"><button type="button" class="sec sm" data-pick="video">Выбрать…</button></div></div>
   <label>Формат</label><select class="q" data-k="video_format" aria-label="Формат"><option value="shorts">Shorts (вертикальные)</option><option value="video">Обычные видео 16:9</option><option value="compilation">Подборка 16:9 (одно длинное)</option></select>
   <div id="q_wide" hidden><div class="r2"><div data-f="video"><label>Видео за раз</label><input class="q" data-k="video_n" type="number" min="1" max="20"></div><div data-f="video"><label>Длина, мин</label><input class="q" data-k="video_min" type="number" min="1" max="9"></div></div><div data-f="compilation"><label>Длина подборки, мин</label><input class="q" data-k="comp_min" type="number" min="3" max="30"></div><div class="hint">Видео 16:9 берёт весь кадр: раскладка с вебкой здесь не применяется.</div></div>
   <label>Где считать</label><select class="q" data-k="device" aria-label="Где считать"><option value="auto">Оптимально (сам выберет)</option><option value="gpu">Видеокарта</option><option value="cpu">Процессор</option></select>
@@ -861,13 +861,13 @@ async function openEd(f){EDF=f;EDM=null;EDC=[];edFrom=edStop=null;$('edt').textC
   if(!dur)$('ed_hint').textContent='Исходник этого клипа уже удалён (клип нарезан старой версией): посмотреть можно, а менять нечего.';
   else $('ed_hint').textContent=`Доступно с запасом: ${fmt(edA)}–${fmt(edB)}. Всё, что добавишь, получит субтитры при пересборке.`;
   const W=r.words||[];$('ed_w').innerHTML=W.length?W.map((w,i)=>`<input data-i="${i}" value="${esc(w.w)}" title="${fmt(+w.s||0)}" aria-label="Слово ${i+1}">`).join(''):'<span class="hint">Слов нет: можно менять границы и вырезать куски.</span>';
-  $('ed_go').disabled=!dur}catch(e){$('ed').close();fail(String(e.message||e)||'Не удалось открыть редактор')}}
+  $('ed_go').disabled=false}catch(e){$('ed').close();fail(String(e.message||e)||'Не удалось открыть редактор')}}
 $('ed').addEventListener('close',()=>{edv.pause();edv.removeAttribute('src');edv.load()});
 $('ed_x').onclick=()=>$('ed').close();
 $('ed_go').onclick=async()=>{const s=+$('ed_sn').value,e=+$('ed_en').value;if(!(e>s)){fail('Конец должен быть позже начала');return}
  const words={};$('ed_w').querySelectorAll('input').forEach(i=>{if(i.value!==i.defaultValue)words[i.dataset.i]=i.value.trim()});
  $('ed_go').disabled=true;$('ed_sp').classList.add('on');
- try{const r=await post('/api/rerender',{file:EDF,start:s,end:e,edits:{words,cuts:EDC}});
+ try{const r=await post('/api/rerender',{file:EDF,start:s,end:e,edits:EDC.length||(EDM.cuts||[]).length?{words,cuts:EDC}:{words}});
   if(r.error||!r.clip){fail(r.error||'Не удалось пересобрать');return}
   const i=CL.findIndex(c=>c.file==EDF),nc=r.clip;if(i>=0)CL[i]=nc;else CL.push(nc);repl[EDF]=nc;if(KEEP.delete(EDF))KEEP.add(nc.file);
   ver[nc.file]=Date.now();drawClips();$('ed').close();toast('Клип пересобран')}

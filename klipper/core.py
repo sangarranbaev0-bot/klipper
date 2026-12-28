@@ -947,8 +947,11 @@ def _cut_clip(src, m, out, cfg, words, work):
     inputs = ["-ss", str(m["start"]), "-i", src]
     n = 1  # номер следующего входа ffmpeg
     if layout_parts(cfg["layout"])[1]:
+        if not cfg["filler_video"]:  # свой ролик не выбран: берём нарисованный программой
+            from . import filler
+            cfg = {**cfg, "filler_video": filler.default_file()}
         if not os.path.isfile(cfg["filler_video"]):
-            raise FileNotFoundError("Включена «Залипалка», но ролик не выбран: нажми «Выбрать…» под кнопками «Кадр»")
+            raise FileNotFoundError("Ролик-залипалка не найден: " + cfg["filler_video"])
         inputs += ["-stream_loop", "-1", "-i", cfg["filler_video"]]
         n += 1
     if cfg["overlay_image"]:  # картинка или логотип поверх кадра
