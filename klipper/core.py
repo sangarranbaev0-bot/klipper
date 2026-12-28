@@ -1897,7 +1897,8 @@ def rerender(meta_path, start, end, edits, cfg, out=None, cancel=None):
         out = free_name(folder, stem, 1)
     # клип растянули в запас: субтитры для добавленного распознаём заново
     if cfg["subtitles"] or cfg["mask_profanity"]:
-        for a, b in ((start, min(end, meta.get("start", start))), (max(start, meta.get("end", end)), end)):
+        new = ((start, min(end, meta.get("start", start))), (max(start, meta.get("end", end)), end))
+        for a, b in new if meta.get("words") else ((start, end),):  # субтитры включили впервые: распознаём всё
             if b - a > 0.5:
                 try:
                     ws += [(w, s + a - start, e + a - start) for w, s, e in transcribe_clip(src, a, b, cfg)]
