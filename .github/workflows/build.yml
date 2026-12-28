@@ -30,12 +30,20 @@ jobs:
       - name: Модель распознавания речи (входит в установщик, потом ничего не докачивается)
         shell: bash
         run: |
-          python - <<'PY'
-          from huggingface_hub import snapshot_download
-          snapshot_download("Systran/faster-whisper-small", local_dir="klipper/models/small",
-                            allow_patterns=["config.json", "model.bin", "tokenizer.json", "vocabulary.*", "preprocessor_config.json"])
-          PY
+          # веса сразу в int8: вдвое меньше, а программа всё равно считает в int8. Конвертер в отдельном окружении, чтобы torch не попал в сборку
+          python -m venv "$RUNNER_TEMP/conv"
+          BIN="$RUNNER_TEMP/conv/bin"; [ -d "$BIN" ] || BIN="$RUNNER_TEMP/conv/Scripts"
+          "$BIN/python" -m pip install -q ctranslate2 "transformers<5" torch
+          "$BIN/ct2-transformers-converter" --model openai/whisper-small --quantization int8 \
+            --copy_files tokenizer.json preprocessor_config.json --output_dir klipper/models/small
           ls -la klipper/models/small
+          python -c "
+          from faster_whisper import WhisperModel
+          import numpy as np
+          m = WhisperModel('klipper/models/small', device='cpu', compute_type='int8')
+          assert 'ru' in m.supported_languages
+          list(m.transcribe(np.zeros(16000, dtype='float32'), language='ru')[0])
+          "
       - name: Файл доступа Google (если задан секрет GOOGLE_CLIENT_JSON)
         shell: bash
         env:
@@ -53,6 +61,9 @@ jobs:
             --collect-all faster_whisper --collect-all ctranslate2 --collect-all imageio_ffmpeg \
             --collect-all yt_dlp --collect-all keyring --collect-all googleapiclient --collect-all google_auth_oauthlib --collect-data cv2 --collect-all webview \
             main.py
+          # из описаний API Google нужны только YouTube, остальные сотни файлов лишние
+          find dist -path "*discovery_cache/documents/*.json" ! -name "youtube*" -delete
+          echo "Самое большое в сборке (МБ):"; du -am dist | sort -rn | head -25
       - name: Windows installer (свой, окно на pywebview, программа внутри архива)
         if: runner.os == 'Windows'
         shell: bash
