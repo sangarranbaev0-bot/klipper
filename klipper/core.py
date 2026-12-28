@@ -10,7 +10,8 @@ import gc, json, math, os, random, re, shutil, subprocess, sys, tempfile, thread
 import numpy as np
 from . import chat, extras, safe
 
-NO_WINDOW = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
+# без окна и с приоритетом «ниже среднего»: пока ПК свободен, ffmpeg берёт всё, иначе уступает другим программам
+NO_WINDOW = {"creationflags": 0x08000000 | 0x00004000} if sys.platform == "win32" else {}
 SR = 16000  # частота для анализа звука
 
 DEFAULTS = {
@@ -378,7 +379,7 @@ def transcript(path, model, start=0, end=0, cancel=None, progress=None):
     out = []
     wav = _wav(path, start, end - start if end else 0)
     try:
-        segs, _ = _whisper(model).transcribe(_samples(wav), vad_filter=True, word_timestamps=True)
+        segs, _ = _whisper(model).transcribe(_samples(wav), vad_filter=True, word_timestamps=True, beam_size=1)  # только поиск: скорость важнее
         for s in segs:
             if cancel and cancel.is_set():
                 raise InterruptedError
@@ -1800,6 +1801,8 @@ def run(source, out_dir, cfg, log, progress, cancel):
         log(f"Клип {len(done)}/{want} готов" + (f" ({warn})" if warn else ""))
         tick(i, 1.0)
 
+    enc = hw_encoder() if DEVICE != "cpu" else None
+    log(f"Видео кодирует {'видеокарта (' + enc + ')' if enc else 'процессор'}")
     pool = ThreadPoolExecutor(workers)
     lost, lost_why = 0, ""  # отрезки, которые не скачались подряд
     try:
