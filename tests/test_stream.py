@@ -60,3 +60,29 @@ def test_stream_downloads_only_audio_and_parts(tmp_path, monkeypatch):
     assert abs(found - off) < 0.3, (found, off)  # субтитры и границы клипа не съезжают
     meta = json.load(open(res[0]["meta"], encoding="utf8"))
     assert res[0]["start"] > meta["start"]  # в списке время по всей записи, в sidecar по отрезку
+
+
+def test_failed_part_never_downloads_whole_video(tmp_path, monkeypatch):
+    real, asked = core.download, []
+
+    def broken(url, folder, *a, **k):
+        asked.append((k.get("fmt"), k.get("part")))
+        if k.get("part"):
+            raise OSError("ffmpeg exited with code 1")
+        return real(url, folder, *a, **k)
+
+    srv = serve(make_hls(tmp_path), [])
+    monkeypatch.setattr(core, "download", broken)
+    monkeypatch.setattr(core, "NET_WAIT", (0, 0, 0))
+    monkeypatch.setenv("PATH", "")
+    cfg = {"clips": 1, "subtitles": False, "skip_casino": False, "mask_profanity": False, "use_chat": False,
+           "ai_pick": False, "len_min": 5, "length": 8}
+    try:
+        core.run(f"http://127.0.0.1:{srv.server_port}/master.m3u8", str(tmp_path / "o"), cfg,
+                 lambda s: None, lambda p: None, None)
+        raise AssertionError("ждали ошибку")
+    except RuntimeError as e:
+        assert "Весь стрим специально не качаю" in str(e)
+    finally:
+        srv.shutdown()
+    assert [f for f, p in asked if not p] == ["ba"]  # целиком скачан только звук

@@ -1450,7 +1450,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
                 log("Скачиваю только звук записи, видео потом возьму отрезками…")
                 source = download(url, out_dir, lambda f: progress(f * 0.15), log, fmt="ba", name="%(id)s.audio", cancel=cancel)
                 stream = True
-            except InterruptedError:
+            except (InterruptedError, ValueError):  # ValueError: нет сети, всё видео тут не поможет
                 raise
             except Exception as e:
                 log(f"Отдельного звука у этой ссылки нет ({safe.redact(e)[:120]}), скачиваю всё видео")
@@ -1590,6 +1590,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
         progress(0.65 + 0.35 * len(done) / max(want, 1))
 
     pool = ThreadPoolExecutor(workers)
+    lost, lost_why = 0, ""  # отрезки, которые не скачались подряд
     try:
         for m in cand:
             if len(jobs) >= want:
@@ -1599,22 +1600,35 @@ def run(source, out_dir, cfg, log, progress, cancel):
             words, warn = None, None
             src, sdur, off, peak = source, dur, 0, m["peak"]
             if stream:
-                a_, b_ = max(0, int(m["start"]) - PART_PAD), min(dur, m["end"] + PART_PAD)
+                a_, b_ = max(0, int(m["start"]) - PART_PAD), min(dur, m["end"] + PART_PAD + (MORE if snap else 0))  # snap может продлить конец на MORE
                 log(f"Качаю отрезок {len(jobs) + 1} из {want} ({int(b_ - a_)} с видео)…")
-                try:
-                    part_dir = os.path.join(out_dir, "_отрезки")
-                    src = os.path.abspath(download(url, part_dir, name=f"%(id)s.{a_}-{int(b_)}", part=(a_, b_), cancel=cancel))
-                    temps.append(src)
-                    sdur, off = duration(src), a_
-                    m = {**m, **{k: m[k] - off for k in ("start", "end", "peak") if m.get(k) is not None}}
-                except InterruptedError:
-                    raise
-                except Exception as e:  # сайт не отдаёт отрезки: один раз качаем всё и дальше режем из него
-                    log(f"Отрезок не скачался ({safe.redact(e)[:120]}), скачиваю всё видео")
-                    source = src = os.path.abspath(download(
-                        url, out_dir, lambda f, p=0.4 + 0.25 * len(done) / max(want, 1): progress(p), log, cancel=cancel))
-                    temps.append(source)
-                    stream = False
+                part_dir = os.path.join(out_dir, "_отрезки")
+                got = None
+                for wait in (*NET_WAIT[:2], None):
+                    try:
+                        got = os.path.abspath(download(url, part_dir, name=f"%(id)s.{a_}-{int(b_)}", part=(a_, b_), cancel=cancel))
+                        break
+                    except InterruptedError:
+                        raise
+                    except Exception as e:
+                        lost_why = safe.redact(e)[:200]
+                        if wait is None or isinstance(e, ValueError):  # ValueError: сеть уже перепробована в download
+                            break
+                        log(f"Отрезок не скачался, пробую ещё раз через {wait} с…")
+                        if cancel and cancel.wait(wait):
+                            raise InterruptedError
+                        if not cancel:
+                            time.sleep(wait)
+                if not got:  # весь стрим вместо отрезка не качаем: это гигабайты
+                    lost += 1
+                    log(f"Отрезок не скачался ({lost_why[:120]}), пропускаю этот момент")
+                    if lost >= 3:
+                        break
+                    continue
+                src, lost = got, 0
+                temps.append(src)
+                sdur, off = duration(src), a_
+                m = {**m, **{k: m[k] - off for k in ("start", "end", "peak") if m.get(k) is not None}}
             if model_err and (cfg["subtitles"] or cfg["mask_profanity"]):
                 warn = ("Без субтитров: " if cfg["subtitles"] else "Распознавание речи недоступно: ") + model_err
             if need_words:
@@ -1648,6 +1662,9 @@ def run(source, out_dir, cfg, log, progress, cancel):
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
     if not done:
+        if not failed and lost_why:
+            raise RuntimeError("Не удалось скачать отрезки стрима: проверь интернет и VPN и запусти ещё раз. "
+                               f"Весь стрим специально не качаю. ({lost_why})")
         raise RuntimeError(failed[0] if failed else "Все найденные моменты оказались с казино/ставками.")
     rate(done, score.max() if score.size else 0, cfg["rating_ref"])
     if cfg["video_format"] != "shorts":
