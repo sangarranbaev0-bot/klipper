@@ -1166,6 +1166,33 @@ WHO = {}  # скачанный файл → ник автора, для хешт
 PART_PAD = 10  # запас вокруг момента: подгонка границ по фразам и правка клипа
 
 
+NET_ERR = re.compile(r"Failed to resolve|getaddrinfo|timed out|Connection ?(reset|aborted|refused|error)|"
+                     r"RemoteDisconnected|TransportError|SSL|10054|10060|11001", re.I)
+NET_WAIT = (5, 15, 30)  # паузы между повторами, секунды
+
+
+def online(call, log=None, cancel=None):
+    """Повторяет call при сбое сети; если сеть так и не появилась, объясняет это по-русски."""
+    for wait in (*NET_WAIT, None):
+        try:
+            return call()
+        except Exception as e:
+            if cancel and cancel.is_set():  # yt-dlp заворачивает нашу остановку в свою ошибку
+                raise InterruptedError
+            if not NET_ERR.search(str(e)):
+                raise
+            if wait is None:
+                host = re.search(r"host='([^']+)'", str(e))
+                raise ValueError(f"Нет связи с {host[1] if host else 'сайтом'}. Проверь интернет: открывается ли сайт "
+                                 "в браузере, и переключи VPN. Потом запусти нарезку ещё раз.") from e
+            if log:
+                log(f"Нет связи, пробую ещё раз через {wait} с…")
+            if cancel and cancel.wait(wait):
+                raise InterruptedError
+            if not cancel:
+                time.sleep(wait)
+
+
 def download(url, folder, progress=None, log=None, fmt=VIDEO_FMT, name="%(id)s", part=None, cancel=None):
     """part=(с, по): скачать только этот отрезок видео (ffmpeg берёт из потока нужные куски)."""
     from yt_dlp import YoutubeDL
@@ -1197,12 +1224,7 @@ def download(url, folder, progress=None, log=None, fmt=VIDEO_FMT, name="%(id)s",
         # точные границы: иначе кусок начинается с ближайшего ключевого кадра и время съезжает
         opts.update(download_ranges=download_range_func(None, [part]), force_keyframes_at_cuts=True)
     with YoutubeDL(opts) as y:
-        try:
-            info = y.extract_info(url, download=True)
-        except Exception:
-            if cancel and cancel.is_set():  # yt-dlp заворачивает нашу остановку в свою ошибку
-                raise InterruptedError
-            raise
+        info = online(lambda: y.extract_info(url, download=True), log, cancel)
         path = y.prepare_filename(info) if os.path.exists(y.prepare_filename(info)) else \
             os.path.splitext(y.prepare_filename(info))[0] + ".mp4"
         nick = str(info.get("uploader_id") or "")

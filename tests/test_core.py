@@ -117,3 +117,28 @@ def test_phrase_boost_matches_like_search(monkeypatch):
     hits = lambda q: core.phrase_boost("v", q, "m", 0, 0)
     assert hits("жесть") == [3.0] and hits("это жесть") == [2.0] and hits("я") == [5.0]
     assert hits("какая, это") == [2.0, 4.0] and hits("жесть это") == [] and hits(" , ") == []
+
+
+def test_online_retries_network_errors(monkeypatch):
+    monkeypatch.setattr(core, "NET_WAIT", (0, 0))
+    calls = []
+
+    def flaky(fail):
+        calls.append(1)
+        if len(calls) <= fail:
+            raise OSError("HTTPSConnection(host='gql.twitch.tv', port=443): Failed to resolve ([Errno 11001])")
+        return "ok"
+
+    assert core.online(lambda: flaky(2)) == "ok" and len(calls) == 3
+    calls.clear()
+    try:
+        core.online(lambda: flaky(9))
+    except ValueError as e:
+        assert "Нет связи с gql.twitch.tv" in str(e) and len(calls) == 3
+    else:
+        raise AssertionError("ждали ошибку")
+    calls.clear()
+    try:
+        core.online(lambda: calls.append(1) or int("x"))  # не сеть: без повторов
+    except ValueError:
+        assert len(calls) == 1
