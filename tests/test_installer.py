@@ -69,3 +69,8 @@ def test_exe_is_extracted_last(tmp_path):
     out, order = tmp_path / "out", []
     setup_app.safe_extract(z, out, lambda f: order.append((out / "Klipper.exe").exists()))
     assert order == [False, True]
+
+
+def test_update_stops_everything_from_app_folder():
+    c = setup_app.stop_cmd(pathlib.PureWindowsPath(r"C:\Users\O'Neil\Klipper"))
+    assert r"StartsWith('C:\Users\O''Neil\Klipper\'" in c and "Stop-Process" in c

@@ -88,6 +88,12 @@ def _ps(cmd):
                    creationflags=0x08000000, check=False)
 
 
+def stop_cmd(app):
+    """Закрывает всё, что запущено из папки программы: зависший ffmpeg держит свой файл, и обновление падает."""
+    return ("Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith('" + q(app) + "\\', 'OrdinalIgnoreCase') }"
+            " | Stop-Process -Force; Start-Sleep -Milliseconds 700")
+
+
 def shortcuts_and_registry(app, version):
     exe = app / "Klipper.exe"
     desk = r"[Environment]::GetFolderPath('Desktop')"
@@ -101,6 +107,7 @@ def shortcuts_and_registry(app, version):
         "$ErrorActionPreference='SilentlyContinue'\n"
         f"foreach($d in @({desk},{menu})){{Remove-Item (Join-Path $d '{NAME}.lnk') -Force}}\n"
         f"Remove-Item 'HKCU:\\{UNINST_KEY}' -Recurse -Force\n"
+        f"{stop_cmd(app)}\n"
         "Get-Process Klipper | Stop-Process -Force\nStart-Sleep 1\n"
         f"Remove-Item -LiteralPath '{q(app)}' -Recurse -Force\n", encoding="utf-8-sig")
     import winreg
@@ -176,6 +183,7 @@ class Api:
                                                         creationflags=0x08000000).stdout:
                     break
                 time.sleep(0.2)
+            _ps(stop_cmd(self._app))
             (self._app / "Klipper.exe").unlink(missing_ok=True)  # пока ставится, ярлык не должен запускать обломки
             if (self._app / "_internal").exists():
                 st.update(text="Убираю старые файлы…")

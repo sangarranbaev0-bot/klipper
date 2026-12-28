@@ -637,8 +637,8 @@ def model_ready(name):
         return True
     try:
         from huggingface_hub import snapshot_download
-        snapshot_download(_repo(name), local_files_only=True)
-        return True
+        # одной папки мало: при прерванной докачке в ней нет самих весов
+        return os.path.isfile(os.path.join(snapshot_download(_repo(name), local_files_only=True), "model.bin"))
     except Exception:
         return False
 
@@ -671,6 +671,22 @@ def ensure_model(name, progress=None):
         raise _failed[name] from e
     if progress:
         progress(1.0)
+
+
+_fetching = {}
+
+
+def fetch_later(name):
+    """Качает модель в фоне, не больше одной загрузки сразу."""
+    def work():
+        try:
+            ensure_model(name)
+        except RuntimeError:
+            pass
+    t = _fetching.get(name)
+    if not (t and t.is_alive()):
+        _fetching[name] = threading.Thread(target=work, daemon=True)
+        _fetching[name].start()
 
 
 def _cuda_dlls():
@@ -1666,12 +1682,9 @@ def run(source, out_dir, cfg, log, progress, cancel):
             log("Внимание: " + model_err)
     if need_words and cfg.get("speech") == "best" and cfg["whisper_model"] == DEFAULTS["whisper_model"] \
             and not model_ready(BEST_SPEECH):
-        log("Скачиваю точную модель речи (1,6 ГБ, один раз)…")
-        try:
-            seen = [-1]
-            ensure_model(BEST_SPEECH, lambda f: int(f * 20) > seen[0] and (seen.__setitem__(0, int(f * 20)), log(f"Точная модель речи: {int(f * 20) * 5}%")))
-        except RuntimeError:
-            log("Точная модель не скачалась, работаю на обычной")
+        # 1,6 ГБ на слабом интернете это десятки минут: нарезку не держим, в этот раз режем на обычной
+        log("Точная модель речи (1,6 ГБ) докачивается в фоне, пока режу на обычной")
+        fetch_later(BEST_SPEECH)
     hits = []
     if cfg["words"].strip() and not model_err:
         log("Ищу слова в речи (долго на длинных видео)…")

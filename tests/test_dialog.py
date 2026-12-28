@@ -84,3 +84,16 @@ def test_stalled_download_gives_up():
                         "-f", "null", "-"], capture_output=True, timeout=60)
     srv.close()
     assert r.returncode != 0 and time.time() - t < 45
+
+
+def test_model_download_does_not_block(monkeypatch):
+    import threading, time
+    go, calls = threading.Event(), []
+    monkeypatch.setattr(core, "ensure_model", lambda n: (calls.append(n), go.wait(5)))
+    t = time.time()
+    core.fetch_later("x")
+    core.fetch_later("x")
+    assert time.time() - t < 1
+    go.set()
+    core._fetching["x"].join(5)
+    assert calls == ["x"]
