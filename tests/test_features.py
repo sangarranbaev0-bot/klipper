@@ -573,3 +573,23 @@ def test_ad_scale_changes_overlay_size(tmp_path):
     small, normal, big = area(50), area(100), area(150)
     assert small < normal * 0.4 < normal < big / 1.8, (small, normal, big)
     assert core.pick_ad({}, "start", "", None, 9999)["ad_scale"] == 200
+
+
+def test_device_choice_and_gpu_fallback(tmp_path, monkeypatch):
+    args = ["-i", "a.mp4", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-y", "o.mp4"]
+    assert core._hw_args(args, "h264_nvenc") == ["-i", "a.mp4", "-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr",
+                                                "-cq", "20", "-b:v", "0", "-y", "o.mp4"]
+    ran = []
+
+    def ff(a, **k):
+        ran.append(a[a.index("-c:v") + 1])
+        return subprocess.CompletedProcess(a, int("h264_nvenc" in a), "", "")
+
+    monkeypatch.setattr(core, "_ff", ff)
+    monkeypatch.setattr(core, "hw_encoder", lambda: "h264_nvenc")
+    for device, want in (("auto", ["h264_nvenc", "libx264"]), ("cpu", ["libx264"])):
+        ran.clear()
+        monkeypatch.setattr(core, "DEVICE", "auto")
+        core.use_device({"device": device})
+        assert core._run(args).returncode == 0 and ran == want
+    assert extras._dev({"device": "cpu"}) == {"num_gpu": 0} and extras._dev({}) == {}

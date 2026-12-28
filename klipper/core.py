@@ -3,6 +3,7 @@
 Всё работает через ffmpeg (его даёт imageio-ffmpeg, отдельная установка не нужна),
 поэтому одинаково на Windows и macOS.
 """
+from functools import lru_cache
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
 import gc, json, math, os, random, re, shutil, subprocess, sys, tempfile, threading, time, wave
@@ -99,6 +100,8 @@ DEFAULTS = {
     "extend_start": True,   # начало клипа сдвигается к началу фразы, если оно с середины мысли
     "hook_score": True,     # бонус моментам с сильным первым отрезком
     "export_srt": False,    # .srt рядом с клипом
+    "device": "auto",       # где считать: auto | gpu | cpu
+    "speech": "best",       # распознавание речи в клипах: best = модель точнее и тяжелее, fast
     "ai_text": True,  "ai_pick": True, "ollama_url": "http://127.0.0.1:11434", "ollama_model": "qwen2.5:3b",  # улучшение заголовка локальной Ollama
 }
 SUB_STYLES = ["classic", "yellow", "karaoke", "box", "neon", "minimal"]
@@ -114,9 +117,54 @@ def ffmpeg_exe():
     return imageio_ffmpeg.get_ffmpeg_exe()
 
 
-def _run(args, **kw):
+DEVICE = "auto"  # где считать: auto | gpu | cpu (ставится из настроек перед нарезкой)
+BEST_SPEECH = "large-v3-turbo"
+
+
+def use_device(cfg):
+    global DEVICE
+    DEVICE = cfg.get("device") if cfg.get("device") in ("gpu", "cpu") else "auto"
+
+
+# кодировщики видеокарт: NVIDIA, Intel, AMD. {q} — качество (то же число, что crf)
+HW = {"h264_nvenc": "-preset p4 -rc vbr -cq {q} -b:v 0", "h264_qsv": "-global_quality {q}",
+      "h264_amf": "-rc cqp -qp_i {q} -qp_p {q}"}
+
+
+@lru_cache(maxsize=1)
+def hw_encoder():
+    """Первый кодировщик видеокарты, который реально работает на этом компьютере, или None."""
+    for enc, opts in HW.items():
+        r = _ff(["-f", "lavfi", "-i", "color=s=320x240:d=0.1", "-c:v", enc, *opts.format(q=23).split(),
+                 "-pix_fmt", "yuv420p", "-f", "null", "-"], timeout=60)
+        if not r.returncode:
+            return enc
+    return None
+
+
+def _hw_args(args, enc):
+    """Та же команда ffmpeg, но видео кодирует видеокарта."""
+    a = list(args)
+    a[a.index("libx264")] = enc
+    i = a.index("-preset")
+    del a[i:i + 2]
+    i = a.index("-crf")
+    a[i:i + 2] = HW[enc].format(q=a[i + 1]).split()
+    return a
+
+
+def _ff(args, **kw):
     return subprocess.run([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", *args],
                           capture_output=True, text=True, encoding="utf8", errors="replace", **NO_WINDOW, **kw)
+
+
+def _run(args, **kw):
+    enc = hw_encoder() if DEVICE != "cpu" and "libx264" in args and "-crf" in args else None
+    if enc:
+        r = _ff(_hw_args(args, enc), **kw)
+        if not r.returncode:
+            return r
+    return _ff(args, **kw)  # на процессоре (или видеокарта не справилась)
 
 
 def duration(path):
@@ -598,6 +646,13 @@ def ensure_model(name, progress=None):
         progress(1.0)
 
 
+def _cuda_dlls():
+    """Библиотеки CUDA для распознавания берём из установленной Ollama: своих в программе нет (это сотни мегабайт)."""
+    d = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Ollama", "lib", "ollama", "cuda_v12")
+    if os.path.isdir(d) and d not in os.environ.get("PATH", ""):
+        os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+
+
 def _whisper(name):
     with _mlock:
         if name not in _models:
@@ -605,7 +660,11 @@ def _whisper(name):
             from faster_whisper import WhisperModel
             name_src = bundled_model(name) or name
             try:
-                m = WhisperModel(name_src, device="cuda", compute_type="float16")
+                if DEVICE == "cpu":
+                    raise RuntimeError("выбран процессор")
+                if DEVICE == "gpu":
+                    _cuda_dlls()
+                m = WhisperModel(name_src, device="cuda", compute_type="int8_float16")
                 import numpy as _np  # без нужных библиотек CUDA модель создаётся, но падает при первом распознавании
                 list(m.transcribe(_np.zeros(16000, dtype="float32"))[0])
                 _models[name] = m
@@ -778,11 +837,26 @@ def _samples(wav):
         return np.frombuffer(f.readframes(f.getnframes()), np.int16).astype(np.float32) / 32768
 
 
+def clip_model(cfg):
+    """Модель для субтитров клипа: точная, если выбрана и уже скачана. Поиск по всему стриму идёт быстрой."""
+    best = cfg.get("speech") == "best" and cfg["whisper_model"] == DEFAULTS["whisper_model"]
+    return BEST_SPEECH if best and model_ready(BEST_SPEECH) else cfg["whisper_model"]
+
+
 def transcribe_clip(src, a, b, cfg):
     wav = _wav(src, a, b - a)
-    try:
-        segs, _ = _whisper(cfg["whisper_model"]).transcribe(_samples(wav), vad_filter=True, word_timestamps=True)
+
+    def words(model):
+        segs, _ = _whisper(model).transcribe(_samples(wav), vad_filter=True, word_timestamps=True)
         return [(w.word.strip(), w.start, w.end) for s in segs for w in (s.words or []) if w.word.strip()]
+    try:
+        model = clip_model(cfg)
+        try:
+            return words(model)
+        except Exception:
+            if model == cfg["whisper_model"]:
+                raise
+            return words(cfg["whisper_model"])  # не хватило памяти на точную модель
     finally:
         os.unlink(wav)
 
@@ -1041,6 +1115,7 @@ def add_ads(clip, cfg):
 
 def redo_ads(clip, cfg):
     """Ставит рекламу в готовый клип заново (без рекламы в настройках — убирает). Ошибка клип не портит."""
+    use_device(cfg)
     keep = clean_copy(clip)
     if not os.path.isfile(keep):
         os.makedirs(os.path.dirname(keep), exist_ok=True)
@@ -1103,6 +1178,7 @@ def insert_ad(clip, ad, when="middle", pause=None, scale=100):
 def test_render(src, cfg, t, out, seconds=6):
     """Быстрый пробный клип с текущими настройками, чтобы посмотреть оформление."""
     cfg = shape({**DEFAULTS, **cfg, "crf": 30})
+    use_device(cfg)
     d_ = duration(src)
     t = max(0.0, min(float(t), d_ - seconds))  # у короткого видео начинаем с начала
     m = {"start": t, "end": min(t + seconds, d_), "part_label": part_label(cfg, 1, 1)}
@@ -1418,6 +1494,7 @@ def compile_video(done, said, name, out_dir, cfg, log):
 def run(source, out_dir, cfg, log, progress, cancel):
     """source — путь к файлу или ссылка. Возвращает список готовых клипов (лучшие первыми)."""
     cfg = shape({**DEFAULTS, **cfg})
+    use_device(cfg)
     os.makedirs(out_dir, exist_ok=True)
     if os.path.isdir(source):  # папка с сериями или видео: режем каждый файл по очереди
         vids = sorted(f for f in os.listdir(source) if f.lower().endswith((".mp4", ".mkv", ".mov", ".avi", ".webm", ".ts")))
@@ -1491,6 +1568,14 @@ def run(source, out_dir, cfg, log, progress, cancel):
             model_err = str(e)
             need_words = False
             log("Внимание: " + model_err)
+    if need_words and cfg.get("speech") == "best" and cfg["whisper_model"] == DEFAULTS["whisper_model"] \
+            and not model_ready(BEST_SPEECH):
+        log("Скачиваю точную модель речи (1,6 ГБ, один раз)…")
+        try:
+            seen = [-1]
+            ensure_model(BEST_SPEECH, lambda f: int(f * 20) > seen[0] and (seen.__setitem__(0, int(f * 20)), log(f"Точная модель речи: {int(f * 20) * 5}%")))
+        except RuntimeError:
+            log("Точная модель не скачалась, работаю на обычной")
     hits = []
     if cfg["words"].strip() and not model_err:
         log("Ищу слова в речи (долго на длинных видео)…")
@@ -1724,6 +1809,7 @@ def rerender(meta_path, start, end, edits, cfg, out=None, cancel=None):
         if t.strip() and w["e"] > start and w["s"] < end:
             ws.append((t.strip(), max(0.0, w["s"] - start), min(end - start, w["e"] - start)))
     cfg = {**DEFAULTS, **saved, **(cfg or {})}
+    use_device(cfg)
     cfg["video_format"] = saved.get("video_format", "shorts")  # правка не меняет формат готового клипа
     cfg["ad_time"], cfg["ad_pause"] = saved.get("ad_time", ""), saved.get("ad_pause", "")
     cfg["ad_scale"] = saved.get("ad_scale", 100)

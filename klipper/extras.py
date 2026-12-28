@@ -339,6 +339,10 @@ def _generate(base, body, timeout):
     return r
 
 
+def _dev(cfg):
+    return {"num_gpu": 0} if cfg.get("device") == "cpu" else {}
+
+
 def ai_improve(text, cfg):
     """(название, описание) от локальной Ollama по расшифровке клипа. Нет ответа: None."""
     try:
@@ -361,7 +365,7 @@ def ai_improve(text, cfg):
                   "Без хештегов. Пиши на языке расшифровки. Верни ТОЛЬКО JSON "
                   "{\"title\":\"...\",\"description\":\"...\"}.\nРасшифровка: " + text)
         r = _generate(base, {"model": str(cfg.get("ollama_model") or "qwen2.5:3b"), "prompt": prompt, "stream": False,
-                             "format": "json", "keep_alive": "10m", "options": {"temperature": 0.95, "repeat_penalty": 1.15}}, 180)  # первый ответ ждёт загрузку модели
+                             "format": "json", "keep_alive": "10m", "options": {"temperature": 0.95, "repeat_penalty": 1.15, **_dev(cfg)}}, 180)  # первый ответ ждёт загрузку модели
         d = json.loads(r.json()["response"])
         t, de = short(d["title"], 8), short(d["description"], 45 if wide else 18)
         return (t, de) if t and de else None
@@ -399,7 +403,7 @@ def ai_rate(text, cfg):
                   "Верни ТОЛЬКО JSON {\"score\": число}.\nТекст: " + text[:1500])
         r = _generate(base, {"model": str(cfg.get("ollama_model") or "qwen2.5:3b"), "prompt": prompt,
                                 "stream": False, "format": "json", "keep_alive": "10m",
-                                "options": {"num_predict": 24, "temperature": 0}}, 90)
+                                "options": {"num_predict": 24, "temperature": 0, **_dev(cfg)}}, 90)
         return max(1.0, min(10.0, float(json.loads(r.json()["response"])["score"])))
     except Exception:
         return None
