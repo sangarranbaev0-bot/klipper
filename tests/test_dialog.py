@@ -118,3 +118,35 @@ def test_model_by_video_memory(monkeypatch):
         monkeypatch.setattr(aisetup.subprocess, "run", lambda *a, _o=out, **k: type("R", (), {"stdout": _o})())
         assert aisetup.best_model() == want
     aisetup.best_model.cache_clear()
+
+
+def test_cpu_clip_skips_video_card(monkeypatch):
+    seen = []
+    monkeypatch.setattr(core, "DEVICE", "auto")
+    monkeypatch.setattr(core, "hw_encoder", lambda: "h264_mf")
+    monkeypatch.setattr(core, "_ff", lambda a, **k: (seen.append(a), type("R", (), {"returncode": 0})())[1])
+    args = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
+    core._run(args)
+    core._run(args, cpu=True)
+    assert "h264_mf" in seen[0] and "80" in seen[0] and "libx264" in seen[1]
+
+
+def test_old_nvidia_card_gets_speech_on_gpu(monkeypatch):
+    import faster_whisper
+    tried = []
+
+    class Old:
+        def __init__(self, src, device, compute_type):
+            tried.append((device, compute_type))
+            if compute_type == "int8_float16":
+                raise ValueError("float16 не поддерживается")
+
+        def transcribe(self, *a, **k):
+            return [], None
+
+    monkeypatch.setattr(faster_whisper, "WhisperModel", Old)
+    monkeypatch.setattr(core, "ensure_model", lambda n: None)
+    monkeypatch.setattr(core, "_models", {})
+    monkeypatch.setattr(core, "DEVICE", "auto")
+    core._whisper("small")
+    assert tried == [("cuda", "int8_float16"), ("cuda", "int8_float32")]

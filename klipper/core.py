@@ -130,14 +130,16 @@ def use_device(cfg):
 
 # кодировщики видеокарт: NVIDIA, Intel, AMD. {q} — качество (то же число, что crf)
 HW = {"h264_nvenc": "-preset p4 -rc vbr -cq {q} -b:v 0", "h264_qsv": "-global_quality {q}",
-      "h264_amf": "-rc cqp -qp_i {q} -qp_p {q}"}
+      "h264_amf": "-rc cqp -qp_i {q} -qp_p {q}",
+      # кодировщик через Windows: работает на старых драйверах NVIDIA и AMD, где новые nvenc/amf уже не запускаются
+      "h264_mf": "-hw_encoding 1 -rate_control quality -quality {best}"}
 
 
 @lru_cache(maxsize=1)
 def hw_encoder():
     """Первый кодировщик видеокарты, который реально работает на этом компьютере, или None."""
     for enc, opts in HW.items():
-        r = _ff(["-f", "lavfi", "-i", "color=s=320x240:d=0.1", "-c:v", enc, *opts.format(q=23).split(),
+        r = _ff(["-f", "lavfi", "-i", "color=s=320x240:d=0.1", "-c:v", enc, *opts.format(q=23, best=77).split(),
                  "-pix_fmt", "yuv420p", "-f", "null", "-"], timeout=60)
         if not r.returncode:
             return enc
@@ -151,7 +153,7 @@ def _hw_args(args, enc):
     i = a.index("-preset")
     del a[i:i + 2]
     i = a.index("-crf")
-    a[i:i + 2] = HW[enc].format(q=a[i + 1]).split()
+    a[i:i + 2] = HW[enc].format(q=a[i + 1], best=100 - int(a[i + 1])).split()
     return a
 
 
@@ -170,8 +172,8 @@ def _ff(args, progress=None, total=0, **kw):
         return subprocess.CompletedProcess(cmd, p.returncode, "", err.read())
 
 
-def _run(args, **kw):
-    enc = hw_encoder() if DEVICE != "cpu" and "libx264" in args and "-crf" in args else None
+def _run(args, cpu=False, **kw):
+    enc = hw_encoder() if not cpu and DEVICE != "cpu" and "libx264" in args and "-crf" in args else None
     if enc:
         r = _ff(_hw_args(args, enc), **kw)
         if not r.returncode:
@@ -706,11 +708,17 @@ def _whisper(name):
             try:
                 if DEVICE == "cpu":
                     raise RuntimeError("выбран процессор")
-                if DEVICE == "gpu":
-                    _cuda_dlls()
-                m = WhisperModel(name_src, device="cuda", compute_type="int8_float16")
-                import numpy as _np  # без нужных библиотек CUDA модель создаётся, но падает при первом распознавании
-                list(m.transcribe(_np.zeros(16000, dtype="float32"))[0])
+                _cuda_dlls()
+                import numpy as _np
+                for kind in ("int8_float16", "int8_float32"):  # старые карты (GTX 10xx и раньше) float16 не умеют
+                    try:
+                        m = WhisperModel(name_src, device="cuda", compute_type=kind)
+                        # без нужных библиотек CUDA модель создаётся, но падает при первом распознавании
+                        list(m.transcribe(_np.zeros(16000, dtype="float32"))[0])
+                        break
+                    except Exception:
+                        if kind == "int8_float32":
+                            raise
                 _models[name] = m
             except Exception:
                 _models[name] = WhisperModel(name_src, device="cpu", compute_type="int8")
@@ -1028,7 +1036,7 @@ def _cut_clip(src, m, out, cfg, words, work):
     r = _run([*inputs, "-t", str(dur2), "-filter_complex", graph, "-map", "[vout]", *amap,
               "-c:v", "libx264", "-preset", "veryfast", "-crf", str(cfg["crf"]), "-pix_fmt", "yuv420p",
               "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-y", os.path.abspath(out)], cwd=work,
-             progress=cfg.get("_progress"), total=dur2)
+             progress=cfg.get("_progress"), total=dur2, cpu=cfg.get("_cpu", False))
     shutil.rmtree(work, ignore_errors=True)
     if r.returncode:
         raise RuntimeError(r.stderr.strip()[-400:])
@@ -1774,7 +1782,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
     log(f"Кандидатов: {len(cand)}. Режу клипы…")
     snap = cfg["snap_phrases"] and cfg["mode"] != "parts"
     # два клипа режутся одновременно только на 4+ ядрах: энкодер x264 и так занимает все ядра
-    workers = 2 if (os.cpu_count() or 1) >= 4 else 1
+    workers = 2 if cfg["device"] == "both" or (os.cpu_count() or 1) >= 4 else 1
     done, jobs, failed = [], [], []
     comp = cfg["video_format"] == "compilation"
     said, once = {}, {}
@@ -1820,7 +1828,8 @@ def run(source, out_dir, cfg, log, progress, cancel):
         tick(i, 1.0)
 
     enc = hw_encoder() if DEVICE != "cpu" else None
-    log(f"Видео кодирует {'видеокарта (' + enc + ')' if enc else 'процессор'}")
+    both = bool(enc) and cfg["device"] == "both"
+    log(f"Видео кодирует {'видеокарта (' + enc + ')' if enc else 'процессор'}{' и процессор по очереди клипов' if both else ''}")
     pool = ThreadPoolExecutor(workers)
     lost, lost_why = 0, ""  # отрезки, которые не скачались подряд
     try:
@@ -1889,7 +1898,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
             m = {**m, "_meta": not comp}
             i = len(jobs)
             tick(i, 0.65)
-            ccfg = {**cfg, "_progress": lambda f, i=i: tick(i, 0.65 + 0.35 * f)}
+            ccfg = {**cfg, "_progress": lambda f, i=i: tick(i, 0.65 + 0.35 * f), "_cpu": both and i % 2 == 1}
             jobs.append((m, out, warn, off, pool.submit(cut_clip, src, m, out, ccfg, words), os.path.abspath(src), i))
             used.append(peak)
             if workers == 1:
