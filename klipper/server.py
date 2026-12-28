@@ -853,6 +853,10 @@ class H(BaseHTTPRequestHandler):
             def login():
                 try:
                     who = tiktok.connect(cfg["tt_key"].strip(), cfg["tt_secret"].strip(), pid)
+                    if pid:  # подключил аккаунт — автопилот сразу шлёт в него, отдельно включать не нужно
+                        now = load_settings()
+                        publish.find_profile(now, pid)["tt_auto"] = True
+                        save_settings(now)
                     TT.update(state="ok")
                     log_line(f"TikTok подключён: {who}")
                 except Exception as e:
