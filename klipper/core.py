@@ -909,6 +909,10 @@ def _cut_clip(src, m, out, cfg, words, work):
         keep = extras.pause_keep(raw, x, dur, extras.num(cfg, "pause_min", 0.2, 2.0, 0.45))
         if keep is None:
             warn.append("паузы не вырезаны: нечего резать или клип стал бы короче 8 с")
+    if m.get("cuts"):  # куски, вырезанные в редакторе
+        keep = cut_out(keep or [(0.0, dur)], m["cuts"])
+        if sum(e - s for s, e in keep) < 3:
+            raise ValueError("После вырезания клип короче 3 секунд")
     rm = extras.Remap(keep) if keep else None
     dur2 = rm.total if rm else dur
     zooms = []
@@ -1071,7 +1075,7 @@ def _finalize(src, out, m, raw, words, x, cfg, rm, warn):
         res["srt"] = extras.write_srt(words, base + ".srt", lead)
     st = m["start"]
     write_json(res["meta"], {
-        "source": src, "streamer": cfg.get("streamer", ""), "start": st, "end": m["end"], "peak": m.get("peak"), "score": m.get("score"), "layout": cfg["layout"],
+        "source": src, "cuts": [[st + a, st + b] for a, b in m.get("cuts") or []], "streamer": cfg.get("streamer", ""), "start": st, "end": m["end"], "peak": m.get("peak"), "score": m.get("score"), "layout": cfg["layout"],
         "words": [{"w": w[0], "s": round(st + w[1], 3), "e": round(st + w[2], 3)} for w in raw],
         "title": title, "description": desc, "tags": res["tags"],
         "cfg": {k: v for k, v in cfg.items() if k in DEFAULTS and k not in _NO_SAVE}})
@@ -1267,7 +1271,7 @@ def download_note(d):
 
 VIDEO_FMT = "bv*[height<=1080]+ba/b[height<=1080]/b"
 WHO = {}  # скачанный файл → ник автора, для хештега
-PART_PAD = 10  # запас вокруг момента: подгонка границ по фразам и правка клипа
+PART_PAD = 90  # запас до и после момента: подгонка границ по фразам и правка клипа в редакторе
 
 
 NET_ERR = re.compile(r"Failed to resolve|getaddrinfo|timed out|Connection ?(reset|aborted|refused|error)|"
@@ -1366,6 +1370,43 @@ def drop_temps(files):
         parent = os.path.dirname(f)
         if os.path.basename(parent) == "_отрезки" and not os.listdir(parent):
             os.rmdir(parent)
+
+
+def keep_reserve(src, m, clip, meta, stream):
+    """Скачанное после нарезки удаляется, поэтому кладём рядом с клипом кусок с запасом для редактора."""
+    folder = os.path.join(os.path.dirname(os.path.abspath(clip)), "_запас")
+    os.makedirs(folder, exist_ok=True)
+    dest = os.path.join(folder, os.path.splitext(os.path.basename(clip))[0] + ".src.mp4")  # имя не совпадает с клипом
+    off = 0.0
+    if os.path.exists(dest):
+        os.remove(dest)
+    if stream:  # отрезок стрима уже с запасом
+        try:
+            os.link(src, dest)
+        except OSError:
+            shutil.copyfile(src, dest)
+    else:
+        off = max(0.0, m["start"] - PART_PAD)
+        r = _run(["-ss", str(off), "-i", src, "-t", str(m["end"] + PART_PAD - off), "-map", "0:v:0", "-map", "0:a:0?",
+                  "-c", "copy", "-y", dest])
+        if r.returncode:
+            raise RuntimeError(r.stderr.strip()[-200:])
+    d = json.load(open(meta, encoding="utf8"))
+    d["source"] = dest
+    for k in ("start", "end", "peak"):
+        if d.get(k) is not None:
+            d[k] -= off
+    for w in d.get("words") or []:
+        w["s"], w["e"] = round(w["s"] - off, 3), round(w["e"] - off, 3)
+    d["cuts"] = [[a - off, b - off] for a, b in d.get("cuts") or []]
+    safe.write_json(meta, d)
+
+
+def cut_out(keep, cuts):
+    """Из оставляемых кусков убирает вырезанные пользователем."""
+    for a, b in cuts:
+        keep = [p for s, e in keep for p in ((s, min(e, a)), (max(s, b), e)) if p[1] - p[0] > 0.05]
+    return keep
 
 
 # ---------- весь процесс ----------
@@ -1683,7 +1724,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
         clip_dir = os.path.join(out_dir, "_отрезки")
         os.makedirs(clip_dir, exist_ok=True)
 
-    def finish(m, out, warn, off, fut):
+    def finish(m, out, warn, off, fut, src):
         try:
             w2 = fut.result()
         except InterruptedError:
@@ -1697,6 +1738,11 @@ def run(source, out_dir, cfg, log, progress, cancel):
         warn = "; ".join(x_ for x_ in (warn, w2) if x_) or None
         x_ = m.pop("_x", None) or {}
         m.pop("_meta", None)
+        if src in temps and x_.get("meta"):
+            try:
+                keep_reserve(src, m, out, x_["meta"], stream)
+            except Exception as e:
+                warn = "; ".join(x for x in (warn, f"запас для редактора не сохранён: {safe.redact(e)[:80]}") if x)
         if off:  # в списке клипов время по всей записи; в sidecar остаётся время отрезка (для правки)
             m.update({k: m[k] + off for k in ("start", "end", "peak") if m.get(k) is not None})
         done.append({**m, "file": out, "warn": warn, "title": "", "description": "", "tags": [], "thumb": "", "srt": "",
@@ -1768,11 +1814,11 @@ def run(source, out_dir, cfg, log, progress, cancel):
             out = free_name(clip_dir, name + ("_part" if comp else ""), len(jobs) + 1)
             said[out] = words
             m = {**m, "_meta": not comp}
-            jobs.append((m, out, warn, off, pool.submit(cut_clip, src, m, out, cfg, words)))
+            jobs.append((m, out, warn, off, pool.submit(cut_clip, src, m, out, cfg, words), os.path.abspath(src)))
             used.append(peak)
             if workers == 1:
                 finish(*jobs[-1])
-        for j in jobs[len(done):]:
+        for j in jobs[len(done) + len(failed):]:  # что уже разобрано по одному, второй раз не берём
             finish(*j)
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
@@ -1846,13 +1892,28 @@ def rerender(meta_path, start, end, edits, cfg, out=None, cancel=None):
     if not out:
         stem = re.sub(r"_\d+$", "", os.path.basename(meta_path)[: -len(".klipper.json")])
         out = free_name(folder, stem, 1)
-    m = {"peak": meta.get("peak"), "start": start, "end": end, "score": meta.get("score") or 0, "_meta": True}
+    # клип растянули в запас: субтитры для добавленного распознаём заново
+    if cfg["subtitles"] or cfg["mask_profanity"]:
+        for a, b in ((start, min(end, meta.get("start", start))), (max(start, meta.get("end", end)), end)):
+            if b - a > 0.5:
+                try:
+                    ws += [(w, s + a - start, e + a - start) for w, s, e in transcribe_clip(src, a, b, cfg)]
+                except Exception:
+                    pass
+        ws.sort(key=lambda w: w[1])
+    try:
+        cuts = [(max(0.0, float(a) - start), min(end, float(b)) - start) for a, b in (edits or {}).get("cuts") or []]
+    except (TypeError, ValueError):
+        raise ValueError("Вырезаемые куски заданы неверно")
+    m = {"peak": meta.get("peak"), "start": start, "end": end, "score": meta.get("score") or 0, "_meta": True,
+         "cuts": [(a, b) for a, b in cuts if b > a]}
     if cancel and cancel.is_set():
         raise InterruptedError
     cfg_abs = {**cfg, "ad_file": cfg["ad_file"]}
     warn = cut_clip(src, m, out, cfg_abs, ws or None)
     x = m.pop("_x", None) or {}
     m.pop("_meta", None)
+    m.pop("cuts", None)
     _patch_meta(x.get("meta"), rating=meta.get("rating"), label=meta.get("label"))
     rating = meta.get("rating") or 5
     return {**m, "rating": rating, "label": meta.get("label") or ("В Shorts" if rating >= 8 else "Можно" if rating >= 5 else "Проходная"),

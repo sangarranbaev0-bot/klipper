@@ -59,3 +59,13 @@ def test_pull_percent_over_layers_only_grows(monkeypatch):
     seen = []
     aisetup.pull("m", lambda f, t: seen.append(f))
     assert seen == sorted(seen) and seen[0] == 0.5 and seen[-1] == 1.0
+
+
+def test_exe_is_extracted_last(tmp_path):
+    z = tmp_path / "p.zip"
+    with zipfile.ZipFile(z, "w") as f:
+        f.writestr("Klipper.exe", "x")
+        f.writestr("_internal/a.dll", "y")
+    out, order = tmp_path / "out", []
+    setup_app.safe_extract(z, out, lambda f: order.append((out / "Klipper.exe").exists()))
+    assert order == [False, True]

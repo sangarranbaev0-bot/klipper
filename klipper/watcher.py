@@ -86,6 +86,21 @@ def unpublished(st, root):
     return out
 
 
+def spare_source(meta_file, folder):
+    """Кусок-источник клипа из служебной папки, если на него не ссылается никакой другой клип в folder."""
+    def source(f):
+        try:
+            return Path(json.loads(Path(f).read_text("utf8"))["source"]).resolve()
+        except Exception:
+            return None
+    src = source(meta_file)
+    if not src or src.parent.name not in ("_отрезки", "_запас") or src.parent.parent != folder:
+        return None
+    if any(source(f) == src for f in folder.glob("*.klipper.json") if f != Path(meta_file)):
+        return None
+    return src
+
+
 def cleanup(cfg, roots, now=None):
     """Удаляет клипы: вышедшие через `delete_days` дней после выхода, неопубликованные через `keep_days` после
     нарезки. То, что ждёт выхода или не вышло из-за ошибки, не трогает. Заодно убирает брошенные недокачки."""
@@ -120,12 +135,8 @@ def cleanup(cfg, roots, now=None):
                 base = path.with_suffix("")
                 extra = [Path(f"{base}{x}") for x in (".jpg", ".srt", ".klipper.json")]
                 extra.append(Path(core.clean_copy(path)))
-                try:  # кусок стрима от прежних версий, после удаления клипа не нужен
-                    src = Path(json.loads(extra[2].read_text("utf8"))["source"]).resolve()
-                    if src.parent.name == "_отрезки" and src.parent.parent == path.parent:
-                        extra.append(src)
-                except Exception:
-                    pass
+                if src := spare_source(extra[2], path.parent):  # запас для редактора после удаления клипа не нужен
+                    extra.append(src)
                 try:
                     for x in [path, *extra]:
                         x.unlink(missing_ok=True)

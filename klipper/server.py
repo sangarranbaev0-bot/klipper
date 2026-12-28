@@ -137,7 +137,7 @@ def clip_meta(f):
     except Exception:
         dur = 0
     return {"source": src, "start": d.get("start", c.get("start")), "end": d.get("end", c.get("end")),
-            "words": d.get("words", []), "dur": dur}
+            "words": d.get("words", []), "dur": dur, "cuts": d.get("cuts", []), "pad": core.PART_PAD}
 
 
 def ai_meta(f):
@@ -214,6 +214,9 @@ def discard_clip(f):
         if p.is_file() and p.resolve().is_relative_to(OUT_DIR().resolve()):
             shutil.move(str(p), str(d / p.name))  # не удаляем насовсем, можно достать
     Path(core.clean_copy(c["file"])).unlink(missing_ok=True)
+    meta = d / Path(c.get("meta") or "-").name
+    if spare := watcher.spare_source(meta, Path(c["file"]).resolve().parent):
+        spare.unlink(missing_ok=True)
     job["clips"] = [x for x in job["clips"] if x is not c]
     with watcher.PLAN_LOCK:  # и из расписания, и из вкладки «Публикация»
         st = watcher.load()
@@ -603,6 +606,17 @@ class H(BaseHTTPRequestHandler):
             return self.send_file(Path.home() / ".klipper_preview.jpg")
         if path.startswith("/test/"):
             return self.send_file(Path.home() / ".klipper_test.mp4")
+        if path.startswith("/edsrc/"):  # исходник клипа для редактора: только тот, что записан в данных своего клипа
+            try:
+                name = urllib.parse.unquote(path[7:])
+                clips = job["clips"] + watcher.load().get("made", [])
+                c = next(c for c in clips[::-1] if os.path.basename(c.get("file") or "") == name)
+                p = Path(json.loads(meta_path(c).read_text("utf8"))["source"])
+                if p.suffix.lower() in (".mp4", ".mkv", ".mov", ".avi", ".webm", ".ts"):
+                    return self.send_file(p)
+            except (StopIteration, ValueError, KeyError, OSError):
+                pass
+            return self.send_error(404)
         if path.startswith("/clip/"):
             rel = urllib.parse.unquote(path[6:])
             base = (Path(load_settings().get("out_dir") or OUT)).resolve()

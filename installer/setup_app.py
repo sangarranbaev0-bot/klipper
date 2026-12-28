@@ -55,7 +55,7 @@ def safe_extract(zpath, dest, cb, act=None):
     """Распаковка с долей готовности; пути вне папки назначения отвергаются."""
     dest = Path(dest).resolve()
     with zipfile.ZipFile(zpath) as z:
-        infos = z.infolist()
+        infos = sorted(z.infolist(), key=lambda i: i.filename == "Klipper.exe")  # exe последним: полуустановленная программа не запустится
         total = sum(i.file_size for i in infos) or 1
         done = 0
         for i in infos:
@@ -176,6 +176,7 @@ class Api:
                                                         creationflags=0x08000000).stdout:
                     break
                 time.sleep(0.2)
+            (self._app / "Klipper.exe").unlink(missing_ok=True)  # пока ставится, ярлык не должен запускать обломки
             if (self._app / "_internal").exists():
                 st.update(text="Убираю старые файлы…")
                 shutil.rmtree(self._app / "_internal", ignore_errors=True)  # старые библиотеки не должны оставаться

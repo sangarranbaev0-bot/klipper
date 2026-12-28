@@ -3,6 +3,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="klipper-token" content="__TOKEN__">
 <style>
+.edb{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}#ed_bar{position:relative;height:14px;border-radius:7px;background:#ffffff14;overflow:hidden;cursor:pointer}#ed_bar i{position:absolute;top:0;bottom:0;background:var(--ac)}#ed_bar i.x{background:#000b}#ed_bar i.p{width:2px;background:#fff}
 :root{--bg:#0E0F13;--panel:#16181F;--line:#262932;--tx:#E6E8EE;--mut:#8A90A0;--ac:#5A69F2;--ok:#3DD68C;--err:#FF5C6C;--warn:#F5B84B;
  --r1:10px;--r2:16px;--s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:40px;
  --sans:system-ui,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--mono:ui-monospace,SFMono-Regular,Consolas,Menlo,monospace}
@@ -338,10 +339,13 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
  <tr><td><kbd>Ctrl+,</kbd></td><td>Настройки</td></tr><tr><td><kbd>Enter</kbd></td><td>В поле ссылки: сделать клипы</td></tr>
  <tr><td><kbd>Ctrl+O</kbd></td><td>Выбрать файл</td></tr><tr><td><kbd>Esc</kbd></td><td>Закрыть окно</td></tr><tr><td><kbd>?</kbd></td><td>Эта шпаргалка</td></tr></table>
  <button class="sec" id="cheatx" style="margin-top:var(--s3)">Закрыть</button></dialog>
-<dialog id="ed"><h3 id="edt">Править клип</h3>
+<dialog id="ed"><h3 id="edt">Редактор клипа</h3>
  <video id="edv" controls preload="metadata"></video>
  <div class="rg"><span>Начало, сек</span><input type="range" id="ed_s" min="0" step="0.1"><input type="number" id="ed_sn" step="0.1"></div>
  <div class="rg"><span>Конец, сек</span><input type="range" id="ed_e" min="0" step="0.1"><input type="number" id="ed_en" step="0.1"></div>
+ <div id="ed_bar" aria-hidden="true"></div>
+ <div class="edb"><button type="button" class="sm sec" id="ed_in">Начало здесь</button><button type="button" class="sm sec" id="ed_out">Конец здесь</button><button type="button" class="sm sec" id="ed_play">▶ Проиграть выбранное</button><button type="button" class="sm sec" id="ed_cut">✂ Вырезать отсюда…</button></div>
+ <div id="ed_cuts"></div><div class="hint" id="ed_hint"></div>
  <label>Слова (очисти поле, чтобы убрать слово)</label><div id="ed_w"></div>
  <div style="margin-top:var(--s3)"><button id="ed_go">Пересобрать</button> <button class="sec" id="ed_x">Закрыть</button><span class="spin" id="ed_sp">Пересобираю, это может занять до минуты…</span></div></dialog>
 <dialog id="dlg">
@@ -832,19 +836,38 @@ $('lp').addEventListener('change',()=>{if(!SEL)stPreview()});$('lp').addEventLis
 $('source').addEventListener('change',()=>{SEL='';stPreview()});
 // --- редактор клипа ---
 let EDF='',EDM=null;
-const edSync=(a,b)=>{$(a).oninput=()=>{$(b).value=$(a).value};$(b).oninput=()=>{$(a).value=$(b).value}};
+// --- небольшой редактор клипа: играет исходник с запасом вокруг клипа ---
+let EDC=[],edFrom=null,edA=0,edB=1,edStop=null;
+const edv=$('edv');
+function edDraw(){const L=edB-edA||1,p=t=>Math.min(Math.max((t-edA)/L*100,0),100),r=(a,b,c)=>`<i class="${c}" style="left:${p(a)}%;width:${p(b)-p(a)}%"></i>`;
+ $('ed_bar').innerHTML=r(+$('ed_sn').value,+$('ed_en').value,'')+EDC.map(c=>r(c[0],c[1],'x')).join('')+`<i class="p" style="left:${p(edv.currentTime)}%"></i>`;
+ $('ed_cuts').innerHTML=EDC.map((c,i)=>`<button type="button" class="sm sec" data-c="${i}">Вырезано ${fmt(c[0])}–${fmt(c[1])} ✕</button>`).join(' ');
+ $('ed_cut').textContent=edFrom==null?'✂ Вырезать отсюда…':'✂ …до этого места'}
+const edSet=(id,v)=>{v=Math.round(v*10)/10;$(id).value=$(id+'n').value=v;edDraw()};
+const edSync=(a,b)=>{$(a).oninput=()=>{$(b).value=$(a).value;edv.currentTime=+$(a).value;edDraw()};$(b).oninput=()=>{$(a).value=$(b).value;edDraw()}};
 edSync('ed_s','ed_sn');edSync('ed_e','ed_en');
-async function openEd(f){EDF=f;EDM=null;$('edt').textContent='Править: '+bn(f);$('edv').src=clipUrl(f,f);$('ed_w').textContent='Загружаю…';$('ed_go').disabled=true;$('ed_sp').classList.remove('on');$('ed').showModal();
+$('ed_in').onclick=()=>edSet('ed_s',edv.currentTime);$('ed_out').onclick=()=>edSet('ed_e',edv.currentTime);
+$('ed_play').onclick=()=>{edv.currentTime=+$('ed_sn').value;edStop=+$('ed_en').value;edv.play()};
+$('ed_cut').onclick=()=>{const t=Math.round(edv.currentTime*10)/10;if(edFrom==null)edFrom=t;else{if(Math.abs(t-edFrom)>.2)EDC.push([Math.min(t,edFrom),Math.max(t,edFrom)]);edFrom=null}edDraw()};
+$('ed_cuts').onclick=e=>{const b=e.target.closest('[data-c]');if(b){EDC.splice(+b.dataset.c,1);edDraw()}};
+$('ed_bar').onclick=e=>{const r=$('ed_bar').getBoundingClientRect();edv.currentTime=edA+(e.clientX-r.left)/r.width*(edB-edA)};
+edv.ontimeupdate=()=>{const t=edv.currentTime,c=EDC.find(c=>t>=c[0]&&t<c[1]);if(edStop!=null&&c){edv.currentTime=c[1]}if(edStop!=null&&t>=edStop){edv.pause();edStop=null}edDraw()};
+async function openEd(f){EDF=f;EDM=null;EDC=[];edFrom=edStop=null;$('edt').textContent='Редактор: '+bn(f);edv.removeAttribute('src');$('ed_w').textContent='Загружаю…';$('ed_hint').textContent='';$('ed_go').disabled=true;$('ed_sp').classList.remove('on');$('ed').showModal();
  try{const r=await (await api('/api/clipmeta?file='+encodeURIComponent(f))).json();if(r.error)throw new Error(r.error);EDM=r;
-  const mx=+r.dur||Math.max(+r.end||0,0)+60;$('ed_s').max=$('ed_e').max=mx;
-  $('ed_s').value=$('ed_sn').value=+r.start||0;$('ed_e').value=$('ed_en').value=+r.end||0;
-  const W=r.words||[];$('ed_w').innerHTML=W.length?W.map((w,i)=>`<input data-i="${i}" value="${esc(w.w)}" title="${fmt(+w.s||0)}" aria-label="Слово ${i+1}">`).join(''):'<span class="hint">Слов нет: можно менять только границы.</span>';
-  $('ed_go').disabled=false}catch(e){$('ed').close();fail(String(e.message||e)||'Не удалось открыть редактор')}}
+  const s=+r.start||0,e=+r.end||0,dur=+r.dur;edA=Math.max(0,s-(r.pad||90));edB=Math.min(dur||e,e+(r.pad||90));EDC=(r.cuts||[]).map(c=>[+c[0],+c[1]]);
+  for(const id of ['ed_s','ed_sn','ed_e','ed_en']){$(id).min=edA;$(id).max=edB}
+  edSet('ed_s',s);edSet('ed_e',e);
+  edv.src=dur?'/edsrc/'+encodeURIComponent(bn(f)):clipUrl(f,f);if(dur)edv.onloadedmetadata=()=>{edv.currentTime=s};
+  if(!dur)$('ed_hint').textContent='Исходник этого клипа уже удалён (клип нарезан старой версией): посмотреть можно, а менять нечего.';
+  else $('ed_hint').textContent=`Доступно с запасом: ${fmt(edA)}–${fmt(edB)}. Всё, что добавишь, получит субтитры при пересборке.`;
+  const W=r.words||[];$('ed_w').innerHTML=W.length?W.map((w,i)=>`<input data-i="${i}" value="${esc(w.w)}" title="${fmt(+w.s||0)}" aria-label="Слово ${i+1}">`).join(''):'<span class="hint">Слов нет: можно менять границы и вырезать куски.</span>';
+  $('ed_go').disabled=!dur}catch(e){$('ed').close();fail(String(e.message||e)||'Не удалось открыть редактор')}}
+$('ed').addEventListener('close',()=>{edv.pause();edv.removeAttribute('src');edv.load()});
 $('ed_x').onclick=()=>$('ed').close();
 $('ed_go').onclick=async()=>{const s=+$('ed_sn').value,e=+$('ed_en').value;if(!(e>s)){fail('Конец должен быть позже начала');return}
  const words={};$('ed_w').querySelectorAll('input').forEach(i=>{if(i.value!==i.defaultValue)words[i.dataset.i]=i.value.trim()});
  $('ed_go').disabled=true;$('ed_sp').classList.add('on');
- try{const r=await post('/api/rerender',{file:EDF,start:s,end:e,edits:{words}});
+ try{const r=await post('/api/rerender',{file:EDF,start:s,end:e,edits:{words,cuts:EDC}});
   if(r.error||!r.clip){fail(r.error||'Не удалось пересобрать');return}
   const i=CL.findIndex(c=>c.file==EDF),nc=r.clip;if(i>=0)CL[i]=nc;else CL.push(nc);repl[EDF]=nc;if(KEEP.delete(EDF))KEEP.add(nc.file);
   ver[nc.file]=Date.now();drawClips();$('ed').close();toast('Клип пересобран')}
