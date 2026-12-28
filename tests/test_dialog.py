@@ -1,0 +1,32 @@
+import subprocess
+
+import numpy as np
+
+from klipper import core, dialog
+
+
+def test_camera_follows_speaker(tmp_path, monkeypatch):
+    # слева красный «человек», справа синий; рот (мигающий квадрат) шевелится сначала у левого, потом у правого
+    boxes = [(160, 200, 100, 100), (700, 200, 100, 100)]
+    src, out = str(tmp_path / "s.mp4"), str(tmp_path / "o.mp4")
+    mouth = "drawbox=x={}:y=270:w=40:h=24:color=white:t=fill:enable='between(t,{},{})*lt(mod(n,4),2)'"
+    subprocess.run([core.ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=black:s=960x540:r=16:d=10",
+                    "-f", "lavfi", "-i", "sine=d=10", "-vf",
+                    "drawbox=x=0:y=0:w=480:h=540:color=red:t=fill,drawbox=x=480:y=0:w=480:h=540:color=blue:t=fill,"
+                    + mouth.format(190, 0, 5) + "," + mouth.format(730, 5, 10), "-shortest", "-pix_fmt", "yuv420p", src],
+                   check=True)
+    monkeypatch.setattr(dialog, "faces", lambda *a: boxes)
+    found, cuts = dialog.plan(src, 0, 10)
+    assert [i for _, i in cuts] == [0, 1] and 4 <= cuts[1][0] <= 6, cuts
+    cfg = {**core.DEFAULTS, "layout": "dialog", "subtitles": False, "device": "cpu"}
+    core.cut_clip(src, {"start": 0, "end": 10}, out, cfg)
+
+    def color(t):
+        raw = subprocess.run([core.ffmpeg_exe(), "-loglevel", "error", "-ss", str(t), "-i", out, "-frames:v", "1",
+                              "-vf", "scale=9:16", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                             capture_output=True, check=True).stdout
+        return np.frombuffer(raw, np.uint8).reshape(-1, 3).mean(axis=0)
+
+    assert color(2)[0] > color(2)[2] and color(8)[2] > color(8)[0]
+    # вырезанные паузы сдвигают моменты переключения
+    assert "gte(t,3.00)" in dialog.graph(boxes, [(0.0, 0), (5.0, 1)], keep=[(0.0, 2.0), (4.0, 10.0)])

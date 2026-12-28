@@ -23,7 +23,7 @@ DEFAULTS = {
     "rating_ref": 4.0,      # «яркий» момент: ниже этого оценка 10 не выдаётся
     "skip_start": 0,        # не искать в первых N сек
     "skip_end": 0,          # и в последних N сек
-    "layout": "center",     # center | facecam | blur
+    "layout": "center",     # center | facecam | blur | dialog
     "video_format": "shorts",  # shorts (9:16) | video (обычные ролики 16:9) | compilation (одна подборка 16:9)
     "video_n": 3,           # сколько обычных видео за раз
     "video_min": 3,         # длина обычного видео, мин
@@ -910,7 +910,14 @@ def _cut_clip(src, m, out, cfg, words, work):
     if rm:
         words, idx = rm.words(words)
         hi = {j for j, oi in enumerate(idx) if oi in hi}
-    graph = layout_graph(cfg, face)
+    if cfg["layout"] == "dialog":
+        from . import dialog
+        boxes, cuts = dialog.plan(src, m["start"], m["end"])
+        if len(boxes) < 2:
+            warn.append("диалог: в кадре не нашлось двух лиц, камера не переключается")
+        graph = dialog.graph(boxes, cuts, keep)
+    else:
+        graph = layout_graph(cfg, face)
     pre, cur = blur_prefix(cfg)
     if pre:
         graph = pre + graph.replace("[0:v]", cur, 1)

@@ -273,7 +273,7 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
  <div class="stage"><div class="frame"><img id="stimg" alt="Кадр будущего клипа" hidden><video id="stv" controls playsinline hidden></video></div><div id="stcap"></div></div>
  <aside id="lp" class="card" aria-label="Быстрые настройки">
   <label style="margin-top:0">Пресет</label><select id="lpset"></select>
-  <label>Кадр</label><div class="seg" id="q_layout"><button type="button" data-v="facecam">С вебкой</button><button type="button" data-v="filler">Вебка + залипалки</button><button type="button" data-v="center">Без вебки</button><button type="button" data-v="blur">Весь кадр</button></div>
+  <label>Кадр</label><div class="seg" id="q_layout"><button type="button" data-v="facecam">С вебкой</button><button type="button" data-v="filler">Вебка + залипалки</button><button type="button" data-v="center">Без вебки</button><button type="button" data-v="blur">Весь кадр</button><button type="button" data-v="dialog">Диалог</button></div>
   <label>Формат</label><select class="q" data-k="video_format" aria-label="Формат"><option value="shorts">Shorts (вертикальные)</option><option value="video">Обычные видео 16:9</option><option value="compilation">Подборка 16:9 (одно длинное)</option></select>
   <div id="q_wide" hidden><div class="r2"><div data-f="video"><label>Видео за раз</label><input class="q" data-k="video_n" type="number" min="1" max="20"></div><div data-f="video"><label>Длина, мин</label><input class="q" data-k="video_min" type="number" min="1" max="9"></div></div><div data-f="compilation"><label>Длина подборки, мин</label><input class="q" data-k="comp_min" type="number" min="3" max="30"></div><div class="hint">Видео 16:9 берёт весь кадр: раскладка с вебкой здесь не применяется.</div></div>
   <label>Где считать</label><select class="q" data-k="device" aria-label="Где считать"><option value="auto">Оптимально (сам выберет)</option><option value="gpu">Видеокарта</option><option value="cpu">Процессор</option></select>
@@ -376,7 +376,7 @@ const TABS={
  ['skip_casino','Без казино, рулетки, ставок','b'],['ai_pick','ИИ выбирает лучшие моменты (нужна запущенная Ollama)','b'],['ollama_model','Модель Ollama','t'],
  ['extend_start','Начинать клип раньше, если мысль началась до пика','b'],['hook_score','Оценивать «зацепку» в начале клипа','b']],
 'Оформление':[
- ['layout','Кадр','s',[['center','По центру'],['face','Лицо крупно'],['facecam','Вебка сверху + игра'],['filler','Вебка + игра + залипалка'],['blur','Всё видео на размытом фоне'],['movie','Фильм/сериал: на размытом фоне + номер части']]],
+ ['layout','Кадр','s',[['center','По центру'],['face','Лицо крупно'],['dialog','Диалог: камера на того, кто говорит'],['facecam','Вебка сверху + игра'],['filler','Вебка + игра + залипалка'],['blur','Всё видео на размытом фоне'],['movie','Фильм/сериал: на размытом фоне + номер части']]],
  ['subtitles','Субтитры (Whisper, без интернета)','b'],['sub_style','Стиль субтитров','s',STYLES],
  ['hook_text','Заголовок-хук в начале (пусто — выкл., auto — сам, или свой текст)','t'],['top_text','Надпись сверху','t'],'+',
  ['facecam','Вебка: x, y, ширина, высота (доли 0–1)','c'],
