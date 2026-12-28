@@ -324,6 +324,7 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
  <label class="chk"><input type="radio" name="adt" value="late"> Ближе к концу</label>
  <label class="chk"><input type="radio" name="adt" value="none"> Без рекламы</label></div>
  <label class="chk"><input type="checkbox" id="adpz"> Ставить видео на паузу, пока идёт реклама</label>
+ <label>Размер рекламы: <span id="adsv"></span><input type="range" id="adsz" min="30" max="200" step="5"></label>
  <div class="hint" id="adn"></div><input id="adp" placeholder="Путь к файлу рекламы" aria-label="Путь к файлу рекламы" hidden>
  <button class="sec sm" id="adpick">Другой файл…</button>
  <div class="bt"><button id="adok"></button><button class="sec" id="adx">Отмена</button></div></dialog>
@@ -714,16 +715,16 @@ function askAd(pid,title,ok){const d=$('addlg'),p=PL().find(x=>x.id==pid)||{},ow
  const set=read().ad_file||'',linked=(own&&own.file)||set;let file=linked?'':(any?any.file:'');
  const t=p.ad_time||ls('klipper-adtime')||(linked||file?'middle':'none');d.querySelector(`[name=adt][value=${t}]`).checked=true;
  const show=()=>$('adn').textContent=file?'Файл: '+bn(file):linked?'Файл: '+bn(linked):'Файл рекламы не выбран';show();
- $('adh').textContent=title;$('adpz').checked=p.ad_pause?p.ad_pause=='yes':ls('klipper-adpause')=='1';$('adok').textContent=ok;$('adp').hidden=true;$('adp').value='';
+ $('adh').textContent=title;$('adpz').checked=p.ad_pause?p.ad_pause=='yes':ls('klipper-adpause')=='1';$('adok').textContent=ok;const sz=$('adsz'),sv=()=>$('adsv').textContent=sz.value+'%'+(sz.value==100?' (обычный)':'');sz.value=ls('klipper-adsize')||100;sv();sz.oninput=sv;$('adp').hidden=true;$('adp').value='';
  $('adpick').onclick=async()=>{if(noWin()){$('adp').hidden=false;$('adp').focus();return}const v=await window.pywebview.api.pick_media('banner');if(v){file=v;show();if($('adr').querySelector(':checked').value=='none')d.querySelector('[value=middle]').checked=true}};
  return new Promise(res=>{const done=v=>{d.onclose=null;d.close();res(v)};d.onclose=()=>res(null);$('adx').onclick=()=>done(null);
   $('adok').onclick=()=>{const time=d.querySelector('[name=adt]:checked').value,f=$('adp').value.trim()||file;
-   if(time!='none'&&!f&&!linked){fail('Выбери файл рекламы: «Другой файл…»');return}ls('klipper-adtime',time);const pause=$('adpz').checked;ls('klipper-adpause',pause?'1':'0');done({time,file:f,pause})};d.showModal()})}
+   if(time!='none'&&!f&&!linked){fail('Выбери файл рекламы: «Другой файл…»');return}ls('klipper-adtime',time);const pause=$('adpz').checked;ls('klipper-adpause',pause?'1':'0');ls('klipper-adsize',sz.value);done({time,file:f,pause,scale:+sz.value})};d.showModal()})}
 document.addEventListener('click',async e=>{const b=e.target.closest('.adredo');if(!b)return;
  await loadReady();const marked=RD.filter(c=>RDSEL.has(c.file)),L=view=='pub'&&marked.length?marked:RD;if(!L.length){fail('Готовых клипов нет');return}
  const ad=await askAd('','Реклама в готовых клипах: '+L.length,'Переделать');if(!ad)return;const all=document.querySelectorAll('.adredo');all.forEach(x=>x.disabled=true);let n=0,bad=0;
  for(const c of L){b.textContent=`Переделываю ${++n} из ${L.length}…`;
-  try{const r=await post('/api/ads/apply',{file:c.file,time:ad.time,adfile:ad.file,pause:ad.pause,settings:read()});if(r.error){bad++;fail(r.error)}else ver[c.file]=Date.now()}catch(x){bad++}}
+  try{const r=await post('/api/ads/apply',{file:c.file,time:ad.time,adfile:ad.file,pause:ad.pause,scale:ad.scale,settings:read()});if(r.error){bad++;fail(r.error)}else ver[c.file]=Date.now()}catch(x){bad++}}
  all.forEach(x=>{x.disabled=false;x.textContent='Вставить рекламу'});drawClips();loadReady();if(n>bad)toast('Переделано клипов: '+(n-bad))});
 // --- запуск вручную, клипы ---
 $('go').onclick=async()=>{const src=$('source').value.trim();if(!src){fail('Укажи ссылку или файл');return}

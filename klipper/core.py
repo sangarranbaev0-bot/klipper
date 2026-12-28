@@ -65,7 +65,7 @@ DEFAULTS = {
     "overlay_image": "", "overlay_pos": "bottom", "overlay_size": 60,  # картинка/логотип поверх (ширина, % кадра)
     "blur_on": True,        # размытие включено (области остаются в настройках, даже когда выключено)
     "particles": "",        # snow | sparks | "" — частицы поверх клипа
-    "ad_file": "", "ad_when": "middle", "ad_time": "", "ad_pause": "",  # выбор перед нарезкой: start | middle | late и yes | no
+    "ad_file": "", "ad_when": "middle", "ad_time": "", "ad_pause": "", "ad_scale": 100,  # выбор перед нарезкой: start | middle | late и yes | no
       # свой рекламный ролик: middle | end | секунда
     "part_text": "",        # подпись у частей, например «Часть {n} из {total}»
     "update_repo": "sangarranbaev0-bot/klipper",      # «владелец/репозиторий» на GitHub, где лежат релизы
@@ -989,11 +989,13 @@ def clean_copy(clip):
     return os.path.join(os.path.dirname(os.path.abspath(clip)), CLEAN, os.path.basename(clip))
 
 
-def pick_ad(cfg, when, file="", pause=None):
+def pick_ad(cfg, when, file="", pause=None, scale=None):
     """Настройки с выбором пользователя: когда показать рекламу и, если указан, другой файл."""
     if when == "none":
         return {**cfg, "ad_file": "", "banners": [], "ad_time": ""}
     out = {**cfg, "ad_time": when if when in AD_TIMES else "", "ad_pause": "" if pause is None else "yes" if pause else "no"}
+    if isinstance(scale, (int, float)) and math.isfinite(scale):  # размер рекламы, % от обычного
+        out["ad_scale"] = int(max(30, min(200, scale)))
     if file:
         if file.lower().endswith(extras.IMG_EXT):
             out.update(ad_file="", banners=[{"file": file, "mode": "over", "size": 60, "pos": "bottom", "dur": 5}])
@@ -1014,6 +1016,8 @@ def _put_ads(clip, cfg):
     pause = {"yes": True, "no": False}.get(cfg.get("ad_pause"))
     if pause is not None:  # баннер «по кругу» идёт весь клип, ставить на паузу ради него нечего
         banners = [b if b.get("loop") else {**b, "mode": "stop" if pause else "over"} for b in banners]
+    scale = cfg.get("ad_scale") or 100
+    banners = [{**b, "scale": scale} for b in banners]
     at = None
     if cfg.get("ad_time") in AD_TIMES:
         total = duration(clip)
@@ -1022,7 +1026,7 @@ def _put_ads(clip, cfg):
         banners = [b if b.get("loop") else
                    {**b, "at": at if b.get("mode") == "stop" else _fit(at, b["file"], total), "until": 0} for b in banners]
     if cfg["ad_file"]:
-        insert_ad(clip, cfg["ad_file"], cfg["ad_when"] if at is None else at, pause)
+        insert_ad(clip, cfg["ad_file"], cfg["ad_when"] if at is None else at, pause, scale)
     if banners:
         extras.apply_banners(clip, banners)
 
@@ -1052,7 +1056,7 @@ def redo_ads(clip, cfg):
             os.remove(tmp)
 
 
-def insert_ad(clip, ad, when="middle", pause=None):
+def insert_ad(clip, ad, when="middle", pause=None, scale=100):
     """Вставляет свой рекламный ролик в клип: в середину, в конец или на секунде N."""
     if not os.path.isfile(ad):
         raise FileNotFoundError("Реклама не найдена: " + ad)
@@ -1061,12 +1065,12 @@ def insert_ad(clip, ad, when="middle", pause=None):
     keyed = extras.alpha_info(ad)[0] or extras.green_screen(ad)
     if pause is None:
         pause = not keyed  # прозрачный или зелёный фон по умолчанию идёт поверх, обычный ролик вставляется
-    if keyed or not pause:  # поверх идущего видео или поверх стоп-кадра
+    if keyed or not pause or scale != 100:  # поверх идущего видео или поверх стоп-кадра (так же с другим размером)
         w, h = extras.clip_size(clip)
         if not pause:
             t = max(0.0, min(t, total - duration(ad)))  # чтобы реклама успела доиграть
         extras.apply_banners(clip, [{"file": ad, "mode": "stop" if pause else "over", "size": 56 if w > h else 100,
-                                     "pos": "center", "at": t}])
+                                     "pos": "center", "at": t, "scale": scale}])
         return
     has_a = "Audio:" in subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", ad], capture_output=True, text=True, encoding="utf8", errors="replace",
                                        **NO_WINDOW).stderr
@@ -1722,6 +1726,7 @@ def rerender(meta_path, start, end, edits, cfg, out=None, cancel=None):
     cfg = {**DEFAULTS, **saved, **(cfg or {})}
     cfg["video_format"] = saved.get("video_format", "shorts")  # правка не меняет формат готового клипа
     cfg["ad_time"], cfg["ad_pause"] = saved.get("ad_time", ""), saved.get("ad_pause", "")
+    cfg["ad_scale"] = saved.get("ad_scale", 100)
     if cfg["video_format"] != "shorts":
         cfg["layout"] = "wide"
     folder = os.path.dirname(os.path.abspath(meta_path))

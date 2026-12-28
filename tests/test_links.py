@@ -22,7 +22,7 @@ def test_clean_profiles_ads():
     p = safe.clean_profiles([{**PROF, "ads": [{"file": "/a.mp4", "mode": "x", "size": "9999", "pos": "evil", "at": "zz"},
                                               {"file": ""}] + [{"file": "/b.mp4"}] * 9}])[0]
     assert len(p["ads"]) == 5 and p["ads"][0] == {"file": "/a.mp4", "mode": "over", "at": 0, "until": 0, "size": 100,
-                                                    "pos": "bottom", "dur": 5, "bg": "", "loop": False}
+                                                    "pos": "bottom", "dur": 5, "bg": "", "loop": False, "scale": 100}
 
 
 def test_old_single_banner_migrates():

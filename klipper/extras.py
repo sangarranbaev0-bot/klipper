@@ -643,7 +643,7 @@ def clean_banners(v):
             except (TypeError, ValueError):
                 return d
         out.append({"file": str(b["file"]).strip()[:500], "mode": "stop" if b.get("mode") == "stop" else "over",
-                    "at": num("at", 0, 3600, 0), "until": num("until", 0, 3600, 0), "size": int(num("size", 10, 100, 50)),
+                    "at": num("at", 0, 3600, 0), "until": num("until", 0, 3600, 0), "size": int(num("size", 10, 100, 50)), "scale": int(num("scale", 30, 200, 100)),
                     "pos": b.get("pos") if b.get("pos") in BANNER_POS else "bottom", "dur": num("dur", 1, 30, 5),
                     "bg": b.get("bg") if b.get("bg") in BG_KEY or b.get("bg") == "auto" else "",
                     "loop": bool(b.get("loop")) and b.get("mode") != "stop"})
@@ -720,7 +720,7 @@ def _banner_over(clip, b, total):
     d = min(d, end - at)
     if d <= 0.05:
         return
-    w = int(round(1080 * b["size"] / 100 / 2)) * 2
+    w = int(round(1080 * b["size"] * b["scale"] / 10000 / 2)) * 2
     g = (f"[1:v]scale={w}:-2,format=rgba{_bg(b)},setpts=PTS-STARTPTS+{at:.3f}/TB[b];"
          f"[0:v][b]overlay={BANNER_POS[b['pos']]}:enable='between(t,{at:.3f},{at + d:.3f})':eof_action=pass[vo]")
     maps = ["-map", "[vo]"]
@@ -744,7 +744,7 @@ def _banner_stop(clip, b, total):
     from . import core
     t = max(0.5, min(float(b["at"]), total - 0.5))
     ins, d, b_audio = _banner_src(b)
-    w = int(round(1080 * b["size"] / 100 / 2)) * 2
+    w = int(round(1080 * b["size"] * b["scale"] / 10000 / 2)) * 2
     norm = "fps=30,setsar=1,format=yuv420p"
     g = (f"[0:v]trim=0:{t:.3f},setpts=PTS-STARTPTS,{norm}[v1];"
          f"[0:v]trim=start={t:.3f},setpts=PTS-STARTPTS,{norm}[v3];"

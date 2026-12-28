@@ -554,3 +554,22 @@ def test_ad_pause_choice(tmp_path):
         for pause, want in ((True, 13), (False, 10)):
             core.redo_ads(clip, core.pick_ad({**core.DEFAULTS}, "middle", ad, pause))
             assert abs(core.duration(clip) - want) < 0.3, (ad, pause)
+
+
+def test_ad_scale_changes_overlay_size(tmp_path):
+    clip = str(tmp_path / "c.mp4")
+    red = str(tmp_path / "ad.png")
+    ff = [core.ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i"]
+    subprocess.run(ff + ["color=black:s=1080x1920:d=4", "-pix_fmt", "yuv420p", clip], check=True)
+    subprocess.run(ff + ["color=red:s=200x200", "-frames:v", "1", red], check=True)
+
+    def area(scale):
+        core.redo_ads(clip, core.pick_ad({**core.DEFAULTS}, "middle", red, False, scale))
+        raw = subprocess.run([core.ffmpeg_exe(), "-loglevel", "error", "-ss", "2.5", "-i", clip, "-frames:v", "1",
+                              "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
+        px = np.frombuffer(raw, np.uint8).reshape(-1, 3)
+        return int(((px[:, 0] > 150) & (px[:, 1] < 80)).sum())
+
+    small, normal, big = area(50), area(100), area(150)
+    assert small < normal * 0.4 < normal < big / 1.8, (small, normal, big)
+    assert core.pick_ad({}, "start", "", None, 9999)["ad_scale"] == 200
