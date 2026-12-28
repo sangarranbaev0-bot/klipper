@@ -1020,7 +1020,7 @@ addEventListener('drop',e=>{e.preventDefault();$('drop').classList.remove('over'
 let t0=0;
 const STG=['Загрузка','Распознавание','Поиск моментов','Рендер'];
 function stageIdx(s){for(let i=s.log.length-1;i>=0;i--){const l=s.log[i];
-  if(/Клип \d+\/\d+|Режу клипы|Рендер/.test(l))return 3;if(/Ищу яркие/.test(l))return 2;if(/Ищу слова|Whisper|распозн/i.test(l))return 1;if(/Скачиваю/.test(l))return 0}
+  if(/Клип \d+\/\d+|Режу клипы|Рендер/.test(l))return 3;if(/Ищу яркие|ИИ читает/.test(l))return 2;if(/Ищу слова|Whisper|распозн/i.test(l))return 1;if(/Скачиваю(?!.*модел)/.test(l))return 0}
  return /https?:/.test($('source').value)&&s.progress<.2?0:2}
 function stageText(s){const l=(s.log[s.log.length-1]||''),m=l.match(/Клип (\d+)\/(\d+)/);
  if(wholeDl(s))return 'Отрезок не скачался, качаю всю запись…';

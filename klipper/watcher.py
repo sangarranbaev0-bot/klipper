@@ -410,7 +410,8 @@ class Watcher(threading.Thread):
             except Exception as e:
                 err = redact(e)  # не повторяем бесконечно, ошибка видна в плане
                 offline = bool(core.NO_DNS.search(str(e)))
-                self.log(f"Не вышло опубликовать {os.path.basename(p['file'])}: {err}")
+                if not (offline and p.get("wait")):  # без интернета повторяем молча, а не строкой на каждом обходе
+                    self.log(f"Не вышло опубликовать {os.path.basename(p['file'])}: {err}")
             with PLAN_LOCK:
                 st = load()
                 if vid and p.get("profile"):

@@ -1322,6 +1322,10 @@ def online(call, log=None, cancel=None):
                 time.sleep(wait)
 
 
+# оборвавшаяся связь: ffmpeg иначе ждёт данные бесконечно. 60 с тишины — ошибка, дальше обычные повторы
+NO_HANG = ["-rw_timeout", "60000000", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "10"]
+
+
 def download(url, folder, progress=None, log=None, fmt=VIDEO_FMT, name="%(id)s", part=None, cancel=None):
     """part=(с, по): скачать только этот отрезок видео (ffmpeg берёт из потока нужные куски)."""
     from yt_dlp import YoutubeDL
@@ -1347,11 +1351,12 @@ def download(url, folder, progress=None, log=None, fmt=VIDEO_FMT, name="%(id)s",
     opts = {"format": fmt, "merge_output_format": "mp4",
             "outtmpl": os.path.join(folder, name + ".%(ext)s"), "ffmpeg_location": ffmpeg_exe(),
             "progress_hooks": [hook], "quiet": True, "noprogress": True,
-            "noplaylist": True, "max_filesize": 30 * 1024 ** 3}
+            "noplaylist": True, "max_filesize": 30 * 1024 ** 3, "socket_timeout": 60}
     if part:
         from yt_dlp.utils import download_range_func
         # точные границы: иначе кусок начинается с ближайшего ключевого кадра и время съезжает
-        opts.update(download_ranges=download_range_func(None, [part]), force_keyframes_at_cuts=True)
+        opts.update(download_ranges=download_range_func(None, [part]), force_keyframes_at_cuts=True,
+                    external_downloader_args={"ffmpeg_i": NO_HANG})
     with YoutubeDL(opts) as y:
         info = online(lambda: y.extract_info(url, download=True), log, cancel)
         path = y.prepare_filename(info) if os.path.exists(y.prepare_filename(info)) else \

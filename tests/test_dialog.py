@@ -58,3 +58,29 @@ def test_render_reports_progress(tmp_path):
     subprocess.run([core.ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:d=20", "-pix_fmt", "yuv420p", src], check=True)
     core.cut_clip(src, {"start": 0, "end": 15}, out, {**core.DEFAULTS, "subtitles": False, "device": "cpu", "_progress": seen.append})
     assert seen == sorted(seen) and len(seen) > 1 and 0.9 < seen[-1] <= 1
+
+
+def test_stalled_download_gives_up():
+    import socket, threading, time
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen()
+    held = []
+
+    def serve():
+        while True:
+            try:
+                c = srv.accept()[0]
+            except OSError:
+                return
+            held.append(c)  # ответили заголовком и замолчали
+            c.recv(4096)
+            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Length: 1000000\r\n\r\n")
+
+    threading.Thread(target=serve, daemon=True).start()
+    args = [x if x != "60000000" else "2000000" for x in core.NO_HANG]
+    t = time.time()
+    r = subprocess.run([core.ffmpeg_exe(), "-y", "-loglevel", "error", *args, "-i", f"http://127.0.0.1:{srv.getsockname()[1]}/v.mp4",
+                        "-f", "null", "-"], capture_output=True, timeout=60)
+    srv.close()
+    assert r.returncode != 0 and time.time() - t < 45
