@@ -98,3 +98,23 @@ def test_drop_temps(tmp_path):
     (d / "v.mp4").write_bytes(b"x")
     core.drop_temps([str(d / "v.mp4"), str(tmp_path / "gone.mp4")])
     assert not d.exists()
+
+
+def test_no_internet_keeps_clip_in_plan(tmp_path, monkeypatch):
+    monkeypatch.setattr(watcher, "STATE", tmp_path / "state.json")
+    errors = [RuntimeError("Unable to find the server at youtube.googleapis.com"), None]
+
+    def send(cfg, p):
+        if e := errors.pop(0):
+            raise e
+
+    monkeypatch.setattr(publish, "publish_one", send)
+    watcher.save({"seen": {}, "live": {}, "plan": [
+        {"id": "1", "file": "a.mp4", "target": "youtube", "when": "2000-01-01T00:00:00", "done": False}]})
+    w = watcher.Watcher(dict, None, lambda s: None)
+    w.publish_due({})
+    p = watcher.load()["plan"][0]
+    assert not p["done"] and "error" not in p and p["wait"]
+    w.publish_due({})  # связь вернулась
+    p = watcher.load()["plan"][0]
+    assert p["done"] and "wait" not in p

@@ -390,6 +390,7 @@ class Watcher(threading.Thread):
                 q["sending"] = True
                 save(st)
             err = vid = None
+            offline = False
             later = publish.ahead(cfg, p)  # уйдёт на YouTube заранее, с временем выхода
             try:
                 vid = publish.publish_one(cfg, p)
@@ -397,6 +398,7 @@ class Watcher(threading.Thread):
                 self.log(f"{done}: {os.path.basename(p['file'])} → {p['target']}")
             except Exception as e:
                 err = redact(e)  # не повторяем бесконечно, ошибка видна в плане
+                offline = bool(core.NO_DNS.search(str(e)))
                 self.log(f"Не вышло опубликовать {os.path.basename(p['file'])}: {err}")
             with PLAN_LOCK:
                 st = load()
@@ -412,6 +414,10 @@ class Watcher(threading.Thread):
                 for q in st["plan"]:
                     if q["id"] == p["id"]:
                         q.pop("sending", None)
+                        q.pop("wait", None)
+                        if offline:  # нет интернета: остаётся в плане, уйдёт на следующем обходе
+                            q["wait"] = "нет интернета, повторю сам"
+                            continue
                         q["done"] = True
                         if err:
                             q["error"] = err
