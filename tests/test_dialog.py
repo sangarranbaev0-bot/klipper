@@ -51,3 +51,10 @@ def test_filler_without_own_video(tmp_path, monkeypatch):
     subprocess.run([core.ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:d=4", "-pix_fmt", "yuv420p", src], check=True)
     core.cut_clip(src, {"start": 0, "end": 3}, out, {**core.DEFAULTS, "layout": "filler", "subtitles": False, "device": "cpu"})
     assert core.extras.clip_size(out) == (1080, 1920) and (tmp_path / ".klipper_filler_default.mp4").is_file()
+
+
+def test_render_reports_progress(tmp_path):
+    src, out, seen = str(tmp_path / "s.mp4"), str(tmp_path / "o.mp4"), []
+    subprocess.run([core.ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:d=20", "-pix_fmt", "yuv420p", src], check=True)
+    core.cut_clip(src, {"start": 0, "end": 15}, out, {**core.DEFAULTS, "subtitles": False, "device": "cpu", "_progress": seen.append})
+    assert seen == sorted(seen) and len(seen) > 1 and 0.9 < seen[-1] <= 1

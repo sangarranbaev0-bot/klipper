@@ -154,9 +154,19 @@ def _hw_args(args, enc):
     return a
 
 
-def _ff(args, **kw):
-    return subprocess.run([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", *args],
-                          capture_output=True, text=True, encoding="utf8", errors="replace", **NO_WINDOW, **kw)
+def _ff(args, progress=None, total=0, **kw):
+    cmd = [ffmpeg_exe(), "-hide_banner", "-loglevel", "error", *args]
+    if not progress or not total:
+        return subprocess.run(cmd, capture_output=True, text=True, encoding="utf8", errors="replace", **NO_WINDOW, **kw)
+    cmd[1:1] = ["-progress", "pipe:1", "-nostats"]
+    with tempfile.TemporaryFile("w+", encoding="utf8", errors="replace") as err:  # в файл, чтобы труба не переполнилась
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err, text=True, **NO_WINDOW, **kw) as p:
+            for line in p.stdout:
+                k, _, v = line.strip().partition("=")
+                if k == "out_time_us" and v.isdigit():
+                    progress(min(int(v) / 1e6 / total, 1.0))
+        err.seek(0)
+        return subprocess.CompletedProcess(cmd, p.returncode, "", err.read())
 
 
 def _run(args, **kw):
@@ -865,7 +875,12 @@ def transcribe_clip(src, a, b, cfg):
 
     def words(model):
         segs, _ = _whisper(model).transcribe(_samples(wav), vad_filter=True, word_timestamps=True)
-        return [(w.word.strip(), w.start, w.end) for s in segs for w in (s.words or []) if w.word.strip()]
+        out = []
+        for s in segs:  # куски приходят по мере распознавания: двигаем шкалу
+            out += [(w.word.strip(), w.start, w.end) for w in (s.words or []) if w.word.strip()]
+            if cfg.get("_progress"):
+                cfg["_progress"](min(s.end / max(b - a, 1), 1.0))
+        return out
     try:
         model = clip_model(cfg)
         try:
@@ -995,7 +1010,8 @@ def _cut_clip(src, m, out, cfg, words, work):
         amap = ["-map", "0:a?"]
     r = _run([*inputs, "-t", str(dur2), "-filter_complex", graph, "-map", "[vout]", *amap,
               "-c:v", "libx264", "-preset", "veryfast", "-crf", str(cfg["crf"]), "-pix_fmt", "yuv420p",
-              "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-y", os.path.abspath(out)], cwd=work)
+              "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-y", os.path.abspath(out)], cwd=work,
+             progress=cfg.get("_progress"), total=dur2)
     shutil.rmtree(work, ignore_errors=True)
     if r.returncode:
         raise RuntimeError(r.stderr.strip()[-400:])
@@ -1592,6 +1608,11 @@ def run(source, out_dir, cfg, log, progress, cancel):
         if not allc:
             raise RuntimeError("Из папки ничего не нарезалось")
         return sorted(allc, key=lambda c: -c["rating"])
+    seen, outer = [0.0], progress
+
+    def progress(f):
+        seen[0] = max(seen[0], f)
+        outer(f)
     url = source
     temps = []  # скачанное программой: после удачной нарезки удаляется. Свои файлы пользователя сюда не попадают
     stream = False  # True: скачан только звук, видео берём отрезками
@@ -1650,14 +1671,14 @@ def run(source, out_dir, cfg, log, progress, cancel):
     if cfg["words"].strip() and not model_err:
         log("Ищу слова в речи (долго на длинных видео)…")
         hits = phrase_boost(source, cfg["words"], cfg["whisper_model"], cfg["start"], end, cancel,
-                            progress=lambda f: progress(0.4 + min(f, 1) * 0.02))
+                            progress=lambda f: progress(0.4 + min(f, 1) * 0.2))
     if rms.size == 0 and cfg["mode"] != "parts":
         raise RuntimeError("В видео нет звука, по громкости искать нечего. Выбери режим «по частям»")
     score = score_energy(rms) * (float(cfg["find_loud"]) / 3) + sound_score(feats, rms.size, cfg)
     if cfg["find_wow"] > 0 and not model_err:
         off_ = cfg["start"]
         for t_ in wow_times(transcript(source, cfg["whisper_model"], cfg["start"], end, cancel,
-                                       lambda f: progress(0.42 + min(f, 1) * 0.03))):
+                                       lambda f: progress(0.6 + min(f, 1) * 0.05))):
             i_ = int(t_) - off_
             if 0 <= i_ < score.size:
                 score[max(0, i_ - 3): i_ + 4] += cfg["find_wow"] / 10 * cfg["word_boost"]
@@ -1727,12 +1748,20 @@ def run(source, out_dir, cfg, log, progress, cancel):
         clip_dir = os.path.join(out_dir, "_отрезки")
         os.makedirs(clip_dir, exist_ok=True)
 
-    def finish(m, out, warn, off, fut, src):
+    base = max(seen[0], 0.45)
+    part = [0.0] * want  # готовность каждого клипа: скачивание 0–35%, речь до 65%, монтаж до конца
+
+    def tick(i, f):
+        part[i] = max(part[i], f)
+        progress(base + (1 - base) * sum(part) / max(want, 1))
+
+    def finish(m, out, warn, off, fut, src, i):
         try:
             w2 = fut.result()
         except InterruptedError:
             raise
         except Exception as e:  # один неудачный клип не должен отменять остальные
+            tick(i, 1.0)
             failed.append(str(e))
             log("Клип не получился: " + safe.redact(e)[:200])
             if os.path.exists(out):
@@ -1751,7 +1780,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
         done.append({**m, "file": out, "warn": warn, "title": "", "description": "", "tags": [], "thumb": "", "srt": "",
                      "meta": "", **x_})
         log(f"Клип {len(done)}/{want} готов" + (f" ({warn})" if warn else ""))
-        progress(0.65 + 0.35 * len(done) / max(want, 1))
+        tick(i, 1.0)
 
     pool = ThreadPoolExecutor(workers)
     lost, lost_why = 0, ""  # отрезки, которые не скачались подряд
@@ -1770,7 +1799,8 @@ def run(source, out_dir, cfg, log, progress, cancel):
                 got = None
                 for wait in (*NET_WAIT[:2], None):
                     try:
-                        got = os.path.abspath(download(url, part_dir, name=f"%(id)s.{a_}-{int(b_)}", part=(a_, b_), cancel=cancel))
+                        got = os.path.abspath(download(url, part_dir, name=f"%(id)s.{a_}-{int(b_)}", part=(a_, b_), cancel=cancel,
+                                                       progress=lambda f, i=len(jobs): tick(i, 0.35 * f)))
                         break
                     except InterruptedError:
                         raise
@@ -1795,11 +1825,12 @@ def run(source, out_dir, cfg, log, progress, cancel):
                 m = {**m, **{k: m[k] - off for k in ("start", "end", "peak") if m.get(k) is not None}}
             if model_err and (cfg["subtitles"] or cfg["mask_profanity"]):
                 warn = ("Без субтитров: " if cfg["subtitles"] else "Распознавание речи недоступно: ") + model_err
+            tick(len(jobs), 0.35)
             if need_words:
                 try:
                     back = 6 if cfg["extend_start"] else 3
                     ws, we = (max(0.0, m["start"] - back), min(sdur, m["end"] + MORE + 2)) if snap else (m["start"], m["end"])
-                    raw = transcribe_clip(src, ws, we, cfg)
+                    raw = transcribe_clip(src, ws, we, {**cfg, "_progress": lambda f, i=len(jobs): tick(i, 0.35 + 0.3 * f)})
                     if snap:  # слова вокруг клипа нужны, чтобы найти границы фраз
                         a2, b2 = snap_to_phrases([(w, ws + s_, ws + e_) for w, s_, e_ in raw], m["start"], m["end"], sdur, cfg)
                         if cfg["extend_start"]:
@@ -1817,7 +1848,10 @@ def run(source, out_dir, cfg, log, progress, cancel):
             out = free_name(clip_dir, name + ("_part" if comp else ""), len(jobs) + 1)
             said[out] = words
             m = {**m, "_meta": not comp}
-            jobs.append((m, out, warn, off, pool.submit(cut_clip, src, m, out, cfg, words), os.path.abspath(src)))
+            i = len(jobs)
+            tick(i, 0.65)
+            ccfg = {**cfg, "_progress": lambda f, i=i: tick(i, 0.65 + 0.35 * f)}
+            jobs.append((m, out, warn, off, pool.submit(cut_clip, src, m, out, ccfg, words), os.path.abspath(src), i))
             used.append(peak)
             if workers == 1:
                 finish(*jobs[-1])
