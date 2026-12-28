@@ -727,7 +727,7 @@ def release(cfg):
         try:
             import requests
             requests.post(base + "/api/generate", timeout=3,
-                          json={"model": str(cfg.get("ollama_model") or "qwen2.5:3b"), "keep_alive": 0})
+                          json={"model": llm_model(cfg), "keep_alive": 0})
         except Exception:
             pass  # Ollama не запущена: выгружать нечего
 
@@ -1494,6 +1494,17 @@ def _ollama_up(cfg):
     return extras.ollama_ready(cfg)
 
 
+def llm_model(cfg):
+    """Модель ИИ для этой нарезки. Выбранную пользователем не трогаем; обычную заменяем на сильную, если ПК тянет и она скачана."""
+    from . import aisetup
+    m = str(cfg.get("ollama_model") or aisetup.MODEL)
+    if m == aisetup.MODEL and cfg.get("device") != "cpu":
+        best = aisetup.best_model()
+        if best != m and aisetup.has_model(best):
+            return best
+    return m
+
+
 def _model_ok(cfg):
     from . import aisetup
     return aisetup.has_model(str(cfg.get("ollama_model") or aisetup.MODEL))
@@ -1604,6 +1615,13 @@ def run(source, out_dir, cfg, log, progress, cancel):
     cfg = shape({**DEFAULTS, **cfg})
     use_device(cfg)
     os.makedirs(out_dir, exist_ok=True)
+    from . import aisetup
+    want_llm = str(cfg["ollama_model"] or aisetup.MODEL)
+    cfg["ollama_model"] = llm_model(cfg)
+    if (cfg["ai_pick"] or cfg["ai_text"]) and want_llm == aisetup.MODEL and cfg["device"] != "cpu" \
+            and cfg["ollama_model"] != aisetup.best_model() and aisetup.has_model(aisetup.MODEL):  # ИИ стоит, а сильной модели ещё нет
+        log("Для мощной видеокарты в фоне качается ИИ посильнее (4,7 ГБ), заработает со следующей нарезки")
+        aisetup.pull_later(aisetup.best_model())
     if os.path.isdir(source):  # папка с сериями или видео: режем каждый файл по очереди
         vids = sorted(f for f in os.listdir(source) if f.lower().endswith((".mp4", ".mkv", ".mov", ".avi", ".webm", ".ts")))
         if not vids:

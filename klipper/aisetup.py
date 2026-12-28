@@ -1,12 +1,42 @@
 """Установка локальной Ollama и модели. Только стандартная библиотека: этим пользуются и установщик, и программа."""
-import json, os, shutil, subprocess, sys, tempfile, urllib.request, zipfile
+import json, os, shutil, subprocess, sys, tempfile, threading, urllib.request, zipfile
+from functools import lru_cache
 from urllib.parse import urlparse
 
 BASE = "http://127.0.0.1:11434"
 MODEL = "qwen2.5:3b"
+STRONG = "qwen2.5:7b"  # для видеокарт NVIDIA от 8 ГБ
 SRC = {"win32": ("https://github.com/ollama/ollama/releases/latest/download/OllamaSetup.exe", "OllamaSetup.exe"),
        "darwin": ("https://github.com/ollama/ollama/releases/latest/download/Ollama-darwin.zip", "Ollama-darwin.zip")}
 HOSTS = ("github.com", "githubusercontent.com")
+
+
+@lru_cache(maxsize=1)
+def best_model():
+    """Модель по железу этого компьютера. Не NVIDIA или не узнали объём памяти: обычная."""
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=10,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        return STRONG if max(int(x) for x in out.split()) >= 7500 else MODEL
+    except Exception:
+        return MODEL
+
+
+_pulling = threading.Lock()
+
+
+def pull_later(model):
+    """Качает модель в фоне, не больше одной загрузки сразу."""
+    def work():
+        if _pulling.acquire(blocking=False):
+            try:
+                pull(model, lambda f, t: None)
+            except Exception:
+                pass
+            finally:
+                _pulling.release()
+    threading.Thread(target=work, daemon=True).start()
 
 
 def _host_ok(h):

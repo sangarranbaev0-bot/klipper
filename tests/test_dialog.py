@@ -97,3 +97,24 @@ def test_model_download_does_not_block(monkeypatch):
     go.set()
     core._fetching["x"].join(5)
     assert calls == ["x"]
+
+
+def test_stronger_ai_only_on_strong_pc_and_only_if_downloaded(monkeypatch):
+    from klipper import aisetup
+    base, big = aisetup.MODEL, aisetup.STRONG
+    monkeypatch.setattr(aisetup, "best_model", lambda: big)
+    monkeypatch.setattr(aisetup, "has_model", lambda m: True)
+    assert core.llm_model({"ollama_model": base}) == big
+    assert core.llm_model({"ollama_model": "my:1b"}) == "my:1b"
+    assert core.llm_model({"ollama_model": base, "device": "cpu"}) == base
+    monkeypatch.setattr(aisetup, "has_model", lambda m: False)
+    assert core.llm_model({"ollama_model": base}) == base
+
+
+def test_model_by_video_memory(monkeypatch):
+    from klipper import aisetup
+    for out, want in (("8188\n", aisetup.STRONG), ("4096\n", aisetup.MODEL), ("", aisetup.MODEL)):
+        aisetup.best_model.cache_clear()
+        monkeypatch.setattr(aisetup.subprocess, "run", lambda *a, _o=out, **k: type("R", (), {"stdout": _o})())
+        assert aisetup.best_model() == want
+    aisetup.best_model.cache_clear()
