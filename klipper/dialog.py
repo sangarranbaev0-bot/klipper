@@ -87,22 +87,23 @@ def plan(src, a, b):
     return boxes, shots(scores, loud)
 
 
-def graph(boxes, cuts, keep=None):
+def graph(boxes, cuts, keep=None, h=1920):
     """Фильтр ffmpeg: окно 9:16 вокруг лица говорящего. keep — куски, оставшиеся после вырезания пауз."""
     if not boxes:
-        return "[0:v]crop='min(iw,ih*9/16)':'min(ih,iw*16/9)',scale=1080:1920,setsar=1"
+        return f"scale=1080:{h}:force_original_aspect_ratio=increase,crop=1080:{h}"
     if keep:  # время переключений переносим в ролик без пауз
         cuts = [(sum(max(0.0, min(t, e) - s) for s, e in keep), i) for t, i in cuts]
     face = max(float(np.median([bx[3] for bx in boxes])), 40.0)
-    zh = min(face * 3.4 / H, 1.0)  # высота окна долей кадра: лицо с плечами, без лишней игры вокруг
-    size = f"'min(iw,ih*{zh:.4f}*9/16)':'ih*{zh:.4f}'"
+    wide = h < 1000  # окно вебки низкое и широкое: берём меньше по высоте, чтобы лицо не стало мелким
+    zh = min(face * (2.2 if wide else 3.4) / H, 1.0)  # высота окна долей кадра
+    size = f"'min(iw,ih*{zh:.4f}*{1080 / h:.4f})':'ih*{zh:.4f}'"
 
     def pos(axis):
         full, out, val = ("iw", "out_w", lambda bx: (bx[0] + bx[2] / 2) / W) if axis == "x" else \
-                         ("ih", "out_h", lambda bx: (bx[1] + bx[3] * .7) / H)
+                         ("ih", "out_h", lambda bx: (bx[1] + bx[3] * (.55 if wide else .7)) / H)
         parts = []
         for k, (t, i) in enumerate(cuts):
             end = cuts[k + 1][0] if k + 1 < len(cuts) else 1e6
             parts.append(f"gte(t,{t:.2f})*lt(t,{end:.2f})*{val(boxes[i]):.4f}")
         return f"'min(max({full}*({'+'.join(parts)})-{out}/2,0),{full}-{out})'"
-    return f"[0:v]crop={size}:{pos('x')}:{pos('y')},scale=1080:1920,setsar=1"
+    return f"crop={size}:{pos('x')}:{pos('y')},scale=1080:{h}"

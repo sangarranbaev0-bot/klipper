@@ -485,25 +485,41 @@ def mask_word(w):
     return w.replace(t, t[0] + "*" * (len(t) - 1)) if t and PROFANITY.search(t) else w
 
 
-def layout_graph(cfg, face=None):
-    """Граф ffmpeg: вход [0:v] (и [1:v] у залипалки), выход без метки, к нему дописываются субтитры."""
-    lay = cfg["layout"]
-    if lay == "wide":  # обычное видео 16:9: весь кадр, при другой пропорции поля
-        return ("[0:v]scale=1920:1080:force_original_aspect_ratio=decrease,"
-                "pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1")
-    if lay == "facecam":
-        x, y, w, h = cfg["facecam"]
-        return (f"[0:v]split[a][b];[a]crop=iw*{w}:ih*{h}:iw*{x}:ih*{y},"
-                f"scale=1080:608:force_original_aspect_ratio=increase,crop=1080:608[cam];"
-                f"[b]scale=1080:1312:force_original_aspect_ratio=increase,crop=1080:1312[game];"
-                f"[cam][game]vstack,setsar=1")
-    if lay == "filler":
-        x, y, w, h = cfg["facecam"]
-        return (f"[0:v]split[a][b];[a]crop=iw*{w}:ih*{h}:iw*{x}:ih*{y},"
-                f"scale=1080:608:force_original_aspect_ratio=increase,crop=1080:608[cam];"
-                f"[b]scale=1080:700:force_original_aspect_ratio=increase,crop=1080:700[game];"
-                f"[1:v]scale=1080:612:force_original_aspect_ratio=increase,crop=1080:612[fill];"
-                f"[cam][game][fill]vstack=inputs=3,setsar=1")
+def layout_parts(layout):
+    """«facecam+fill+dialog» → (вебка сверху, залипалка снизу, основная картинка). Старое «filler» = вебка и залипалка."""
+    t = set(str(layout).split("+"))
+    pic = next((p for p in ("dialog", "blur", "movie", "face", "wide") if p in t), "center")
+    return bool(t & {"facecam", "filler"}), bool(t & {"filler", "fill"}), pic
+
+
+def layout_graph(cfg, face=None, speaker=None):
+    """Граф ffmpeg: вход [0:v] (и [1:v] у залипалки), выход без метки, к нему дописываются субтитры.
+    speaker(высота) — фильтр «камера на говорящем»: занимает окно вебки, а без неё всю картинку."""
+    cam, fill, lay = layout_parts(cfg["layout"])
+    if cam or fill or speaker:
+        h = 1920 - 608 * cam - 612 * fill
+
+        def cover(h):
+            return f"scale=1080:{h}:force_original_aspect_ratio=increase,crop=1080:{h}"
+        if speaker and not cam:
+            main = speaker(h)
+        elif lay == "blur":
+            main = (f"split[c][d];[c]scale=270:{h // 4}:force_original_aspect_ratio=increase,crop=270:{h // 4},boxblur=6:2,"
+                    f"scale=1080:{h}:flags=bilinear[bg];[d]scale=1080:{h}:force_original_aspect_ratio=decrease:"
+                    f"force_divisible_by=2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2")
+        else:
+            main = cover(h)
+        if not cam and not fill:
+            return f"[0:v]{main},setsar=1"
+        if cam:
+            x, y, w, hh = cfg["facecam"]
+            top = speaker(608) if speaker else f"crop=iw*{w}:ih*{hh}:iw*{x}:ih*{y},{cover(608)}"
+            graph, stack = f"[0:v]split[a][b];[a]{top},setsar=1[cam];[b]{main},setsar=1[main];", "[cam][main]"
+        else:
+            graph, stack = f"[0:v]{main},setsar=1[main];", "[main]"
+        if fill:
+            graph, stack = graph + f"[1:v]{cover(612)},setsar=1[fill];", stack + "[fill]"
+        return graph + f"{stack}vstack=inputs={stack.count('[')},setsar=1"
     if lay in ("blur", "movie"):
         return ("[0:v]split[a][b];[a]scale=270:480:force_original_aspect_ratio=increase,"
                 "crop=270:480,boxblur=6:2,scale=1080:1920:flags=bilinear[bg];[b]scale=1080:-2[fg];"
@@ -910,12 +926,12 @@ def _cut_clip(src, m, out, cfg, words, work):
     if rm:
         words, idx = rm.words(words)
         hi = {j for j, oi in enumerate(idx) if oi in hi}
-    if cfg["layout"] == "dialog":
+    if layout_parts(cfg["layout"])[2] == "dialog":
         from . import dialog
         boxes, cuts = dialog.plan(src, m["start"], m["end"])
         if len(boxes) < 2:
             warn.append("диалог: в кадре не нашлось двух лиц, камера не переключается")
-        graph = dialog.graph(boxes, cuts, keep)
+        graph = layout_graph(cfg, speaker=lambda h: dialog.graph(boxes, cuts, keep, h))
     else:
         graph = layout_graph(cfg, face)
     pre, cur = blur_prefix(cfg)
@@ -926,9 +942,9 @@ def _cut_clip(src, m, out, cfg, words, work):
     graph += extras.zoom_filter(zooms, int(extras.num(cfg, "autozoom_pct", 1, 20, 8)), (W, H)) + fx + prog
     inputs = ["-ss", str(m["start"]), "-i", src]
     n = 1  # номер следующего входа ffmpeg
-    if cfg["layout"] == "filler":
+    if layout_parts(cfg["layout"])[1]:
         if not os.path.isfile(cfg["filler_video"]):
-            raise FileNotFoundError("Для раскладки «залипалка» укажи свой ролик (filler_video)")
+            raise FileNotFoundError("Включена «Залипалка», но ролик не выбран: нажми «Выбрать…» под кнопками «Кадр»")
         inputs += ["-stream_loop", "-1", "-i", cfg["filler_video"]]
         n += 1
     if cfg["overlay_image"]:  # картинка или логотип поверх кадра

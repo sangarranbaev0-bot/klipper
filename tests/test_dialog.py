@@ -29,4 +29,17 @@ def test_camera_follows_speaker(tmp_path, monkeypatch):
 
     assert color(2)[0] > color(2)[2] and color(8)[2] > color(8)[0]
     # вырезанные паузы сдвигают моменты переключения
+    # вместе с вебкой и залипалкой: камера на говорящем занимает верхнее окно, залипалка снизу
+    core.cut_clip(src, {"start": 0, "end": 10}, out, {**cfg, "layout": "facecam+fill+dialog", "filler_video": src})
+
+    def top(t):
+        raw = subprocess.run([core.ffmpeg_exe(), "-loglevel", "error", "-ss", str(t), "-i", out, "-frames:v", "1",
+                              "-vf", "crop=1080:600:0:0,scale=9:5", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                             capture_output=True, check=True).stdout
+        return np.frombuffer(raw, np.uint8).reshape(-1, 3).mean(axis=0)
+
+    assert top(2)[0] > top(2)[2] and top(8)[2] > top(8)[0]
+    for lay in ("facecam+blur", "fill", "fill+blur", "fill+dialog", "filler"):
+        core.cut_clip(src, {"start": 0, "end": 3}, out, {**cfg, "layout": lay, "filler_video": src, "cut_pauses": True})
+        assert core.extras.clip_size(out) == (1080, 1920), lay
     assert "gte(t,3.00)" in dialog.graph(boxes, [(0.0, 0), (5.0, 1)], keep=[(0.0, 2.0), (4.0, 10.0)])

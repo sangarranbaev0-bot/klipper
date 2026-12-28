@@ -273,7 +273,9 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
  <div class="stage"><div class="frame"><img id="stimg" alt="Кадр будущего клипа" hidden><video id="stv" controls playsinline hidden></video></div><div id="stcap"></div></div>
  <aside id="lp" class="card" aria-label="Быстрые настройки">
   <label style="margin-top:0">Пресет</label><select id="lpset"></select>
-  <label>Кадр</label><div class="seg" id="q_layout"><button type="button" data-v="facecam">С вебкой</button><button type="button" data-v="filler">Вебка + залипалки</button><button type="button" data-v="center">Без вебки</button><button type="button" data-v="blur">Весь кадр</button><button type="button" data-v="dialog">Диалог</button></div>
+  <label>Кадр</label><div class="seg" id="q_layout"><button type="button" data-v="facecam">С вебкой</button><button type="button" data-v="fill">Залипалка</button><button type="button" data-v="center">Без вебки</button><button type="button" data-v="blur">Весь кадр</button><button type="button" data-v="dialog">Диалог</button></div>
+  <div class="hint">Можно включить несколько: например «С вебкой», «Залипалка» и «Диалог».</div>
+  <div id="q_fill" hidden><label>Ролик-залипалка</label><div class="pr"><input class="q" data-k="filler_video" aria-label="Ролик-залипалка" placeholder="свой mp4"><button type="button" class="sec sm" data-pick="video">Выбрать…</button></div></div>
   <label>Формат</label><select class="q" data-k="video_format" aria-label="Формат"><option value="shorts">Shorts (вертикальные)</option><option value="video">Обычные видео 16:9</option><option value="compilation">Подборка 16:9 (одно длинное)</option></select>
   <div id="q_wide" hidden><div class="r2"><div data-f="video"><label>Видео за раз</label><input class="q" data-k="video_n" type="number" min="1" max="20"></div><div data-f="video"><label>Длина, мин</label><input class="q" data-k="video_min" type="number" min="1" max="9"></div></div><div data-f="compilation"><label>Длина подборки, мин</label><input class="q" data-k="comp_min" type="number" min="3" max="30"></div><div class="hint">Видео 16:9 берёт весь кадр: раскладка с вебкой здесь не применяется.</div></div>
   <label>Где считать</label><select class="q" data-k="device" aria-label="Где считать"><option value="auto">Оптимально (сам выберет)</option><option value="gpu">Видеокарта</option><option value="cpu">Процессор</option></select>
@@ -357,7 +359,7 @@ const esc=x=>String(x==null?'':x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;'
 const ls=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}};
 const bn=p=>String(p||'').split(/[\\/]/).pop();
 const STYLES=[['classic','Классика'],['yellow','Жёлтый'],['karaoke','Караоке'],['box','Подложка'],['neon','Неон'],['minimal','Минимал']];
-const PICK={music_file:'audio',intro_file:'video',outro_file:'video'};
+const PICK={filler_video:'video',music_file:'audio',intro_file:'video',outro_file:'video'};
 const LBL={'Нарезка':'Поиск и нарезка','Оформление':'Оформление','Уникализация':'Уникализация','Звук':'Звук','Публикация':'Публикация (общие)','Сервис':'Общее'};
 // тип: n число, t текст, b флажок, s список, c вебка (4 числа), l через запятую, r строки; '+' — дальше идёт «Дополнительно»
 const FMT=[['shorts','Shorts (вертикальные)'],['video','Обычные видео 16:9'],['compilation','Подборка 16:9 (одно длинное)']];
@@ -460,11 +462,15 @@ function extra(k){
  return ['',''];}
 let last={};
 function val(f,v){const e=$('f_'+f[0]),t=f[2];
- if(t=='b')e.checked=!!v;else if(t=='c')e.value=(v||[]).join(', ');else if(t=='r')e.value=(v||[]).join('\n');else if(t=='l')e.value=(v||[]).join(', ');else e.value=v??''}
+ if(t=='b')e.checked=!!v;else if(t=='c')e.value=(v||[]).join(', ');else if(t=='r')e.value=(v||[]).join('\n');else if(t=='l')e.value=(v||[]).join(', ');else{if(f[0]=='layout')layOpt(e,v);e.value=v??''}}
 function fill(s){last=s;for(const k in F)if(s[k]!==undefined&&$('f_'+k))val(F[k],s[k])}
 function read(){const s={...last};for(const k in F){const e=$('f_'+k);if(!e)continue;const t=F[k][2];
  s[k]=t=='b'?e.checked:t=='n'?+e.value:t=='c'?e.value.split(',').map(Number):t=='r'?e.value.split('\n').map(x=>x.trim()).filter(Boolean):t=='l'?e.value.split(',').map(x=>x.trim()).filter(Boolean):e.value}return s}
-function setField(k,v){const e=$('f_'+k);if(!e)return;if(e.type=='checkbox')e.checked=!!v;else e.value=v;e.dispatchEvent(new Event('change',{bubbles:true}))}
+function setField(k,v){const e=$('f_'+k);if(!e)return;if(e.type=='checkbox')e.checked=!!v;else{if(k=='layout')layOpt(e,v);e.value=v}e.dispatchEvent(new Event('change',{bubbles:true}))}
+// «Кадр» из нескольких частей: facecam+fill+dialog
+function parts(v){const t=String(v).split('+');return{cam:t.includes('facecam')||t.includes('filler'),fill:t.includes('fill')||t.includes('filler'),pic:['dialog','blur','movie','face','wide'].find(p=>t.includes(p))||'center'}}
+function layOpt(e,v){if(v&&![...e.options].some(o=>o.value==v))e.add(new Option('Несколько сразу (как в быстрых настройках)',v))}
+function setLayout(p){setField('layout',[p.cam&&'facecam',p.fill&&'fill',p.pic!='center'&&p.pic].filter(Boolean).join('+')||'center')}
 let saving=0;
 async function saveAll(){saving++;try{const r=await post('/api/settings',{settings:read()});if(r&&r.error)fail(r.error);return r}catch(e){fail('Не удалось сохранить настройки')}finally{saving--}}
 $('set').addEventListener('close',()=>{$('set').classList.remove('wpv');if(inited)saveAll()});
@@ -508,7 +514,7 @@ function bind(){bindPick();
  on('pdel',async()=>{await post('/api/preset/delete',{name:$('pset').value})});
  on('mdl',async()=>{const r=await post('/api/model/download',{name:$('f_whisper_model').value});if(r&&r.error)$('mhint').textContent=r.error});
  on('fgen',async()=>{$('fhint').textContent='Рисую…';const r=await post('/api/filler',{style:$('fstyle').value,seconds:+$('fsec').value});
-  if(r.error){$('fhint').textContent=r.error;return}$('f_filler_video').value=r.file;$('f_layout').value='filler';$('fhint').textContent='Готово: '+r.file});
+  if(r.error){$('fhint').textContent=r.error;return}$('f_filler_video').value=r.file;setLayout({...parts($('f_layout').value),cam:true,fill:true});$('fhint').textContent='Готово: '+r.file});
  on('tr',async()=>{const src=$('source').value.trim();if(!src){fail('Укажи видеофайл на вкладке «Нарезка»');return}toast('Рендерю тест…','info');const r=await post('/api/test_render',{source:src,settings:read(),t:30});if(r.error){fail(r.error);return}toast('Тест готов');const v=$('trv');v.style.display='block';v.src=r.file;v.play()});
  on('qadd',async()=>{const src=$('source').value.trim();if(!src){fail('Укажи видео на вкладке «Нарезка»');return}const r=await post('/api/queue',{source:src,settings:read()});$('qhint').textContent='В очереди: '+r.queued});
  on('upd',async()=>{const r=await post('/api/update',{});$('uhint').textContent=r.error||(r.new?'Есть новая версия '+r.latest+': '+r.url:'У тебя последняя версия '+r.current)});
@@ -915,7 +921,8 @@ function qSync(){const a=document.activeElement,g=k=>$('f_'+k);if(!g('clips'))re
  document.querySelectorAll('#q_wide [data-f]').forEach(e=>e.hidden=e.dataset.f!=vf);
  document.querySelector('#lp [data-k=clips]').closest('.r2').hidden=wide;
  document.querySelector('.stage .frame').classList.toggle('wide',wide);
- const l=g('layout').value;document.querySelectorAll('#q_layout button').forEach(b=>b.classList.toggle('on',b.dataset.v==l));
+ const l=parts(g('layout').value),lit={facecam:l.cam,fill:l.fill,center:!l.cam,blur:l.pic=='blur',dialog:l.pic=='dialog'};
+ document.querySelectorAll('#q_layout button').forEach(b=>{b.classList.toggle('on',lit[b.dataset.v]);b.setAttribute('aria-pressed',lit[b.dataset.v])});$('q_fill').hidden=!l.fill;
  if(a!==$('q_top')&&a!==$('q_top_own')){const h=g('hook_text').value,t=g('top_text').value,m=h=='auto'?'auto':(t||h)?'own':($('q_top').value=='own'?'own':'none');$('q_top').value=m;$('q_top_own').style.display=m=='own'?'':'none';if(m=='own')$('q_top_own').value=t||h}
  $('q_ad').checked=!!g('ad_file').value&&g('ad_when').value=='middle';styleSync()}
 let qT=0;const qSave=()=>{clearTimeout(qT);qT=setTimeout(saveAll,600)};
@@ -925,7 +932,9 @@ function qSet(e){const k=e.dataset.k,g=x=>$('f_'+x);
 document.addEventListener('input',e=>{if(e.target.classList&&e.target.classList.contains('q')){qSet(e.target);qSave()}});
 document.addEventListener('change',e=>{if(e.target.classList&&e.target.classList.contains('q')){qSet(e.target);qSave()}
  else if(e.target.id&&e.target.id.startsWith('f_'))qSync()});
-document.querySelectorAll('#q_layout button').forEach(b=>b.onclick=()=>{setField('layout',b.dataset.v);qSave()});
+document.querySelectorAll('#q_layout button').forEach(b=>b.onclick=()=>{const p=parts($('f_layout').value),v=b.dataset.v;
+ if(v=='facecam')p.cam=!p.cam;else if(v=='fill')p.fill=!p.fill;else if(v=='center'){p.cam=false;if(!['blur','dialog'].includes(p.pic))p.pic='center'}else p.pic=p.pic==v?'center':v;
+ setLayout(p);qSave()});
 function topSet(){const m=$('q_top').value,o=$('q_top_own').value;$('q_top_own').style.display=m=='own'?'':'none';
  setField('hook_text',m=='auto'?'auto':'');setField('top_text',m=='own'?o:'');qSave()}
 $('q_top').onchange=topSet;$('q_top_own').oninput=topSet;
