@@ -142,3 +142,12 @@ def test_online_retries_network_errors(monkeypatch):
         core.online(lambda: calls.append(1) or int("x"))  # не сеть: без повторов
     except ValueError:
         assert len(calls) == 1
+
+
+def test_webcam_window_size():
+    from klipper import core
+    base = {**core.DEFAULTS, "layout": "facecam+fill"}
+    g = core.layout_graph(base)  # по умолчанию вебка на пол-экрана, залипалка уступает
+    assert "1080:960" in g and g.count("scale=1080:480") == 2
+    g = core.layout_graph({**base, "layout": "facecam", "cam_size": 30})
+    assert "1080:576" in g and "1080:1344" in g

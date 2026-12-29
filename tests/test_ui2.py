@@ -443,3 +443,11 @@ def test_style_thumbs_request_each_style(ui):
     while time.time() < deadline and not {"classic", "yellow", "karaoke", "box", "neon", "minimal"} <= set(styles):
         pg.wait_for_timeout(200)
     assert {"classic", "yellow", "karaoke", "box", "neon", "minimal"} <= set(styles)
+
+
+def test_playhead_drag_and_app_view(ui):
+    pg, url, errs = ui
+    open_page(pg, url)
+    # вид в TikTok и Shorts включён сразу, бегунок ловит мышь
+    assert pg.evaluate("!zones.hidden && !edz.hidden && eo_zones.checked")
+    assert pg.evaluate("getComputedStyle(ed_ph).pointerEvents") == "auto"

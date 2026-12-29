@@ -3,7 +3,7 @@
 Источники: ссылка на запись twitch.tv/videos/ID (скачиваем повтор чата) или
 файл чата JSON из TwitchDownloader. Берём только время каждого сообщения.
 """
-import json, re
+import json, re, time
 import numpy as np
 import requests
 
@@ -24,27 +24,63 @@ def load_json(path):
     return [float(c.get("content_offset_seconds", c.get("contentOffsetSeconds", 0))) for c in items]
 
 
-def fetch(vid, total, cancel=None, progress=None, client_id=None, sha=None):
-    """Времена всех сообщений повтора чата. Листаем по времени (так Twitch не просит проверку)."""
-    times, off = [], 0  # Twitch принимает только целые секунды
+def _wait(cancel, sec):
+    if cancel and cancel.wait(sec):
+        raise InterruptedError
+    if not cancel:
+        time.sleep(sec)
+
+
+def _page(vid, off, cancel, client_id, sha):
+    """Одна страница чата. Сбой сети или перегрузка Twitch: ждём и пробуем ещё, а не бросаем весь чат."""
+    body = [{"operationName": "VideoCommentsByOffsetOrCursor",
+             "variables": {"videoID": vid, "contentOffsetSeconds": off},
+             "extensions": {"persistedQuery": {"version": 1, "sha256Hash": sha or HASH}}}]
+    for wait in (2, 5, 10, 0):
+        try:
+            r = requests.post(GQL, json=body, headers={"Client-ID": client_id or CLIENT_ID}, timeout=20)
+            r.raise_for_status()
+            j = r.json()[0]
+            if "errors" not in j:
+                return ((j.get("data") or {}).get("video") or {}).get("comments", {}).get("edges") or []
+            m = j["errors"][0].get("message", "ошибка Twitch")
+            if "PersistedQuery" in m:
+                raise RuntimeError(m + ". Twitch сменил внутренний запрос: впиши новый хеш в «Хеш запроса чата» на вкладке «Нарезка» или загрузи чат файлом JSON")
+            err = RuntimeError(m)
+        except (requests.RequestException, ValueError) as e:
+            err = e
+        if not wait:
+            raise err
+        _wait(cancel, wait)
+
+
+def fetch(vid, total, cancel=None, progress=None, client_id=None, sha=None, log=None):
+    """Времена всех сообщений повтора чата. Листаем по времени (так Twitch не просит проверку).
+    Если связь пропала посередине, отдаём то, что успели скачать."""
+    times, off, empty, last = [], 0, 0, 0.0  # Twitch принимает только целые секунды
     while off < total:
         if cancel and cancel.is_set():
             raise InterruptedError
-        body = [{"operationName": "VideoCommentsByOffsetOrCursor",
-                 "variables": {"videoID": vid, "contentOffsetSeconds": off},
-                 "extensions": {"persistedQuery": {"version": 1, "sha256Hash": sha or HASH}}}]
-        r = requests.post(GQL, json=body, headers={"Client-ID": client_id or CLIENT_ID}, timeout=20)
-        r.raise_for_status()
-        j = r.json()[0]
-        if "errors" in j:
-            m = j["errors"][0].get("message", "ошибка Twitch")
-            if "PersistedQuery" in m:
-                m += ". Twitch сменил внутренний запрос: впиши новый хеш в «Хеш запроса чата» на вкладке «Нарезка» или загрузи чат файлом JSON"
-            raise RuntimeError(m)
-        edges = ((j.get("data") or {}).get("video") or {}).get("comments", {}).get("edges") or []
+        _wait(cancel, max(0.0, last + 0.12 - time.monotonic()))  # Twitch пускает около 100 запросов за 10 секунд
+        last = time.monotonic()
+        try:
+            edges = _page(vid, off, cancel, client_id, sha)
+        except InterruptedError:
+            raise
+        except Exception as e:
+            if not times:
+                raise
+            if log:
+                log(f"Чат скачан не весь: до {off // 60}-й минуты из {int(total) // 60} ({e})")
+            break
         if not edges:
-            off += 30  # пустое место в чате, прыгаем дальше
+            if empty < 2:  # сверх лимита Twitch отвечает пустой страницей: подождать и спросить снова
+                empty += 1
+                _wait(cancel, 5)
+            else:
+                empty, off = 0, off + 30  # и правда пусто, прыгаем дальше
             continue
+        empty = 0
         got = [e["node"]["contentOffsetSeconds"] for e in edges]
         times += [t for t in got if t >= off]  # ответ может начинаться чуть раньше запрошенной секунды
         off = int(max(off, max(got))) + 1

@@ -210,7 +210,7 @@ def clip_meta(f):
         length = 5
     at = float(saved.get("ad_at", -1))
     at = at if at >= 0 else {"start": min(3.0, total / 2), "late": total * .8}.get(saved.get("ad_time"), total / 2)
-    look = {k: saved.get(k, core.DEFAULTS[k]) for k in ("top_text", "music_file", "music_vol", "music_at", "fx_vol", "sub_size", "sub_highlight", "sub_highlight_color", "top_y", "sub_y")}
+    look = {k: saved.get(k, core.DEFAULTS[k]) for k in ("top_text", "music_file", "music_vol", "music_at", "fx_vol", "sub_size", "sub_highlight", "sub_highlight_color", "top_y", "sub_y", "cam_size")}
     look.update(speed=saved.get("speed", 1), nick=bool(saved.get("nick")), fx=saved.get("ed_fx") or [])
     look.update(shots=saved.get("man_shots") or [], cam=saved.get("facecam") if saved.get("cam_manual") else [])
     loud = []  # самые громкие моменты: для подсказок «сделать наезд» и «взять кадр»

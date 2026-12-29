@@ -31,6 +31,7 @@ DEFAULTS = {
     "video_min": 3,         # длина обычного видео, мин
     "comp_min": 10,         # длина подборки, мин
     "facecam": [0.0, 0.0, 0.262, 0.262],  # x, y, w, h долями кадра
+    "cam_size": 50,         # высота окна вебки в клипе, % кадра (25–65)
     "subtitles": True,
     "whisper_model": "small",
     "sub_font": "Arial Black",
@@ -518,7 +519,9 @@ def layout_graph(cfg, face=None, speaker=None):
     cam, fill, lay = layout_parts(cfg["layout"])
     shots = cfg.get("man_clip") or []
     if cam or fill or speaker or shots:
-        h = 1920 - 608 * cam - 612 * fill
+        ch = int(extras.num(cfg, "cam_size", 25, 65, 50) * 19.2) // 2 * 2  # окно вебки, чётное число пикселей
+        fh = min(612, (1920 - ch) // 4 * 2) if cam else 612  # большая вебка: залипалка уступает, чтобы игре осталось место
+        h = 1920 - ch * cam - fh * fill
 
         def cover(h):
             return f"scale=1080:{h}:force_original_aspect_ratio=increase,crop=1080:{h}"
@@ -541,12 +544,12 @@ def layout_graph(cfg, face=None, speaker=None):
             return f"[0:v]{main},setsar=1"
         if cam:
             x, y, w, hh = cfg["facecam"]
-            top = speaker(608) if speaker and not cfg.get("cam_manual") else f"crop=iw*{w}:ih*{hh}:iw*{x}:ih*{y},{cover(608)}"
+            top = speaker(ch) if speaker and not cfg.get("cam_manual") else f"crop=iw*{w}:ih*{hh}:iw*{x}:ih*{y},{cover(ch)}"
             graph, stack = f"[0:v]split[a][b];[a]{top},setsar=1[cam];[b]{main},setsar=1[main];", "[cam][main]"
         else:
             graph, stack = f"[0:v]{main},setsar=1[main];", "[main]"
         if fill:
-            graph, stack = graph + f"[1:v]{cover(612)},setsar=1[fill];", stack + "[fill]"
+            graph, stack = graph + f"[1:v]{cover(fh)},setsar=1[fill];", stack + "[fill]"
         return graph + f"{stack}vstack=inputs={stack.count('[')},setsar=1"
     if lay in ("blur", "movie"):
         return ("[0:v]split[a][b];[a]scale=270:480:force_original_aspect_ratio=increase,"
@@ -1618,7 +1621,7 @@ def _chat_times(url, dur, cfg, log, cancel, progress):
         if cfg["use_chat"] and vid:
             log("Качаю чат стрима…")
             return chat.fetch(vid, dur, cancel, lambda f: progress(0.4 + f * 0.05),
-                              cfg.get("twitch_client") or None, cfg.get("twitch_hash") or None)
+                              cfg.get("twitch_client") or None, cfg.get("twitch_hash") or None, log)
     except InterruptedError:
         raise
     except Exception as e:

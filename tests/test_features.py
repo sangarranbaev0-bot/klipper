@@ -693,6 +693,7 @@ def test_chat_asks_whole_seconds(monkeypatch):
         asked.append(json[0]["variables"]["contentOffsetSeconds"])
         return R(asked[-1])
     monkeypatch.setattr(chat.requests, "post", post)
+    monkeypatch.setattr(chat, "_wait", lambda *a: None)
     assert chat.fetch("1", 40.5) == [2, 7]
     assert all(type(a) is int for a in asked)
 
@@ -737,3 +738,31 @@ def test_plan_item_moves_to_another_day_but_not_into_the_past(monkeypatch):
         assert watcher.load()["plan"][0]["when"] == "2099-01-03T12:00:00"
     finally:
         srv.shutdown()
+
+
+def test_chat_survives_rate_limit_and_network(monkeypatch):
+    import requests
+    from klipper import chat
+    monkeypatch.setattr(chat, "_wait", lambda *a: None)
+    pages = {0: [5], 6: [50]}
+    script, said = ["net", "ok", "empty", "ok"], []
+
+    class R:
+        def __init__(self, ts):
+            self.ts = ts
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return [{"data": {"video": {"comments": {"edges": [{"node": {"contentOffsetSeconds": t}} for t in self.ts]}}}}]
+
+    def post(url, json, **kw):
+        step = script.pop(0) if script else "net"
+        if step == "net":
+            raise requests.ConnectionError("нет сети")
+        return R([] if step == "empty" else pages[json[0]["variables"]["contentOffsetSeconds"]])
+    monkeypatch.setattr(chat.requests, "post", post)
+    # разовый сбой и пустой ответ по лимиту не теряют сообщения; долгий обрыв оставляет скачанное
+    assert chat.fetch("1", 600, log=said.append) == [5, 50]
+    assert "не весь" in said[0]
