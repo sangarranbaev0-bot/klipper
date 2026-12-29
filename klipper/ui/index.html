@@ -236,6 +236,28 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 #tle{position:absolute;inset:0;display:grid;place-items:center;color:var(--mut);font-size:13px;text-align:center}
 @media(max-width:1100px){.nz{grid-template-columns:230px minmax(0,1fr) 240px}}
 @media(max-width:899px){#v_manual.on{display:block;height:auto}.top{height:56px}.nz{grid-template-columns:minmax(0,1fr)}.src,.stage,#lp{grid-column:1;grid-row:auto;border:0}.frame{flex:none;height:420px}}
+/* ===== новое меню и экран «Нарезка» ===== */
+:root{--rail:200px}
+.bar0{align-items:stretch;gap:4px;padding:18px 12px}
+.logo{font-size:21px;font-weight:700;padding:0 10px 16px;color:#fff}.logo::before{content:none}
+#nav b{flex-direction:row;justify-content:flex-start;gap:11px;min-height:44px;padding:0 12px;font-size:14px}
+#nav b.on{background:var(--ac);color:var(--on)}
+#updb{font-size:13px;text-align:left;padding:8px 12px}#gear{flex-direction:row;justify-content:flex-start;gap:0;padding:0 12px;min-height:44px}#gear::after{font-size:14px;margin-left:11px}
+#v_manual.on{grid-template-rows:auto minmax(0,1fr) 168px}
+.top{padding:10px 16px;min-height:64px}.top h1{flex:none}
+.top .drop{flex:1;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:0;padding:4px 10px;border-width:1.5px}
+.top .drop .cap,.top .drop .hint:empty{display:none}.top .drop #source{flex:1;min-width:180px;width:auto;margin:0}.top .drop .picks button{width:auto;margin:0 6px 0 0}.top .drop .hint{flex-basis:100%;margin:0}
+.nz{grid-template-columns:minmax(0,1fr) 250px 320px}
+.stage{grid-column:1;background:var(--bg)}.src{grid-column:2;background:var(--bg);border:0}
+#lp{grid-column:3;background:var(--panel)}
+#q_layout{display:grid;grid-template-columns:1fr 1fr;gap:8px}#q_layout button{min-height:52px;border-radius:10px}
+.grp{border-top:1px solid var(--line);margin-top:14px;padding-top:8px}.grp summary{cursor:pointer;font-weight:700;min-height:32px;display:flex;align-items:center;justify-content:space-between}
+.grp summary::after{content:"+";color:var(--mut);font-size:18px}.grp[open]>summary::after{content:"−"}
+.frame{position:relative}
+.frame:has(>#stimg[hidden]):has(>#stv[hidden])::after{content:"Готовлю пример кадра…";color:var(--mut);font-size:13px;padding:12px;text-align:center}
+.frame>#zones{position:absolute;left:4%;right:16%;top:7%;bottom:18%;width:auto;height:auto;border:2px dashed #fff;border-radius:8px;filter:drop-shadow(0 0 2px #000);pointer-events:none}
+@media(max-width:1200px){:root{--rail:160px}.nz{grid-template-columns:minmax(0,1fr) 210px 270px}}
+@media(max-width:899px){#v_manual.on{display:block;height:auto}.top{height:auto;flex-wrap:wrap}.nz{grid-template-columns:minmax(0,1fr)}.src,.stage,#lp{grid-column:1}}
 @media(max-width:700px){.bar0{position:sticky;inset:auto;top:0;width:auto;flex-direction:row;flex-wrap:wrap;padding:8px;border-right:0;border-bottom:1px solid var(--line)}
  .logo{padding:0}#nav{flex-direction:row;width:auto}#nav b{min-height:44px;padding:0 10px;font-size:13px}#nav b::before,#gear::before{content:none}#updb,#gear{width:auto;padding:8px}#gear{font-size:0}main{margin-left:0;padding:14px}#v_manual{margin:-14px}}
 </style></head><body>
@@ -270,14 +292,15 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
  <button id="addlink" class="sec full" style="display:none">+ Добавить ещё связку</button>
 </section>
 <section class="view" id="v_manual">
- <div class="top"><h1>Нарезка</h1><button id="stop" class="sec" style="display:none">Остановить</button><button id="go" title="Enter в поле ссылки">Сделать клипы</button></div>
- <div class="nz"><div class="src">
+ <div class="top"><h1>Нарезка</h1>
  <div class="drop" id="drop">
   <div class="cap">Перетащите видео или вставьте ссылку</div>
   <input id="source" aria-label="Ссылка (YouTube, Twitch, VK…) или путь к файлу" placeholder="https://… или C:\Видео\stream.mp4">
-  <div style="margin-top:var(--s2)"><button id="pickf" class="link" title="Ctrl+O">Выбрать файл</button><button id="pickd" class="link" title="Папка с сериями">Выбрать папку</button></div>
+  <div class="picks"><button id="pickf" class="link" title="Ctrl+O">Выбрать файл</button><button id="pickd" class="link" title="Папка с сериями">Выбрать папку</button></div>
   <div class="hint" id="pickhint"></div>
  </div>
+<button id="stop" class="sec" style="display:none">Остановить</button><button id="go" title="Enter в поле ссылки">Сделать клипы</button></div>
+ <div class="nz"><div class="src">
  <div id="profw" class="card" style="display:none"><label style="margin-top:0">Куда публиковать</label><select id="prof"></select></div>
  <details class="more"><summary>Найти момент по фразе</summary><div class="pr"><input class="fq" aria-label="Фраза" placeholder="например: невероятно"><button class="sec fqb">Найти</button></div></details>
  <div id="sres"></div>
@@ -289,7 +312,7 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
  </div>
  <h3 id="momh" hidden>Найденные моменты</h3><div id="moms"></div>
  </div>
- <div class="stage"><div class="frame"><video id="stimg" aria-label="Пример будущего клипа" muted autoplay loop playsinline hidden></video><video id="stv" controls playsinline hidden></video></div><div id="stcap"></div></div>
+ <div class="stage"><div class="frame"><video id="stimg" aria-label="Пример будущего клипа" muted autoplay loop playsinline hidden></video><video id="stv" controls playsinline hidden></video><i id="zones" hidden></i></div><div id="stcap"></div><button type="button" id="zonesb" class="sec sm" aria-pressed="false" title="Пунктир: что не закроют кнопки Shorts и TikTok">Зоны Shorts</button></div>
  <aside id="lp" class="card" aria-label="Быстрые настройки">
   <label style="margin-top:0">Пресет</label><select id="lpset"></select>
   <label>Кадр</label><div class="seg" id="q_layout"><button type="button" data-v="facecam">С вебкой</button><button type="button" data-v="fill">Залипалка</button><button type="button" data-v="center">Без вебки</button><button type="button" data-v="blur">Весь кадр</button><button type="button" data-v="dialog">Диалог</button></div>
@@ -297,21 +320,22 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
   <div id="q_fill" hidden><label>Ролик-залипалка</label><div class="pr"><input class="q" data-k="filler_video" aria-label="Ролик-залипалка" placeholder="пусто — своя анимация"><button type="button" class="sec sm" data-pick="video">Выбрать…</button></div></div>
   <label>Формат</label><select class="q" data-k="video_format" aria-label="Формат"><option value="shorts">Shorts (вертикальные)</option><option value="video">Обычные видео 16:9</option><option value="compilation">Подборка 16:9 (одно длинное)</option></select>
   <div id="q_wide" hidden><div class="r2"><div data-f="video"><label>Видео за раз</label><input class="q" data-k="video_n" type="number" min="1" max="20"></div><div data-f="video"><label>Длина, мин</label><input class="q" data-k="video_min" type="number" min="1" max="9"></div></div><div data-f="compilation"><label>Длина подборки, мин</label><input class="q" data-k="comp_min" type="number" min="3" max="30"></div><div class="hint">Видео 16:9 берёт весь кадр: раскладка с вебкой здесь не применяется.</div></div>
+  <details class="grp"><summary>Компьютер и распознавание</summary>
   <label>Где считать</label><select class="q" data-k="device" aria-label="Где считать"><option value="auto">Оптимально (сам выберет)</option><option value="gpu">Видеокарта</option><option value="both">Видеокарта + процессор вместе</option><option value="cpu">Процессор</option></select>
-  <label>Распознавание речи</label><select class="q" data-k="speech" aria-label="Распознавание речи"><option value="best">Точное (умнее, медленнее)</option><option value="fast">Быстрое</option></select>
+  <label>Распознавание речи</label><select class="q" data-k="speech" aria-label="Распознавание речи"><option value="best">Точное (умнее, медленнее)</option><option value="fast">Быстрое</option></select></details>
   <h4>Клипы</h4>
   <div class="r2"><div><label>Клипов</label><input class="q" data-k="clips" type="number" min="1" max="50"></div><div><label>Длина, сек</label><div class="r2"><input class="q" data-k="len_min" type="number" min="3" max="170" aria-label="От"><input class="q" data-k="len_max" type="number" min="5" max="180" aria-label="До"></div></div></div>
   <label class="chk"><input class="q" data-k="skip_casino" type="checkbox"> Без казино</label>
   <label class="chk"><input class="q" data-k="no_repeat" type="checkbox"> Не повторять моменты</label>
   <label class="chk"><input class="q" data-k="ai_pick" type="checkbox"> ИИ выбирает моменты (Ollama)</label>
   <div id="aib" class="hint"></div>
-  <h4>Что искать</h4><div id="q_find"></div>
-  <h4>Оформление</h4>
+  <details class="grp"><summary>Что искать</summary><div id="q_find"></div></details>
+  <details class="grp" open><summary>Оформление</summary>
   <label class="chk"><input class="q" data-k="subtitles" type="checkbox"> Субтитры</label>
   <label class="chk"><input class="q" data-k="mask_profanity" type="checkbox"> Закрывать мат</label>
   <label class="chk"><input class="q" data-k="blur_on" type="checkbox"> Размыть рекламу на стриме</label>
   <label class="chk"><input id="q_ad" type="checkbox"> Реклама в середине клипа</label>
-  <label>Текст сверху</label><select id="q_top"><option value="none">Нет</option><option value="auto">Из фразы клипа</option><option value="own">Свой текст</option></select><input id="q_top_own" placeholder="Свой текст" style="display:none">
+  <label>Текст сверху</label><select id="q_top"><option value="none">Нет</option><option value="auto">Из фразы клипа</option><option value="own">Свой текст</option></select><input id="q_top_own" placeholder="Свой текст" style="display:none"></details>
   <button id="q_tr" class="sec full" style="margin-top:var(--s4)">Тест-рендер (6 секунд)</button>
   <button id="q_all" class="full" style="margin-top:var(--s2)">Все настройки</button>
  </aside>
@@ -1237,4 +1261,5 @@ addEventListener('resize',drawSig);
 window.onerror=(m)=>{window._jsErr=(window._jsErr||[]).concat(m)};
 drawClips();apRender({plan:[]},true);
 tick();
+$('zonesb').onclick=()=>{const z=$('zones');z.hidden=!z.hidden;$('zonesb').setAttribute('aria-pressed',!z.hidden)};
 </script></body></html>
