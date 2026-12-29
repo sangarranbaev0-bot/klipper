@@ -207,7 +207,7 @@ def test_manual_and_clips_tabs(ui):
     pg.click("#nav b[data-v=manual]")
     for s in ("#drop", "#source", "#lp", "#q_layout", "#q_all", "#go"):
         assert pg.is_visible(s), s
-    assert pg.locator("#q_find input[type=range]").count() == 7
+    assert pg.locator("#q_find .lv button").count() == 28
     assert not pg.is_visible("#prog") and not pg.is_visible("#wiz")
     pg.click("#q_layout [data-v=blur]")
     assert pg.input_value("#f_layout") == "blur" and "on" in pg.get_attribute("#q_layout [data-v=blur]", "class")
@@ -215,8 +215,10 @@ def test_manual_and_clips_tabs(ui):
     assert pg.input_value("#f_clips") == "4"
     pg.fill("#lp [data-k=len_max]", "50")
     assert pg.evaluate("+$('f_pre').value + +$('f_post').value") == 50
-    pg.evaluate("const e=document.querySelector('#q_find [data-k=find_shots]');e.value=3;e.dispatchEvent(new Event('input',{bubbles:true}))")
-    assert pg.input_value("#f_find_shots") == "3"
+    pg.click("#lp details.grp:has(#q_find) summary")
+    pg.click("#q_find .fq>div:first-child [data-v='9']")
+    assert pg.input_value("#f_find_shots") == "9"
+    assert pg.get_attribute("#q_find .fq>div:first-child [data-v='9']", "aria-pressed") == "true"
     pg.select_option("#q_top", "auto")
     assert pg.input_value("#f_hook_text") == "auto"
     pg.select_option("#q_top", "own"); pg.fill("#q_top_own", "Привет")

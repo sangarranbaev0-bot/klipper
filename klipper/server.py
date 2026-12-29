@@ -962,9 +962,13 @@ class H(BaseHTTPRequestHandler):
                         plan[idx]["when"] = when.isoformat()
                         plan[idx].pop("error", None)
                         plan[idx].pop("wait", None)
+                    elif op == "ok":
+                        plan[idx].pop("hold", None)
+                        now = plan[idx]["when"] <= time.strftime("%Y-%m-%dT%H:%M:%S")
                     elif op == "remove":
                         plan.pop(idx)
                     elif op == "now":
+                        plan[idx].pop("hold", None)
                         plan[idx].update(when=time.strftime("%Y-%m-%dT%H:%M:%S"), done=False, error=None)
                         now = True
                     elif op in ("up", "down") and not plan[idx]["done"]:  # меняем местами с соседом, который ещё ждёт

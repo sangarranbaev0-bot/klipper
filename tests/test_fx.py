@@ -28,3 +28,16 @@ def test_all_effects_render_and_speed_shortens(tmp_path):
     assert abs(core.duration(out) - 8) < 0.5
     core.cover(out, 2, "он выжил", str(tmp_path / "c.jpg"))
     assert os.path.getsize(tmp_path / "c.jpg") > 1000
+
+
+def test_ask_before_publishing_holds_the_clip(monkeypatch):
+    from klipper import publish, watcher
+    st = {"plan": []}
+    w = watcher.Watcher(lambda: {}, None, lambda *_: None)
+    w.enqueue({"profiles": [{"id": "p1", "sources": ["twitch.tv/x"], "yt_auto": True, "ask": True, "publish_times": []}]},
+              st, [{"file": "a.mp4", "title": "t"}], "twitch.tv/x")
+    assert st["plan"][0]["hold"]
+    monkeypatch.setattr(watcher, "load", lambda: st)
+    monkeypatch.setattr(publish, "publish_one", lambda *a: pytest.fail("вышел без разрешения"))
+    w.publish_due({})
+    assert not st["plan"][0]["done"]

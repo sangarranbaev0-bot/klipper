@@ -88,6 +88,7 @@ DEFAULTS = {
     "caption": "",
     "tg_token": "", "tg_chat": "", "tg_auto": False, "tg_as_file": False,
     "tt_key": "", "tt_secret": "", "tt_auto": False,
+    "watch_min": 1,          # как часто автопилот проверяет каналы, минут
     "yt_secrets": "", "yt_auto": False, "yt_privacy": "private", "yt_title": "", "yt_desc": "", "yt_tags": "",
     "fx_autozoom": False,   # плавные наезды кадра на пиках громкости
     "autozoom_pct": 8,      # сила наезда, % (1..20)

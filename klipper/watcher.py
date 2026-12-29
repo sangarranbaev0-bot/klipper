@@ -326,7 +326,11 @@ class Watcher(threading.Thread):
         with PLAN_LOCK:
             st = load()
         found = []
-        for ch, url, vid in poll(watch_list(cfg), st, log=self.log):
+        every = int(cfg.get("watch_min") or 1)
+        due = every <= 1 or time.time() - getattr(self, "polled", 0) >= every * 60 - 5
+        if due:
+            self.polled = time.time()
+        for ch, url, vid in poll(watch_list(cfg), st, log=self.log) if due else []:
             self.log(f"Автонарезка: новая запись {ch}")
             try:
                 clips = self.run_job(url, publish.with_ad(cfg, ch, presets=self.presets()))  # блокирует, пока режет; баннер связки уже в настройках
@@ -377,6 +381,8 @@ class Watcher(threading.Thread):
                             "caption": p.get("caption") or c.get("title") or "", "desc": post_text(c, p.get("yt_desc", ""))}
                     if p["id"]:
                         item["profile"] = p["id"]
+                    if p.get("ask"):  # ждёт «ОК» владельца, сам не выходит
+                        item["hold"] = True
                     st["plan"].append(item)
 
     def publish_due(self, cfg):
@@ -391,7 +397,7 @@ class Watcher(threading.Thread):
         """Публикует созданное по расписанию. Сеть работает без замка, результат записывается по id."""
         with PLAN_LOCK:
             now = dt.datetime.now().isoformat()
-            due = [dict(p) for p in load()["plan"] if not p["done"] and (p["when"] <= now or publish.ahead(cfg, p))]
+            due = [dict(p) for p in load()["plan"] if not p["done"] and not p.get("hold") and (p["when"] <= now or publish.ahead(cfg, p))]
         for p in due:
             with PLAN_LOCK:  # пока грузили предыдущий, этот могли убрать или перенести
                 st = load()
