@@ -360,10 +360,16 @@ def test_editor_rerender(ui, monkeypatch):
     pg.route("**/api/rerender", lambda r: (got.append(json.loads(r.request.post_data)),
                                            r.fulfill(json={"clip": {**CLIPS[1], "title": "Новый <i>заголовок</i>", "end": 125}})))
     pg.click("#clips .clip:has-text('Лучший') button[data-a=edit]")
-    pg.wait_for_selector("#ed_w input")
+    pg.wait_for_selector("#ed_w input", state="attached")
     assert pg.is_visible("#ed") and pg.locator("#ed_w input").count() == 2
     pg.fill("#ed_en", "125")
+    pg.click(".edrail [data-tab=subs]")
     pg.fill("#ed_w input[data-i='1']", "")
+    pg.dispatch_event("#ed_w input[data-i='1']", "change")
+    pg.click("#ed_undo")
+    assert pg.input_value("#ed_w input[data-i='1']") == "мир" and pg.input_value("#ed_en") == "125"
+    pg.click("#ed_redo")
+    assert pg.input_value("#ed_w input[data-i='1']") == ""
     pg.click("#ed_go")
     pg.wait_for_function("!document.getElementById('ed').open")
     assert got[0]["file"] == "/out/b.mp4" and got[0]["start"] == 100 and got[0]["end"] == 125
@@ -371,7 +377,7 @@ def test_editor_rerender(ui, monkeypatch):
     assert "Новый <i>заголовок</i>" in pg.inner_text("#clips .clip .ti") and pg.locator("#clips .clip").count() == 3
     pg.route("**/api/rerender", lambda r: r.fulfill(json={"error": "ffmpeg упал"}))
     pg.click("#clips .clip:first-child button[data-a=edit]")
-    pg.wait_for_selector("#ed_w input")
+    pg.wait_for_selector("#ed_w input", state="attached")
     pg.click("#ed_go")
     pg.wait_for_selector(".toast.err")
     assert pg.is_visible("#ed") and pg.is_enabled("#ed_go")
@@ -382,7 +388,7 @@ def test_editor_without_words_and_bad_range(ui, monkeypatch):
     mock_clips(pg, url, monkeypatch)
     pg.route("**/api/clipmeta*", lambda r: r.fulfill(json={"source": "/s.mp4", "start": 10, "end": 40, "words": [], "dur": 0}))
     pg.click("#clips .clip:first-child button[data-a=edit]")
-    pg.wait_for_selector("#ed_w .hint")
+    pg.wait_for_selector("#ed_w .hint", state="attached")
     pg.fill("#ed_en", "5")
     pg.click("#ed_go")
     pg.wait_for_selector(".toast.err")

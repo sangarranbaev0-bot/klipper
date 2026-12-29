@@ -115,3 +115,18 @@ def test_edit_keeps_one_clip(tmp_path):
     assert new["file"] == out and new["meta"] == str(meta) and new["title"] == "Моё название"
     assert abs(core.duration(out) - 4) < 0.5 and os.path.getmtime(out) == 1000000
     assert sorted(p.name for p in tmp_path.glob("a_0*")) == ["a_01.jpg", "a_01.klipper.json", "a_01.mp4"]
+
+
+def test_editor_positions_and_timing(tmp_path, monkeypatch):
+    src, ad = str(tmp_path / "s.mp4"), tmp_path / "ad.png"
+    Path(src).write_bytes(b"x")
+    ad.write_bytes(b"x")
+    meta = tmp_path / "a_01.klipper.json"
+    meta.write_text(json.dumps({"source": src, "start": 0, "end": 8, "words": [],
+                                "cfg": {"top_text": "Моё", "banners": [{"file": str(ad), "size": 50}]}}), "utf8")
+    cfg = core._edit_cfg(json.loads(meta.read_text("utf8")), str(tmp_path), {"ad_at": 3, "ad_dur": 2, "top_y": 0.4, "sub_y": 5}, {})
+    assert (cfg["ad_at"], cfg["ad_dur"], cfg["top_y"], cfg["sub_y"]) == (3, 2, 0.4, 0.95)
+    ass = core.make_ass([("слово", 0, 1)], {**cfg, "sub_y": 0.5})
+    assert ",768,1\n" in ass and ",8,60,60,960,1" in ass  # надпись на 0.4, субтитры на 0.5 высоты 1920
+    off = core._edit_cfg(json.loads(meta.read_text("utf8")), str(tmp_path), {"ad_off": True}, {"banners": [{"file": str(ad)}]})
+    assert off["banners"] == [] and off["ad_file"] == ""

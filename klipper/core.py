@@ -67,7 +67,8 @@ DEFAULTS = {
     "overlay_image": "", "overlay_pos": "bottom", "overlay_size": 60,  # картинка/логотип поверх (ширина, % кадра)
     "blur_on": True,        # размытие включено (области остаются в настройках, даже когда выключено)
     "particles": "",        # snow | sparks | "" — частицы поверх клипа
-    "ad_file": "", "ad_when": "middle", "ad_time": "", "ad_pause": "", "ad_scale": 100, "ad_xy": [],  # выбор перед нарезкой: start | middle | late и yes | no
+    "ad_file": "", "ad_when": "middle", "ad_time": "", "ad_pause": "", "ad_scale": 100, "ad_xy": [],
+    "ad_at": -1.0, "ad_dur": 0.0, "top_y": 0.0, "sub_y": 0.0,  # из редактора: секунда и длина рекламы, верх надписи и субтитров долей кадра  # выбор перед нарезкой: start | middle | late и yes | no
       # свой рекламный ролик: middle | end | секунда
     "part_text": "",        # подпись у частей, например «Часть {n} из {total}»
     "update_repo": "sangarranbaev0-bot/klipper",      # «владелец/репозиторий» на GitHub, где лежат релизы
@@ -825,6 +826,10 @@ def make_ass(words, cfg, label="", hook="", hi=None):
     if wide:  # горизонтальный кадр: буквы мельче, отступы свои
         n = max(10, int(n * .72))
         mv = max(0, 60 - dy) if pos == "top" else max(0, 540 - int(n * .6) + dy) if pos == "middle" else max(0, 70 + dy)
+    if cfg.get("top_y"):  # перетащили в редакторе
+        top_y = int(H * cfg["top_y"])
+    if cfg.get("sub_y"):
+        al, mv = 8, int(H * cfg["sub_y"])
     label = ass_text(label)
     hn = max(10, int(n * .9))
     head = (f"[Script Info]\nScriptType: v4.00+\nPlayResX: {W}\nPlayResY: {H}\n\n[V4+ Styles]\n" + st +
@@ -1174,7 +1179,7 @@ def _finalize(src, out, m, raw, words, x, cfg, rm, warn):
         "source": src, "cuts": [[st + a, st + b] for a, b in m.get("cuts") or []], "streamer": cfg.get("streamer", ""), "start": st, "end": m["end"], "peak": m.get("peak"), "score": m.get("score"), "layout": cfg["layout"],
         "words": [{"w": w[0], "s": round(st + w[1], 3), "e": round(st + w[2], 3)} for w in raw],
         "title": title, "description": desc, "tags": res["tags"], "scores": scores,
-        "cfg": {k: v for k, v in cfg.items() if k in DEFAULTS and k not in _NO_SAVE}})
+        "cfg": {k: v for k, v in cfg.items() if (k in DEFAULTS or k == "banners") and k not in _NO_SAVE}})
     os.chmod(res["meta"], 0o600)
     return res
 
@@ -1217,10 +1222,12 @@ def _put_ads(clip, cfg):
     scale = cfg.get("ad_scale") or 100
     xy = cfg.get("ad_xy") or []
     banners = [{**b, "scale": scale, "xy": xy} for b in banners]
-    at = None
-    if cfg.get("ad_time") in AD_TIMES:
+    at, exact, dur = None, float(cfg.get("ad_at", -1)), float(cfg.get("ad_dur") or 0)
+    if dur > 0:
+        banners = [{**b, "dur": dur} for b in banners]
+    if exact >= 0 or cfg.get("ad_time") in AD_TIMES:
         total = duration(clip)
-        at = {"start": min(3.0, total / 2), "middle": total / 2, "late": total * 0.8}[cfg["ad_time"]]
+        at = min(exact, total - 0.5) if exact >= 0 else {"start": min(3.0, total / 2), "middle": total / 2, "late": total * 0.8}[cfg["ad_time"]]
         # баннер «по кругу» идёт весь клип, время ему не нужно
         banners = [b if b.get("loop") else
                    {**b, "at": at if b.get("mode") == "stop" else _fit(at, b["file"], total), "until": 0} for b in banners]
@@ -2067,6 +2074,13 @@ def _edit_cfg(meta, folder, edits, cfg):
         if not os.path.isfile(adfile):
             raise ValueError("Файл рекламы не найден: " + adfile)
         cfg = pick_ad(cfg, cfg["ad_time"] or "middle", adfile, None, cfg["ad_scale"])
+    for k, lo, hi in (("ad_at", -1, 600), ("ad_dur", 0, 600), ("top_y", 0, .95), ("sub_y", 0, .95)):  # что подвинули в редакторе
+        try:
+            cfg[k] = max(lo, min(hi, float((edits or {}).get(k, saved.get(k, DEFAULTS[k])))))
+        except (TypeError, ValueError):
+            raise ValueError("Неверное значение из редактора: " + k)
+    if (edits or {}).get("ad_off"):
+        cfg = pick_ad(cfg, "none")
     if cfg["video_format"] != "shorts":
         cfg["layout"] = "wide"
     blur = (edits or {}).get("blur")  # области, замазанные в редакторе: весь список для этого клипа
@@ -2103,7 +2117,14 @@ def ad_stage(meta_path, at, edits, cfg, out_jpg):
         if os.path.exists(tmp):
             os.unlink(tmp)
     W, H = extras.frame(cfg)
-    res = {"w": W, "h": H, "ad": "", "xy": cfg["ad_xy"], "scale": cfg["ad_scale"], "size": 0, "pos": "center", "full": False}
+    n = int(cfg["sub_size"])
+    n = max(10, int(n * .72)) if W > H else n
+    dy, pos = int(cfg.get("sub_dy") or 0), cfg.get("sub_pos")
+    mv = _ST[cfg["sub_style"] if cfg.get("sub_style") in SUB_STYLES else "classic"][8]
+    default = 200 - dy if pos == "top" else H / 2 - n / 2 - dy if pos == "middle" else H - n - (70 if W > H else mv) - dy
+    res = {"title_y": cfg["top_y"] or (50 if W > H else 160) / H, "sub_y": cfg["sub_y"] or max(0.0, min(.95, default / H)),
+           "title_h": n * .8 / H, "sub_h": n / H, "title": bool(cfg["top_text"].strip()), "subs": bool(cfg["subtitles"]),
+           "w": W, "h": H, "ad": "", "xy": cfg["ad_xy"], "scale": cfg["ad_scale"], "size": 0, "pos": "center", "full": False}
     banner = (extras.clean_banners(cfg.get("banners")) or [None])[0]
     if cfg["ad_file"] and os.path.isfile(cfg["ad_file"]):  # свой ролик: по центру, без прозрачности на весь кадр
         file = cfg["ad_file"]

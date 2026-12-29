@@ -191,7 +191,19 @@ def clip_meta(f):
         dur = core.duration(src) if src and os.path.isfile(src) else 0
     except Exception:
         dur = 0
-    return {"source": src, "start": d.get("start", c.get("start")), "end": d.get("end", c.get("end")),
+    saved = d.get("cfg", {})
+    ad = saved.get("ad_file") or next((b.get("file") for b in saved.get("banners") or [] if b.get("file")), "")
+    image = str(ad).lower().endswith(core.extras.IMG_EXT)
+    total = max(1.0, float(d.get("end") or 0) - float(d.get("start") or 0))
+    try:
+        length = 0 if not ad else float(saved.get("ad_dur") or 5) if image else core.duration(ad)
+    except Exception:
+        length = 5
+    at = float(saved.get("ad_at", -1))
+    at = at if at >= 0 else {"start": min(3.0, total / 2), "late": total * .8}.get(saved.get("ad_time"), total / 2)
+    look = {k: saved.get(k, core.DEFAULTS[k]) for k in ("top_text", "music_file", "music_vol", "top_y", "sub_y")}
+    return {"look": look, "ad": {"file": str(ad), "image": image, "at": at, "len": length},
+            "source": src, "start": d.get("start", c.get("start")), "end": d.get("end", c.get("end")),
             "words": d.get("words", []), "dur": dur, "cuts": d.get("cuts", []), "pad": core.PART_PAD,
             "ad_scale": d.get("cfg", {}).get("ad_scale", 100),
             "has_ad": bool(d.get("cfg", {}).get("ad_file") or d.get("cfg", {}).get("banners")),
@@ -229,12 +241,19 @@ def exclusive(fn):
         job.update(running=False, aux=False)
 
 
+def clip_cfg(mp, look):
+    """Настройки для правки: общие, поверх них то, что сохранено в клипе, и только потом изменения из редактора."""
+    mine = safe.clean_settings(look if isinstance(look, dict) else {}, core.DEFAULTS)
+    saved = json.loads(mp.read_text("utf8")).get("cfg", {})
+    return {**merge_settings({}), **saved, **mine}
+
+
 def rerender_clip(body):
     if watcher.PUB_LOCK.locked():
         raise ValueError("Идёт загрузка ролика: дождись конца и повтори")
     c = find_clip(body["file"])
     mp = meta_path(c)
-    cfg = merge_settings(body.get("settings", {}))
+    cfg = clip_cfg(mp, body.get("settings"))
     edits = body.get("edits") or {}
     if not isinstance(edits, dict):
         raise ValueError("Неверные правки")
@@ -901,7 +920,7 @@ class H(BaseHTTPRequestHandler):
             mp = meta_path(find_clip(body["file"]))
             jpg = str(Path.home() / ".klipper_stage.jpg")
             with PREVIEW_LOCK:
-                r = core.ad_stage(str(mp), float(body["at"]), body.get("edits") or {}, merge_settings(body.get("settings", {})), jpg)
+                r = core.ad_stage(str(mp), float(body["at"]), body.get("edits") or {}, clip_cfg(mp, body.get("settings")), jpg)
                 url = lambda f, kind: f"data:image/{kind};base64," + base64.b64encode(Path(f).read_bytes()).decode()
                 r["bg"] = url(jpg, "jpeg")
                 if r["ad"]:
