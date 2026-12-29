@@ -100,13 +100,13 @@ def refresh_names(cfg):
                 title = publish.yt_refresh_channel(p["id"])
                 if title and YT.get("profile") == p["id"]:
                     YT["channel"] = title
-        except Exception as e:
-            log_line("Название канала YouTube не обновилось: " + safe.redact(e))
+        except Exception:
+            pass  # нет связи с Google: не пугаем в журнале нарезки, повторим через 10 минут
         try:
             if tiktok.ok(p["id"]) and cfg.get("tt_key") and cfg.get("tt_secret"):
                 tiktok.refresh_name(cfg["tt_key"].strip(), cfg["tt_secret"].strip(), p["id"])
-        except Exception as e:
-            log_line("Имя аккаунта TikTok не обновилось: " + safe.redact(e))
+        except Exception:
+            pass
 
 
 def public_settings():
@@ -991,14 +991,25 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/api/library":
             root = OUT_DIR().resolve()
             made = {str(Path(c["file"]).resolve()): c for c in watcher.load().get("made", []) if c.get("file")}
-            files = [p for p in root.rglob("*.mp4") if p.is_file() and not any(x.startswith("_") for x in p.relative_to(root).parts)]
+            # только готовые клипы: у временных файлов и звука стрима в имени есть точка, у недоделанных нет ни json, ни обложки
+            files = [p for p in root.rglob("*.mp4") if p.is_file() and not any(x.startswith("_") for x in p.relative_to(root).parts)
+                     and "." not in p.stem
+                     and (str(p) in made or p.with_suffix(".klipper.json").is_file() or p.with_suffix(".jpg").is_file())]
             files.sort(key=lambda p: -p.stat().st_mtime)
             out = []
             for p in files[:200]:
                 c, jpg = made.get(str(p), {}), p.with_suffix(".jpg")
-                out.append({"file": str(p), "rel": p.relative_to(root).as_posix(), "title": c.get("title") or p.stem,
+                parts = p.relative_to(root).parts
+                who = parts[0] if len(parts) > 1 else ""  # папка стримера
+                if not who:
+                    try:
+                        who = json.loads(p.with_suffix(".klipper.json").read_text("utf8")).get("streamer") or ""
+                    except (OSError, ValueError):
+                        pass
+                out.append({"who": who or "Без стримера", "file": str(p), "rel": p.relative_to(root).as_posix(), "title": c.get("title") or p.stem,
                             "scores": c.get("scores") or {}, "rating": c.get("rating"),
                             "thumb": jpg.relative_to(root).as_posix() if jpg.is_file() else ""})
+            out.sort(key=lambda c: (c["who"] == "Без стримера", c["who"].lower()))  # внутри стримера новые первыми
             return self.send_json({"clips": out})
         if self.path == "/api/linkclips":
             with watcher.PLAN_LOCK:

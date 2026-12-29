@@ -621,3 +621,16 @@ def test_channel_email_saved_and_removed(tmp_path, monkeypatch):
     assert publish.yt_email("p1") == "a@b.kz"
     publish.yt_disconnect("p1")
     assert publish.yt_email("p1") == ""
+
+
+def test_find_cam(monkeypatch):
+    from klipper import core, dialog
+    default = core.DEFAULTS["facecam"]
+    monkeypatch.setattr(dialog, "faces", lambda *a: [])
+    assert core.find_cam("x", 0, 5, default) is None
+    assert core.find_cam("x", 0, 5, [0.7, 0.7, 0.3, 0.3]) == [0.7, 0.7, 0.3, 0.3]
+    monkeypatch.setattr(dialog, "faces", lambda *a: [(800, 400, 80, 80)])  # лицо справа внизу
+    x, y, w, h = core.find_cam("x", 0, 5, default)
+    assert x + w <= 1 and y + h <= 1 and x <= 840 / 960 <= x + w and y <= 440 / 540 <= y + h
+    monkeypatch.setattr(dialog, "faces", lambda *a: [(60, 40, 60, 60)])  # лицо в настроенном окне
+    assert core.find_cam("x", 0, 5, default) == default

@@ -822,7 +822,7 @@ const scoresHtml=c=>{const L=Object.entries(SC).filter(([k])=>c.scores&&c.scores
 let libKey='';
 async function loadLib(){let L;try{L=(await post('/api/library',{})).clips||[]}catch(e){return}
  const now=new Set(CL.map(c=>c.file));L=L.filter(c=>!now.has(c.file));const k=JSON.stringify(L);if(k==libKey)return;libKey=k;$('libh').hidden=!L.length;
- $('lib').innerHTML=L.map(c=>`<div class="clip"><div class="th"><video src="${esc(relUrl(c.rel))}"${c.thumb?` poster="${esc(relUrl(c.thumb))}"`:''} controls playsinline preload="${c.thumb?'none':'metadata'}"></video></div><div class="ti">${esc(c.title)}</div>${scoresHtml(c)}</div>`).join('')}
+ $('lib').innerHTML=L.map((c,i)=>`${!i||c.who!=L[i-1].who?`<h4 style="grid-column:1/-1;margin:0">${esc(c.who)} · ${L.filter(x=>x.who==c.who).length}</h4>`:''}<div class="clip"><div class="th"><video src="${esc(relUrl(c.rel))}"${c.thumb?` poster="${esc(relUrl(c.thumb))}"`:''} controls playsinline preload="${c.thumb?'none':'metadata'}"></video></div><div class="ti">${esc(c.title)}</div>${scoresHtml(c)}</div>`).join('')}
 $('nav').addEventListener('click',e=>{if(e.target.closest('[data-v=clips]'))loadLib()});
 function drawClips(){moments();loadLib();$('ctb').classList.toggle('on',CL.length>0);$('sigw').classList.toggle('on',$('sigw').classList.contains('on')&&CL.length>0);
  $('clips').innerHTML=CL.length?sorted().map(card).join(''):`<div class="empty">${RUN?'Клипы появятся здесь, когда нарезка закончится':'Пока нет клипов. Открой «Нарезка», вставь ссылку на видео и нажми «Сделать клипы». Клипы автопилота выходят на YouTube по расписанию.'}</div>`}
@@ -966,7 +966,7 @@ async function tick(){try{const s=await (await api('/api/state')).json();window.
  modelUi(s.model);qSync();stageUi(s);RUN=s.running;apRender(s);linkProg(s);
  $('go').disabled=s.running;$('stop').style.display=s.running?'block':'none';
  $('prog').style.display=(s.running||s.error)?'':'none';
- $('pb').style.width=(s.progress*100)+'%';$('log').textContent=s.log.join('\n');$('log').scrollTop=1e9;
+ $('pb').style.width=(s.progress*100)+'%';{const g=$('log'),t=s.log.join('\n');if(g.textContent!==t){const end=g.scrollHeight-g.scrollTop-g.clientHeight<24,y=g.scrollTop;g.textContent=t;g.scrollTop=end?1e9:y}}// вниз только если уже внизу
  $('status').textContent=s.running?stageText(s):s.error?'Ошибка':s.clips.length?'Готово: '+clipsW(s.clips.length):'Готов к работе';
  window._s=s;timeline(s);$('err').textContent=s.error||'';
  if(s.error&&s.error!==lastErr)fail(s.error);lastErr=s.error||'';

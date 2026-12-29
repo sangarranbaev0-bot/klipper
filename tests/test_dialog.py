@@ -200,7 +200,7 @@ def test_library_lists_saved_clips_only(tmp_path, monkeypatch):
     import json, urllib.request
     from klipper import server
     (tmp_path / "nick" / "_отрезки").mkdir(parents=True)
-    for p in ("nick/a.mp4", "nick/a.jpg", "nick/_отрезки/part.mp4"):
+    for p in ("nick/a.mp4", "nick/a.jpg", "nick/_отрезки/part.mp4", "v1.audio.mp4", "nick/b.mp4.bn.mp4", "nick/c.mp4"):
         (tmp_path / p).write_bytes(b"x")
     monkeypatch.setattr(server, "OUT_DIR", lambda: tmp_path)
     srv, url = server.serve()
@@ -211,6 +211,7 @@ def test_library_lists_saved_clips_only(tmp_path, monkeypatch):
     finally:
         srv.shutdown()
     assert [(c["rel"], c["thumb"]) for c in json.loads(got)["clips"]] == [("nick/a.mp4", "nick/a.jpg")]
+    assert json.loads(got)["clips"][0]["who"] == "nick"
 
 
 def test_source_is_what_moves_with_the_sound(tmp_path, monkeypatch):

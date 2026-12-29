@@ -547,6 +547,20 @@ def layout_graph(cfg, face=None, speaker=None):
     return "[0:v]crop='min(iw,ih*9/16)':'min(ih,iw*16/9)',scale=1080:1920,setsar=1"
 
 
+def find_cam(src, a, dur, cam):
+    """Где вебка в этом клипе: [x, y, w, h] долями кадра. None: лица нет и окно вебки никто не настраивал."""
+    from . import dialog
+    boxes = [(x / dialog.W, y / dialog.H, w / dialog.W, h / dialog.H) for x, y, w, h in dialog.faces(src, a, dur)]
+    x, y, w, h = cam
+    if any(x <= bx + bw / 2 <= x + w and y <= by + bh / 2 <= y + h for bx, by, bw, bh in boxes):
+        return cam  # лицо в настроенном окне
+    if not boxes:
+        return None if list(cam) == DEFAULTS["facecam"] else cam
+    bx, by, bw, bh = max(boxes, key=lambda b: b[2] * b[3])
+    side = min(1.0, bh * 2.4)  # доля высоты и ширины: на кадре 16:9 это окно вебки 16:9
+    return [min(max(bx + bw / 2 - side / 2, 0.0), 1 - side), min(max(by + bh / 2 - side * .45, 0.0), 1 - side), side, side]
+
+
 def face_center(src, a, b):
     """Где лицо в кадре (доли 0–1): медиана по 6 кадрам клипа. Окно не следит за лицом, а стоит на месте."""
     import cv2
@@ -986,6 +1000,15 @@ def _cut_clip(src, m, out, cfg, words, work):
             warn.append("диалог: в кадре нашёлся только один источник, камера не переключается")
         graph = layout_graph(cfg, speaker=lambda h: dialog.graph(boxes, cuts, keep, h))
     else:
+        if layout_parts(cfg["layout"])[0]:
+            cam = find_cam(src, m["start"], dur, cfg["facecam"])
+            if cam:
+                cfg = {**cfg, "facecam": cam}
+            else:  # без лица в верхнее окно попал бы кусок экрана
+                t = set(cfg["layout"].split("+"))
+                t = (t | ({"fill"} if "filler" in t else set())) - {"facecam", "filler"}
+                cfg = {**cfg, "layout": "+".join(sorted(t)) or "center"}
+                warn.append("вебка не найдена: клип сделан без окна вебки")
         graph = layout_graph(cfg, face)
     pre, cur = blur_prefix(cfg)
     if pre:
