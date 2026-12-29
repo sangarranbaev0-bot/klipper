@@ -296,36 +296,38 @@ def mock_clips(pg, url, monkeypatch, clips=CLIPS):
     monkeypatch.setitem(server.job, "clips", [dict(c) for c in clips])
     open_page(pg, url)
     pg.click("#nav b[data-v=clips]")
-    pg.wait_for_selector(".clip")
+    pg.wait_for_selector("#clips .clip")
+    assert pg.input_value("#sort") == "time"  # по умолчанию по порядку стрима
+    pg.select_option("#sort", "rating")
 
 
 def test_clip_cards_sort_discard(ui, monkeypatch):
     pg, url, errs = ui
     mock_clips(pg, url, monkeypatch)
-    titles = lambda: pg.evaluate("[...document.querySelectorAll('.clip .ti')].map(x=>x.textContent)")
+    titles = lambda: pg.evaluate("[...document.querySelectorAll('#clips .clip .ti')].map(x=>x.textContent)")
     assert titles() == ["Лучший", "Средний <b>момент</b>", "c.mp4"]  # по оценке; HTML заголовка не исполняется
-    assert pg.locator(".clip b").count() == 0
-    assert pg.get_attribute(".clip video", "poster").endswith("/clip/b.jpg")
+    assert pg.locator("#clips .clip b").count() == 0
+    assert pg.get_attribute("#clips .clip video", "poster").endswith("/clip/b.jpg")
     pg.select_option("#sort", "time")
     assert titles() == ["c.mp4", "Средний <b>момент</b>", "Лучший"]
     pg.click("#best")
-    assert pg.locator(".clip .kp:checked").count() == 3
+    assert pg.locator("#clips .clip .kp:checked").count() == 3
     pg.fill("#bestn", "1"); pg.click("#best")
-    assert pg.locator(".clip .kp:checked").count() == 1
+    assert pg.locator("#clips .clip .kp:checked").count() == 1
     seen = []
     def disc(r):
         seen.append((r.request.post_data, r.request.headers.get("x-klipper-token")))
         r.fulfill(json={"ok": True})
     pg.route("**/api/clip/discard", disc)
-    pg.click(".clip:has-text('Лучший') .mn summary")
-    pg.click(".clip:has-text('Лучший') button[data-a=discard]")
-    pg.wait_for_function("document.querySelectorAll('.clip').length==2")
+    pg.click("#clips .clip:has-text('Лучший') .mn summary")
+    pg.click("#clips .clip:has-text('Лучший') button[data-a=discard]")
+    pg.wait_for_function("document.querySelectorAll('#clips .clip').length==2")
     assert json.loads(seen[0][0]) == {"file": "/out/b.mp4"} and seen[0][1]
     pg.route("**/api/clip/discard", lambda r: r.fulfill(json={"error": "нет файла"}))
-    pg.click(".clip:first-child .mn summary")
-    pg.click(".clip:first-child button[data-a=discard]")
+    pg.click("#clips .clip:first-child .mn summary")
+    pg.click("#clips .clip:first-child button[data-a=discard]")
     pg.wait_for_selector(".toast.err")
-    assert pg.locator(".clip").count() == 2
+    assert pg.locator("#clips .clip").count() == 2
 
 
 def test_send_single_and_bulk(ui, monkeypatch):
@@ -334,7 +336,7 @@ def test_send_single_and_bulk(ui, monkeypatch):
     mock_clips(pg, url, monkeypatch)
     sent = []
     pg.route("**/api/plan/add", lambda r: (sent.append(json.loads(r.request.post_data)), r.fulfill(json={"ok": True, "added": 1})))
-    pg.click(".clip:has-text('Лучший') button[data-a=youtube]")
+    pg.click("#clips .clip:has-text('Лучший') button[data-a=youtube]")
     assert "#shorts" in pg.input_value("#pl_desc")
     pg.fill("#pl_when", "2030-01-02T12:30"); pg.select_option("#pl_pv", "public"); pg.click("#mini_ok")
     pg.wait_for_timeout(300)
@@ -342,7 +344,7 @@ def test_send_single_and_bulk(ui, monkeypatch):
     assert (it["file"], it["when"], it["privacy"]) == ("/out/b.mp4", "2030-01-02T12:30", "public")
     assert sent[0]["target"] == "youtube" and sent[0]["profile"] == "p1"
     pg.select_option("#dest", "telegram")
-    assert pg.locator(".clip button[data-a=telegram]").count() == 3
+    assert pg.locator("#clips .clip button[data-a=telegram]").count() == 3
     pg.fill("#bestn", "2"); pg.click("#best"); pg.click("#sendsel")
     pg.fill("#pl_when", "2030-01-02T12:00"); pg.fill("#pl_step", "2"); pg.click("#mini_ok")
     pg.wait_for_timeout(300)
@@ -357,7 +359,7 @@ def test_editor_rerender(ui, monkeypatch):
     got = []
     pg.route("**/api/rerender", lambda r: (got.append(json.loads(r.request.post_data)),
                                            r.fulfill(json={"clip": {**CLIPS[1], "title": "Новый <i>заголовок</i>", "end": 125}})))
-    pg.click(".clip:has-text('Лучший') button[data-a=edit]")
+    pg.click("#clips .clip:has-text('Лучший') button[data-a=edit]")
     pg.wait_for_selector("#ed_w input")
     assert pg.is_visible("#ed") and pg.locator("#ed_w input").count() == 2
     pg.fill("#ed_en", "125")
@@ -366,9 +368,9 @@ def test_editor_rerender(ui, monkeypatch):
     pg.wait_for_function("!document.getElementById('ed').open")
     assert got[0]["file"] == "/out/b.mp4" and got[0]["start"] == 100 and got[0]["end"] == 125
     assert got[0]["edits"] == {"words": {"1": ""}}
-    assert "Новый <i>заголовок</i>" in pg.inner_text(".clip .ti") and pg.locator(".clip").count() == 3
+    assert "Новый <i>заголовок</i>" in pg.inner_text("#clips .clip .ti") and pg.locator("#clips .clip").count() == 3
     pg.route("**/api/rerender", lambda r: r.fulfill(json={"error": "ffmpeg упал"}))
-    pg.click(".clip:first-child button[data-a=edit]")
+    pg.click("#clips .clip:first-child button[data-a=edit]")
     pg.wait_for_selector("#ed_w input")
     pg.click("#ed_go")
     pg.wait_for_selector(".toast.err")
@@ -379,7 +381,7 @@ def test_editor_without_words_and_bad_range(ui, monkeypatch):
     pg, url, errs = ui
     mock_clips(pg, url, monkeypatch)
     pg.route("**/api/clipmeta*", lambda r: r.fulfill(json={"source": "/s.mp4", "start": 10, "end": 40, "words": [], "dur": 0}))
-    pg.click(".clip:first-child button[data-a=edit]")
+    pg.click("#clips .clip:first-child button[data-a=edit]")
     pg.wait_for_selector("#ed_w .hint")
     pg.fill("#ed_en", "5")
     pg.click("#ed_go")
@@ -396,7 +398,7 @@ def test_signals_and_search(ui, monkeypatch):
     pg.wait_for_selector("#sigw.on")
     box = pg.locator("#sigcv").bounding_box()
     pg.mouse.click(box["x"] + box["width"] * 115 / 200, box["y"] + 50)
-    assert "hl" in pg.get_attribute(".clip:has-text('Лучший')", "class")
+    assert "hl" in pg.get_attribute("#clips .clip:has-text('Лучший')", "class")
     pg.route("**/api/signals", lambda r: r.fulfill(json={"dur": 0, "step": 1, "t": [], "audio": [], "chat": [], "score": [], "moments": []}))
     pg.click("#sig")
     pg.wait_for_timeout(300)

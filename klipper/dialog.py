@@ -24,17 +24,25 @@ def faces(src, a, dur):
     """Люди в кадре: [(x, y, w, h)] в точках 960×540, слева направо. Случайные срабатывания отсеяны."""
     import cv2
     det = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+    side = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_profileface.xml")
     groups, n = [], 0
     for img in _frames(src, a, dur, 2):
         n += 1
-        for x, y, w, h in det.detectMultiScale(img, 1.1, 6, minSize=(28, 28)):
+        found = list(det.detectMultiScale(img, 1.1, 6, minSize=(28, 28)))
+        found += list(side.detectMultiScale(img, 1.1, 6, minSize=(28, 28)))
+        found += [(W - x - w, y, w, h) for x, y, w, h in side.detectMultiScale(img[:, ::-1], 1.1, 6, minSize=(28, 28))]
+        hit = set()
+        for x, y, w, h in found:
             for g in groups:
                 gx, gy, gw, gh = g[-1]
                 if abs(x + w / 2 - gx - gw / 2) < gw * .8 and abs(y + h / 2 - gy - gh / 2) < gh * .8:
-                    g.append((x, y, w, h))
+                    if id(g) not in hit:  # одно лицо, найденное двумя детекторами, считаем один раз
+                        g.append((x, y, w, h))
+                        hit.add(id(g))
                     break
             else:
                 groups.append([(x, y, w, h)])
+                hit.add(id(groups[-1]))
     keep = sorted((g for g in groups if len(g) >= max(2, n * .2)), key=len, reverse=True)[:4]
     return sorted(tuple(int(v) for v in np.median(np.array(g), axis=0)) for g in keep)
 
@@ -57,34 +65,73 @@ def mouth_motion(src, a, dur, boxes):
     return np.array(rows[:n * STEP]).reshape(n, STEP, len(boxes)).mean(axis=1) if n else np.zeros((0, len(boxes)))
 
 
-def shots(scores, loud):
-    """[(начало в секундах, номер человека)]. В тишине и при сомнении камера остаётся на месте."""
-    if not len(scores):
-        return [(0.0, 0)]
-    voiced = scores[loud] if loud.any() else scores
-    cur = int(voiced[:HOLD * 2].mean(axis=0).argmax())
-    out, last = [(0.0, cur)], 0
-    for i in range(len(scores)):
-        near = scores[i:i + 2].mean(axis=0)  # чуть смотрим вперёд: переключение без опоздания
-        best = int(near.argmax())
-        if loud[i] and best != cur and i - last >= HOLD and near[best] > near[cur] * 1.4 + .5:
-            cur, last = best, i
-            out.append((i * STEP / FPS, cur))
+def motion_curve(src, a, dur):
+    """Сколько меняется картинка, по кадрам (FPS в секунду). Для вырезки пауз."""
+    prev, out = None, []
+    for img in _frames(src, a, dur, FPS):
+        img = img[::4, ::4].astype(np.int16)
+        out.append(0.0 if prev is None else float(np.abs(img - prev).mean()))
+        prev = img
+    return np.array(out)
+
+
+def motion_spots(src, a, dur):
+    """Где в кадре что-то происходит, по полсекунды: (x, y, w, h) или None. Годится для людей в масках, предметов и действий."""
+    import cv2
+    prev, acc, k, out = None, np.zeros((54, 96), np.float32), 0, []
+    for img in _frames(src, a, dur, FPS):
+        small = cv2.resize(img, (96, 54), interpolation=cv2.INTER_AREA).astype(np.float32)
+        if prev is not None:
+            acc += np.abs(small - prev)
+        prev, k = small, k + 1
+        if k % STEP == 0:
+            m = cv2.blur(np.maximum(acc / STEP - np.median(acc) / STEP, 0), (11, 11))  # общий сдвиг камеры не в счёт
+            _, peak, _, (x, y) = cv2.minMaxLoc(m)
+            out.append((x * 10 - 60, y * 10 - 60, 120, 120) if peak > max(3.0, 3 * float(m.mean())) else None)
+            acc[:] = 0
     return out
 
 
+def shots(targets):
+    """targets: куда смотреть каждые полсекунды (рамка или None). Возвращает (рамки, [(начало в секундах, номер)]).
+    Переключаемся, только когда новое место держится две проверки подряд; в остальное время камера стоит."""
+    def far(p, q):
+        return abs(p[0] + p[2] / 2 - q[0] - q[2] / 2) > W * .15 or abs(p[1] + p[3] / 2 - q[1] - q[3] / 2) > H * .2
+
+    first = next((t for t in targets if t), None)
+    if not first:
+        return [], []
+    boxes, cuts, cur, last = [first], [(0.0, 0)], first, 0
+    for i, t in enumerate(targets):
+        nxt = targets[i + 1] if i + 1 < len(targets) else t
+        if t and nxt and i - last >= HOLD and far(t, cur) and not far(t, nxt):
+            j = next((j for j, box in enumerate(boxes) if not far(t, box)), None)
+            if j is None:
+                j = len(boxes)
+                boxes.append(t)
+            cur, last = boxes[j], i
+            cuts.append((i * STEP / FPS, j))
+    return boxes, cuts
+
+
 def plan(src, a, b):
-    """Лица и порядок кадров клипа. Никого не нашли: ([], [])."""
+    """Куда и когда смотрит кадр: сначала говорящее лицо, иначе место, где что-то происходит."""
     dur = b - a
-    boxes = faces(src, a, dur)
-    if len(boxes) < 2:
-        return boxes, [(0.0, 0)] if boxes else []
-    scores = mouth_motion(src, a, dur, boxes)
+    people = faces(src, a, dur)
+    spots = motion_spots(src, a, dur)
+    scores = mouth_motion(src, a, dur, people) if people else np.zeros((len(spots), 0))
+    n = min(len(scores), len(spots))
     x = core.extras.decode(src, a, dur)
-    n = len(scores)
     rms = np.array([np.sqrt(np.mean(c * c)) if c.size else 0.0 for c in np.array_split(x, n)]) if n and x.size else np.ones(n)
-    loud = rms > max(float(rms.mean()) * .5, 1e-3)
-    return boxes, shots(scores, loud)
+    loud = rms > max(float(rms.mean()) * .5, 1e-3) if n else []
+    targets = []
+    for i in range(n):
+        talk = int(scores[i].argmax()) if people else 0
+        targets.append(people[talk] if people and loud[i] and scores[i][talk] > .5 else spots[i])
+    boxes, cuts = shots(targets)
+    if not boxes and people:
+        return people[:1], [(0.0, 0)]
+    return boxes, cuts
 
 
 def graph(boxes, cuts, keep=None, h=1920):

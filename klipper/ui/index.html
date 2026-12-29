@@ -97,7 +97,7 @@ kbd{font:11px var(--mono);background:var(--bg);border:1px solid var(--line);bord
 #ctb{display:none;gap:var(--s2);align-items:center;flex-wrap:wrap;margin-top:var(--s2)}#ctb.on{display:flex}
 #ctb select,#ctb input{width:auto}#ctb input[type=number]{width:70px}#ctb button{margin-top:0}
 #v_pub{max-width:1200px}.pbar{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap}.pbar select{width:auto}.pbar button{margin:0}.when{color:var(--mut);font-size:12px;padding:0 var(--s3) var(--s2)}.when.set{color:var(--ok)}.when.bad{color:var(--err)}
-#clips,#ready{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:var(--s4);margin-top:var(--s4)}
+#clips,#ready,#lib{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:var(--s4);margin-top:var(--s4)}
 .clip{background:var(--panel);border:1px solid var(--line);border-radius:var(--r2);overflow:hidden;display:flex;flex-direction:column}
 .clip.hl{border-color:var(--ac);box-shadow:0 0 0 2px #6D7CFF55}
 .th{position:relative;background:#000}.th video,.th img{width:100%;aspect-ratio:9/16;object-fit:contain;display:block}
@@ -308,12 +308,13 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 </section>
 <section class="view" id="v_clips">
  <div class="vh"><h1>Клипы</h1><button id="open" class="link">Открыть папку с клипами</button></div>
- <div id="ctb"><select id="sort" aria-label="Сортировка"><option value="rating">По оценке</option><option value="time">По времени</option></select>
+ <div id="ctb"><select id="sort" aria-label="Сортировка"><option value="time">По времени</option><option value="rating">По оценке</option></select>
   <select id="dest" aria-label="Куда отправлять"><option value="youtube">На YouTube</option><option value="telegram">В Telegram</option><option value="tiktok">В TikTok (черновик)</option></select>
   <button class="sec sm" id="best">Выбрать лучшие</button><input id="bestn" type="number" min="1" value="3" aria-label="Сколько лучших">
   <button class="sm" id="sendsel">Запланировать отмеченные</button><button class="sec sm adredo">Вставить рекламу</button><button class="link" id="sig">Почему этот момент</button></div>
  <div class="sigw" id="sigw"><canvas id="sigcv"></canvas><div class="hint">Синий — звук, зелёный — чат, белый — итоговая оценка; фон — найденные моменты (клик по моменту подсветит клип).</div></div>
  <div id="clips"></div>
+ <h3 id="libh" hidden style="margin-top:var(--s4)">Все сохранённые клипы</h3><div id="lib"></div>
  <details class="more"><summary>История запусков</summary><div id="hist" class="plan"></div><button class="sec sm" id="hclr" style="margin-top:6px">Очистить историю</button></details>
 </section>
 <section class="view" id="v_pub">
@@ -810,10 +811,18 @@ function card(c){const n=bn(c.file),cl=c.rating>=8?'':c.rating>=5?'w':'l',rt=Mat
  return `<div class="clip" data-f="${f}"><div class="th"><video src="${esc(clipUrl(c.file,c.file))}"${poster} muted loop playsinline preload="${poster?'none':'metadata'}"></video><span class="badge ${cl}">${rt}/10${c.label?' · '+esc(c.label):''}</span></div>
  <div class="ti" title="${esc(c.description||'')}">${esc(c.title||n)}</div><div class="meter"><i style="width:${rt*10}%"></i></div>
  <div class="m">${fmt(c.start)}–${fmt(c.end)} · ${fmt(Math.max(0,c.end-c.start))}${c.tags&&c.tags.length?' · '+c.tags.slice(0,3).map(t=>'#'+esc(String(t).replace(/^#+/,''))).join(' '):''}</div>
+ ${scoresHtml(c)}
  <label class="chk keep"><input type="checkbox" class="kp"${KEEP.has(c.file)?' checked':''}> Оставить</label>
  <div class="b"><button class="sm pri" data-a="${d}">${DEST[d]}</button><button class="sm sec" data-a="edit">Править</button>
  <details class="mn"><summary aria-label="Ещё">⋯</summary><div class="pop"><button data-a="folder">Открыть папку</button><button class="danger" data-a="discard">Отбраковать</button></div></details></div></div>`}
-function drawClips(){moments();$('ctb').classList.toggle('on',CL.length>0);$('sigw').classList.toggle('on',$('sigw').classList.contains('on')&&CL.length>0);
+const SC={interest:'Интерес',completeness:'Цельность',dynamics:'Динамика',quality:'Качество'};
+const scoresHtml=c=>{const L=Object.entries(SC).filter(([k])=>c.scores&&c.scores[k]);return L.length?`<div class="m">${L.map(([k,n])=>n+' '+(+c.scores[k])+'/10').join(' · ')}</div>`:''};
+let libKey='';
+async function loadLib(){let L;try{L=(await post('/api/library',{})).clips||[]}catch(e){return}
+ const now=new Set(CL.map(c=>c.file));L=L.filter(c=>!now.has(c.file));const k=JSON.stringify(L);if(k==libKey)return;libKey=k;$('libh').hidden=!L.length;
+ $('lib').innerHTML=L.map(c=>`<div class="clip"><div class="th"><video src="${esc(relUrl(c.rel))}"${c.thumb?` poster="${esc(relUrl(c.thumb))}"`:''} controls playsinline preload="${c.thumb?'none':'metadata'}"></video></div><div class="ti">${esc(c.title)}</div>${scoresHtml(c)}</div>`).join('')}
+$('nav').addEventListener('click',e=>{if(e.target.closest('[data-v=clips]'))loadLib()});
+function drawClips(){moments();loadLib();$('ctb').classList.toggle('on',CL.length>0);$('sigw').classList.toggle('on',$('sigw').classList.contains('on')&&CL.length>0);
  $('clips').innerHTML=CL.length?sorted().map(card).join(''):`<div class="empty">${RUN?'Клипы появятся здесь, когда нарезка закончится':'Пока нет клипов. Открой «Нарезка», вставь ссылку на видео и нажми «Сделать клипы». Клипы автопилота выходят на YouTube по расписанию.'}</div>`}
 const cardOf=f=>[...document.querySelectorAll('#clips .clip')].find(x=>decodeURIComponent(x.dataset.f)==f);
 $('sort').onchange=drawClips;$('dest').onchange=drawClips;

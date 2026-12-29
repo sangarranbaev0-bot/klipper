@@ -19,7 +19,7 @@ def test_old_clip_gets_ai_text(tmp_path, monkeypatch):
     meta.write_text(json.dumps({"words": []}), "utf8")
     monkeypatch.setattr(core, "_whisper", lambda name: Model())
     monkeypatch.setattr(core, "_ollama_up", lambda cfg: True)
-    monkeypatch.setattr(extras, "ai_improve", lambda text, cfg: ("Т " + text, "О"))
+    monkeypatch.setattr(extras, "ai_improve", lambda text, cfg, scores=None: ("Т " + text, "О"))
     got = core.ai_meta(clip, str(meta), dict(core.DEFAULTS, out_dir=str(tmp_path)))
     assert got == {"title": "Т привет", "description": "О", "tags": ["#twitch", "#shorts", "#playerok"], "ai": True}
     assert json.loads(meta.read_text("utf8"))["title"] == "Т привет"

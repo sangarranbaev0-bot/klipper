@@ -958,6 +958,18 @@ class H(BaseHTTPRequestHandler):
                     watcher.lib_set_vid(st, body["profile"], str(f), vid) or watcher.lib_set_vid(st, body["profile"], body["file"], vid)
                     watcher.save(st)
             return self.send_json({"ok": True})
+        if self.path == "/api/library":
+            root = OUT_DIR().resolve()
+            made = {str(Path(c["file"]).resolve()): c for c in watcher.load().get("made", []) if c.get("file")}
+            files = [p for p in root.rglob("*.mp4") if p.is_file() and not any(x.startswith("_") for x in p.relative_to(root).parts)]
+            files.sort(key=lambda p: -p.stat().st_mtime)
+            out = []
+            for p in files[:200]:
+                c, jpg = made.get(str(p), {}), p.with_suffix(".jpg")
+                out.append({"file": str(p), "rel": p.relative_to(root).as_posix(), "title": c.get("title") or p.stem,
+                            "scores": c.get("scores") or {}, "rating": c.get("rating"),
+                            "thumb": jpg.relative_to(root).as_posix() if jpg.is_file() else ""})
+            return self.send_json({"clips": out})
         if self.path == "/api/linkclips":
             with watcher.PLAN_LOCK:
                 L = watcher.load().get("lib", {}).get(str(body.get("profile") or ""), [])

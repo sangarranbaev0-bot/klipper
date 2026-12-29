@@ -150,3 +150,64 @@ def test_old_nvidia_card_gets_speech_on_gpu(monkeypatch):
     monkeypatch.setattr(core, "DEVICE", "auto")
     core._whisper("small")
     assert tried == [("cuda", "int8_float16"), ("cuda", "int8_float32")]
+
+
+def test_dialog_follows_action_without_faces(tmp_path, monkeypatch):
+    # лиц нет: сначала дёргается предмет слева, потом справа
+    src = str(tmp_path / "m.mp4")
+    box = "drawbox=x={}:y=240:w=60:h=60:color=white:t=fill:enable='between(t,{},{})*lt(mod(n,4),2)'"
+    subprocess.run([core.ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=black:s=960x540:r=16:d=10",
+                    "-f", "lavfi", "-i", "sine=d=10", "-vf", box.format(150, 0, 5) + "," + box.format(750, 5, 10),
+                    "-shortest", "-pix_fmt", "yuv420p", src], check=True)
+    monkeypatch.setattr(dialog, "faces", lambda *a: [])
+    boxes, cuts = dialog.plan(src, 0, 10)
+    xs = [boxes[i][0] + boxes[i][2] / 2 for _, i in cuts]
+    assert len(cuts) == 2 and xs[0] < 320 and xs[1] > 640 and 4 <= cuts[1][0] <= 6.5, (boxes, cuts)
+
+
+def test_pause_with_action_on_screen_stays():
+    x = np.random.RandomState(0).randn(30 * core.SR).astype(np.float32) * 3000
+    x[10 * core.SR:13 * core.SR] = 0
+    curve = np.ones(240)
+    curve[80:104] = 30.0
+    assert core.extras.pause_keep([], x, 30) is not None
+    assert core.extras.pause_keep([], x, 30, motion=(curve, 8)) is None
+
+
+def test_dialog_follows_action_without_faces(tmp_path, monkeypatch):
+    # лиц нет: сначала дёргается предмет слева, потом справа
+    src = str(tmp_path / "m.mp4")
+    box = "drawbox=x={}:y=240:w=60:h=60:color=white:t=fill:enable='between(t,{},{})*lt(mod(n,4),2)'"
+    subprocess.run([core.ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=black:s=960x540:r=16:d=10",
+                    "-f", "lavfi", "-i", "sine=d=10", "-vf", box.format(150, 0, 5) + "," + box.format(750, 5, 10),
+                    "-shortest", "-pix_fmt", "yuv420p", src], check=True)
+    monkeypatch.setattr(dialog, "faces", lambda *a: [])
+    boxes, cuts = dialog.plan(src, 0, 10)
+    xs = [boxes[i][0] + boxes[i][2] / 2 for _, i in cuts]
+    assert len(cuts) == 2 and xs[0] < 320 and xs[1] > 640 and 4 <= cuts[1][0] <= 6.5, (boxes, cuts)
+
+
+def test_pause_with_action_on_screen_stays():
+    x = np.random.RandomState(0).randn(30 * core.SR).astype(np.float32) * 3000
+    x[10 * core.SR:13 * core.SR] = 0
+    curve = np.ones(240)
+    curve[80:104] = 30.0
+    assert core.extras.pause_keep([], x, 30) is not None
+    assert core.extras.pause_keep([], x, 30, motion=(curve, 8)) is None
+
+
+def test_library_lists_saved_clips_only(tmp_path, monkeypatch):
+    import json, urllib.request
+    from klipper import server
+    (tmp_path / "nick" / "_отрезки").mkdir(parents=True)
+    for p in ("nick/a.mp4", "nick/a.jpg", "nick/_отрезки/part.mp4"):
+        (tmp_path / p).write_bytes(b"x")
+    monkeypatch.setattr(server, "OUT_DIR", lambda: tmp_path)
+    srv, url = server.serve()
+    try:
+        req = urllib.request.Request(url + "api/library", b"{}",
+                                     {"Content-Type": "application/json", "X-Klipper-Token": server.TOKEN})
+        got = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=10).read()
+    finally:
+        srv.shutdown()
+    assert [(c["rel"], c["thumb"]) for c in json.loads(got)["clips"]] == [("nick/a.mp4", "nick/a.jpg")]

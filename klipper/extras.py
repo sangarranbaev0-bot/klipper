@@ -130,7 +130,7 @@ def _merge(iv):
     return out
 
 
-def pause_keep(words, x, dur, pause_min=0.45, keep_gap=0.12, min_total=8.0, max_segs=120):
+def pause_keep(words, x, dur, pause_min=0.45, keep_gap=0.12, min_total=8.0, max_segs=120, motion=None):
     """Какие куски клипа оставить: [(с, по)] или None (резать нечего или клип станет короче min_total).
     words — [(слово, с, по)] клипа; x — звук клипа. Паузы длиннее pause_min сжимаются до keep_gap."""
     cuts = []
@@ -151,6 +151,17 @@ def pause_keep(words, x, dur, pause_min=0.45, keep_gap=0.12, min_total=8.0, max_
                 seg = fr[int(s / 0.02): int(e / 0.02)]
                 if not seg.size or p90 <= 0 or np.median(seg) < 0.25 * p90:  # в паузе правда тихо
                     cuts.append((s, e))
+    if motion is not None and len(motion[0]):  # тихо, но на экране что-то происходит: такую паузу оставляем
+        # shortcut: «происходит» = движения заметно больше обычного для клипа; смысл картинки не понимаем
+        curve, fps = motion
+        busy = max(float(np.median(curve)) * 1.6, 4.0)
+        kept = []
+        for s, e in cuts:
+            seg = curve[int(s * fps): max(int(e * fps), int(s * fps) + 1)]
+            if not seg.size or float(seg.mean()) < busy:
+                kept.append((s, e))
+        cuts = kept
+    if words:
         for i, (w, s, e) in enumerate(words):
             n = _norm(w)
             before = s - words[i - 1][2] if i else s
@@ -343,7 +354,7 @@ def _dev(cfg):
     return {"num_gpu": 0} if cfg.get("device") == "cpu" else {}
 
 
-def ai_improve(text, cfg):
+def ai_improve(text, cfg, scores=None):
     """(название, описание) от локальной Ollama по расшифровке клипа. Нет ответа: None."""
     try:
         import requests
@@ -362,12 +373,19 @@ def ai_improve(text, cfg):
                   "есть в расшифровке, ничего не выдумывай. Не пересказывай фразы дословно и не пиши «яркий момент», "
                   "«лучшие моменты», «нарезка стрима». Название: 3-7 слов. Описание: "
                   f"{'2-3 предложения' if wide else 'одно живое предложение до 15 слов'}, не повторяет название. "
-                  "Без хештегов. Пиши на языке расшифровки. Верни ТОЛЬКО JSON "
-                  "{\"title\":\"...\",\"description\":\"...\"}.\nРасшифровка: " + text)
+                  "Без хештегов. Пиши на языке расшифровки. Ещё оцени сам фрагмент от 1 до 10: interest (насколько интересно смотреть) "
+                  "и completeness (законченная ли это мысль, понятна ли без остального стрима). Верни ТОЛЬКО JSON "
+                  "{\"title\":\"...\",\"description\":\"...\",\"interest\":0,\"completeness\":0}.\nРасшифровка: " + text)
         r = _generate(base, {"model": str(cfg.get("ollama_model") or "qwen2.5:3b"), "prompt": prompt, "stream": False,
                              "format": "json", "keep_alive": "10m", "options": {"temperature": 0.95, "repeat_penalty": 1.15, **_dev(cfg)}}, 180)  # первый ответ ждёт загрузку модели
         d = json.loads(r.json()["response"])
         t, de = short(d["title"], 8), short(d["description"], 45 if wide else 18)
+        for k in ("interest", "completeness"):
+            try:
+                if scores is not None:
+                    scores[k] = int(max(1, min(10, round(float(d[k])))))
+            except (KeyError, ValueError, TypeError, OverflowError):
+                pass
         return (t, de) if t and de else None
     except Exception:
         return None
@@ -399,7 +417,8 @@ def ai_rate(text, cfg):
         if not base or len(text.strip()) < 8:
             return None
         prompt = ("Это расшифровка фрагмента стрима. Оцени от 1 до 10, насколько это смешной, яркий или эмоциональный "
-                  "момент для короткого вертикального видео. Скучная болтовня, паузы и реклама: 1-3. "
+                  "момент для короткого вертикального видео. Учитывай смысл: законченная мысль или история с развязкой выше, "
+                  "обрывок без начала или конца не выше 4. Скучная болтовня, паузы и реклама: 1-3. "
                   "Верни ТОЛЬКО JSON {\"score\": число}.\nТекст: " + text[:1500])
         r = _generate(base, {"model": str(cfg.get("ollama_model") or "qwen2.5:3b"), "prompt": prompt,
                                 "stream": False, "format": "json", "keep_alive": "10m",

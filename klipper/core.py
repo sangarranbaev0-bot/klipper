@@ -946,7 +946,9 @@ def _cut_clip(src, m, out, cfg, words, work):
     raw = [tuple(w) for w in words] if words else []  # слова без маски мата, время клипа
     keep = None
     if cfg["cut_pauses"]:
-        keep = extras.pause_keep(raw, x, dur, extras.num(cfg, "pause_min", 0.2, 2.0, 0.45))
+        from . import dialog
+        keep = extras.pause_keep(raw, x, dur, extras.num(cfg, "pause_min", 0.2, 2.0, 0.45),
+                                 motion=(dialog.motion_curve(src, m["start"], dur), dialog.FPS))
         if keep is None:
             warn.append("паузы не вырезаны: нечего резать или клип стал бы короче 8 с")
     if m.get("cuts"):  # куски, вырезанные в редакторе
@@ -974,7 +976,7 @@ def _cut_clip(src, m, out, cfg, words, work):
         from . import dialog
         boxes, cuts = dialog.plan(src, m["start"], m["end"])
         if len(boxes) < 2:
-            warn.append("диалог: в кадре не нашлось двух лиц, камера не переключается")
+            warn.append("диалог: в кадре нашёлся только один источник, камера не переключается")
         graph = layout_graph(cfg, speaker=lambda h: dialog.graph(boxes, cuts, keep, h))
     else:
         graph = layout_graph(cfg, face)
@@ -1064,11 +1066,11 @@ def folder_nick(folder, cfg):
     return "" if name.lower() == "klipper" or (root and folder == os.path.abspath(root)) else name
 
 
-def describe(words, cfg):
+def describe(words, cfg, scores=None):
     """(название, описание, хештеги, писал ли ИИ): пара слов по теме клипа, без ИИ из самой речи."""
     tags = extras.make_tags(cfg.get("streamer", ""), extras.frame(cfg)[1] > extras.frame(cfg)[0])
     if cfg["ai_text"] and words and _ollama_up(cfg):
-        got = extras.ai_improve(extras._text(words), cfg)
+        got = extras.ai_improve(extras._text(words), cfg, scores)
         if got:
             return (*got, tags, True)
     title = extras.make_title(words)
@@ -1098,12 +1100,30 @@ def meta_path_for(out):
     return os.path.splitext(out)[0] + ".klipper.json"
 
 
+def measure(x, src):
+    """Динамика (как часто меняется громкость) и качество (разрешение записи, перегруз звука), 1–10. Считаются без ИИ."""
+    res = {}
+    try:
+        if x.size:
+            fr = extras.frame_rms(x, 0.5)
+            jump = float(np.abs(np.diff(fr)).mean() / (fr.mean() + 1e-6)) if fr.size > 1 else 0.0
+            res["dynamics"] = int(max(1, min(10, round(1 + jump * 18))))
+        side = min(extras.clip_size(src))
+        clipped = float((np.abs(x) > 0.99).mean()) if x.size else 0.0
+        q = 10 if side >= 1080 else 8 if side >= 720 else 5 if side >= 480 else 3
+        res["quality"] = max(1, q - (2 if clipped > 0.005 else 0))
+    except Exception:
+        pass
+    return res
+
+
 def _finalize(src, out, m, raw, words, x, cfg, rm, warn):
     """Заголовок, описание, теги, обложка, srt и sidecar-json клипа. words — слова на времени готового клипа."""
     from .safe import write_json
     base = os.path.splitext(out)[0]
-    title, desc, tags, _ = describe(words, cfg)
-    res = {"title": title, "description": desc, "tags": tags, "thumb": "", "srt": "",
+    scores = measure(x, src)
+    title, desc, tags, _ = describe(words, cfg, scores)
+    res = {"scores": scores, "title": title, "description": desc, "tags": tags, "thumb": "", "srt": "",
            "meta": meta_path_for(out)}
     peak = 0.0
     if x.size:
@@ -1121,7 +1141,7 @@ def _finalize(src, out, m, raw, words, x, cfg, rm, warn):
     write_json(res["meta"], {
         "source": src, "cuts": [[st + a, st + b] for a, b in m.get("cuts") or []], "streamer": cfg.get("streamer", ""), "start": st, "end": m["end"], "peak": m.get("peak"), "score": m.get("score"), "layout": cfg["layout"],
         "words": [{"w": w[0], "s": round(st + w[1], 3), "e": round(st + w[2], 3)} for w in raw],
-        "title": title, "description": desc, "tags": res["tags"],
+        "title": title, "description": desc, "tags": res["tags"], "scores": scores,
         "cfg": {k: v for k, v in cfg.items() if k in DEFAULTS and k not in _NO_SAVE}})
     os.chmod(res["meta"], 0o600)
     return res
@@ -1916,9 +1936,9 @@ def run(source, out_dir, cfg, log, progress, cancel):
     if cfg["video_format"] != "shorts":
         for c in done:
             c["label"] = c["label"].replace("В Shorts", "Отличный")
+    done.sort(key=lambda c: c["start"])  # по порядку стрима, и в подборке тоже
     if comp:
         done = compile_video(done, said, name, out_dir, once, log)
-    done.sort(key=lambda c: -c["rating"])
     for c in done:  # оценка в sidecar, чтобы rerender мог её сохранить
         _patch_meta(c.get("meta"), rating=c["rating"], label=c["label"])
     if cfg["mode"] == "best":
