@@ -149,7 +149,7 @@ dialog::backdrop{background:#000a}
 .edres figcaption button{margin:0;width:38px;height:38px;min-height:0;padding:0;border-radius:50%}.edres figcaption .chk{margin:0;min-height:0;gap:4px}#ed_time{font-variant-numeric:tabular-nums;color:var(--tx)}
 .edscreen{flex:1;min-height:0;position:relative;background:#000;border-radius:var(--r1)}#edv{width:100%;height:100%;cursor:pointer}
 #adst{position:relative;flex:1 1 0;min-height:0;height:auto;aspect-ratio:9/16;overflow:hidden;background:#111;cursor:pointer;container-type:size}#adst[hidden]{display:none}#adst.wide{flex:none;width:100%}
-#adbg{position:absolute;inset:0;width:100%;height:100%;display:block}#adimg{position:absolute;cursor:move;touch-action:none;outline:2px dashed var(--ac)}#adimg[hidden]{display:none}
+#adbg{position:absolute;inset:0;width:100%;height:100%;display:block}#adbg:not([src]){visibility:hidden}#adimg{position:absolute;cursor:move;touch-action:none;outline:2px dashed var(--ac)}#adimg[hidden]{display:none}
 #adwait{position:absolute;left:6px;top:6px;font-size:12px;background:#000a;color:#fff;border-radius:4px;padding:0 6px}#adwait:empty{display:none}
 .edh{position:absolute;left:6%;right:6%;border:2px dashed #fff9;border-radius:4px;color:#fffc;cursor:ns-resize;touch-action:none;min-height:16px}.edh[hidden]{display:none}
 #adst .edh{border-color:transparent;text-align:center;font-family:Arial,sans-serif;font-weight:900;font-size:4cqw;line-height:1.15;color:#fff;height:auto!important;padding:0}#adst .edh:hover{border-color:#fff9}
@@ -301,6 +301,18 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 @media(max-width:1000px){#week{grid-template-columns:repeat(2,minmax(0,1fr))}.day{min-height:0}}
 @media(max-width:700px){.bar0{position:sticky;inset:auto;top:0;width:auto;flex-direction:row;flex-wrap:wrap;padding:8px;border-right:0;border-bottom:1px solid var(--line)}
  .logo{padding:0}#nav{flex-direction:row;width:auto}#nav b{min-height:44px;padding:0 10px;font-size:13px}#nav b::before,#gear::before{content:none}#updb,#gear{width:auto;padding:8px}#gear{font-size:0}main{margin-left:0;padding:14px}#v_manual{margin:-14px}}
+/* одна сетка для всех экранов */
+#v_auto,#v_clips,#v_pub,#v_help,#v_edit .edpick{max-width:1200px;width:100%;margin:0 auto}
+.view .vh{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);min-height:44px;margin:0 0 var(--s4)}.view .vh h1{margin:0}
+.ap3{align-items:stretch}.ap3>.card{display:flex;flex-direction:column;min-width:0}.ap3>.card h3{padding-bottom:var(--s3);border-bottom:1px solid var(--line);margin-bottom:var(--s3)}
+#v_help.on{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s3);align-content:start}#v_help .vh{grid-column:1/-1;margin:0}#v_help .card{margin:0;display:flex;flex-direction:column}#v_help .card button{margin-top:auto;align-self:flex-start}
+@media(max-width:900px){#v_help.on{grid-template-columns:1fr}}
+/* внутри колонок: кнопки и поля одной ширины, вместо рамок в рамках — разделители */
+.ap3 button:not(.link):not(.more):not([role=switch]):not([aria-label]){width:100%;margin:0 0 var(--s2);min-height:40px}.ap3 select,.ap3 input:not([type=checkbox]):not([type=radio]){width:100%}
+.ap3 .ad{border:0;border-top:1px solid var(--line);border-radius:0;background:none;padding:var(--s3) 0 0;margin:var(--s3) 0 0}.ap3 .card>.ad:first-of-type,.ap3 h3+.ad{border-top:0;padding-top:0;margin-top:0}
+.ap3 .acts{display:flex;flex-direction:column;align-items:stretch;gap:0}.ap3 .acts .link{align-self:center}.ap3 .pill,.ap3 .warnp{align-self:flex-start;margin-bottom:var(--s2)}
+.link-c .clips>.hint,.link-c .hint{max-width:none}
+.lcl>.hint,#edgrid>.hint{grid-column:1/-1}
 </style></head><body>
 <header class="bar0"><span class="logo">Клиппер</span>
  <nav id="nav" aria-label="Разделы"><b data-v="manual" tabindex="0" role="button">Нарезка</b><b data-v="clips" tabindex="0" role="button">Клипы</b><b data-v="edit" tabindex="0" role="button">Редактор</b><b data-v="pub" tabindex="0" role="button">Расписание</b><b data-v="auto" class="on" tabindex="0" role="button">Автопилот</b><b data-v="help" tabindex="0" role="button">Помощь</b></nav>
@@ -308,6 +320,7 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
  <button id="gear" aria-label="Настройки" title="Настройки (Ctrl+,)">⚙</button></header>
 <main>
 <section class="view on" id="v_auto">
+ <div class="vh"><h1>Автопилот</h1></div>
  <button id="apsw" class="apb" role="switch" aria-checked="false"><i></i><span id="apt">Автопилот выключен</span></button>
  <div id="apstat"></div>
  <section class="card" id="wiz">
@@ -333,10 +346,10 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
  <button id="addlink" class="sec full" style="display:none">+ Добавить ещё связку</button>
 </section>
 <section class="view" id="v_edit"><div class="edpick">
- <h1>Редактор</h1><div class="sub">Выбери клип или открой любое своё видео.</div>
+ <div class="vh"><h1>Редактор</h1></div><div class="sub">Выбери клип или открой любое своё видео.</div>
  <div class="pr"><button type="button" id="imp">Открыть своё видео</button><input id="imp_path" placeholder="или вставь путь к файлу" aria-label="Путь к видео"></div>
  <div id="edgrid" class="epgrid"></div></div></section>
-<section class="view" id="v_help"><section class="card"><h3>Сделать клипы из стрима</h3><p>Вставь ссылку на запись или выбери файл вверху и нажми «Сделать клипы».</p><p>Справа: сколько клипов, какой длины и что искать (смех, выстрелы, крики).</p><button type="button" class="sec sm" data-go="manual">Открыть «Нарезку»</button></section><section class="card"><h3>Поправить готовый клип</h3><p>Под клипом кнопка «Редактор».</p><p>Слева в редакторе: реклама, текст, субтитры, кадр, замазать, музыка, эффекты, звуки, стикеры, обложка.</p><p>Эффект или звук: поставь бегунок на нужную секунду и нажми кнопку. Убрать: крестик в списке или «Отменить».</p><p>Чтобы всё применилось, нажми «Сохранить». «На все клипы» переносит оформление на всю запись.</p><button type="button" class="sec sm" data-go="clips">Открыть «Клипы»</button></section><section class="card"><h3>Когда выйдут клипы</h3><p>Неделя по дням: клип можно перетащить мышью на другой день.</p><p>«Выпустить» и «Сейчас» отправляют клип без ожидания.</p><button type="button" class="sec sm" data-go="pub">Открыть «Расписание»</button></section><section class="card"><h3>Чтобы всё делалось само</h3><p>Три колонки: чьи стримы, как резать, куда выкладывать.</p><p>«Спрашивать перед выходом»: клипы ждут твоего ОК и сами не выходят.</p><p>Программа должна быть запущена, а компьютер включён.</p><button type="button" class="sec sm" data-go="auto">Открыть «Автопилот»</button></section><section class="card"><h3>Если что-то не так</h3><p>Кнопка «Обновить» внизу меню ставит новую версию.</p><p>Все настройки: шестерёнка внизу меню, там есть поиск.</p><p>Если видишь ошибку, сфотографируй её целиком и пришли разработчику.</p></section></section>
+<section class="view" id="v_help"><div class="vh"><h1>Помощь</h1></div><section class="card"><h3>Сделать клипы из стрима</h3><p>Вставь ссылку на запись или выбери файл вверху и нажми «Сделать клипы».</p><p>Справа: сколько клипов, какой длины и что искать (смех, выстрелы, крики).</p><button type="button" class="sec sm" data-go="manual">Открыть «Нарезку»</button></section><section class="card"><h3>Поправить готовый клип</h3><p>Под клипом кнопка «Редактор».</p><p>Слева в редакторе: реклама, текст, субтитры, кадр, замазать, музыка, эффекты, звуки, стикеры, обложка.</p><p>Эффект или звук: поставь бегунок на нужную секунду и нажми кнопку. Убрать: крестик в списке или «Отменить».</p><p>Чтобы всё применилось, нажми «Сохранить». «На все клипы» переносит оформление на всю запись.</p><button type="button" class="sec sm" data-go="clips">Открыть «Клипы»</button></section><section class="card"><h3>Когда выйдут клипы</h3><p>Неделя по дням: клип можно перетащить мышью на другой день.</p><p>«Выпустить» и «Сейчас» отправляют клип без ожидания.</p><button type="button" class="sec sm" data-go="pub">Открыть «Расписание»</button></section><section class="card"><h3>Чтобы всё делалось само</h3><p>Три колонки: чьи стримы, как резать, куда выкладывать.</p><p>«Спрашивать перед выходом»: клипы ждут твоего ОК и сами не выходят.</p><p>Программа должна быть запущена, а компьютер включён.</p><button type="button" class="sec sm" data-go="auto">Открыть «Автопилот»</button></section><section class="card"><h3>Если что-то не так</h3><p>Кнопка «Обновить» внизу меню ставит новую версию.</p><p>Все настройки: шестерёнка внизу меню, там есть поиск.</p><p>Если видишь ошибку, сфотографируй её целиком и пришли разработчику.</p></section></section>
 <section class="view" id="v_manual">
  <div class="top"><h1>Нарезка</h1>
  <div class="drop" id="drop">
