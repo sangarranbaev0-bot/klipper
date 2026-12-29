@@ -63,7 +63,7 @@ jobs:
             main.py
           # из описаний API Google нужны только YouTube, остальные сотни файлов лишние
           find dist -path "*discovery_cache/documents/*.json" ! -name "youtube*" -delete
-          echo "Самое большое в сборке (МБ):"; du -am dist | sort -rn | head -25
+          echo "Самое большое в сборке (МБ):"; du -am dist | sort -rn | head -25 || true  # на Mac head обрывает sort, и шаг падал
       - name: Windows installer (свой, окно на pywebview, программа внутри архива)
         if: runner.os == 'Windows'
         shell: bash
