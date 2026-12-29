@@ -258,11 +258,17 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 .frame>#zones{position:absolute;left:4%;right:16%;top:7%;bottom:18%;width:auto;height:auto;border:2px dashed #fff;border-radius:8px;filter:drop-shadow(0 0 2px #000);pointer-events:none}
 @media(max-width:1200px){:root{--rail:160px}.nz{grid-template-columns:minmax(0,1fr) 210px 270px}}
 @media(max-width:899px){#v_manual.on{display:block;height:auto}.top{height:auto;flex-wrap:wrap}.nz{grid-template-columns:minmax(0,1fr)}.src,.stage,#lp{grid-column:1}}
+#v_clips .grsort{margin:10px 0}
+.ctabs{display:flex;gap:8px;margin-bottom:14px}.ctabs button{margin:0;width:auto}.ctabs button.on{border-color:var(--ac);background:#FF6B3D1f}
+#v_pub{max-width:1200px}#week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin-bottom:16px}
+.day{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px;min-height:260px;display:flex;flex-direction:column;gap:8px}
+.slot{background:var(--fld);border-radius:8px;padding:8px;font-size:12px;overflow-wrap:anywhere;cursor:grab}.slot small{display:block;color:var(--mut)}.slot.done{opacity:.6;cursor:default}
+@media(max-width:1000px){#week{grid-template-columns:repeat(2,minmax(0,1fr))}.day{min-height:0}}
 @media(max-width:700px){.bar0{position:sticky;inset:auto;top:0;width:auto;flex-direction:row;flex-wrap:wrap;padding:8px;border-right:0;border-bottom:1px solid var(--line)}
  .logo{padding:0}#nav{flex-direction:row;width:auto}#nav b{min-height:44px;padding:0 10px;font-size:13px}#nav b::before,#gear::before{content:none}#updb,#gear{width:auto;padding:8px}#gear{font-size:0}main{margin-left:0;padding:14px}#v_manual{margin:-14px}}
 </style></head><body>
 <header class="bar0"><span class="logo">Клиппер</span>
- <nav id="nav" aria-label="Разделы"><b data-v="auto" class="on" tabindex="0" role="button">Автопилот</b><b data-v="manual" tabindex="0" role="button">Нарезка</b><b data-v="clips" tabindex="0" role="button">Клипы</b><b data-v="pub" tabindex="0" role="button">Публикация</b></nav>
+ <nav id="nav" aria-label="Разделы"><b data-v="manual" tabindex="0" role="button">Нарезка</b><b data-v="clips" tabindex="0" role="button">Клипы</b><b data-v="pub" tabindex="0" role="button">Расписание</b><b data-v="auto" class="on" tabindex="0" role="button">Автопилот</b></nav>
  <span class="sp"></span><button id="updb" class="sm sec" style="margin:0">Обновить</button>
  <button id="gear" aria-label="Настройки" title="Настройки (Ctrl+,)">⚙</button></header>
 <main>
@@ -344,6 +350,13 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 </section>
 <section class="view" id="v_clips">
  <div class="vh"><h1>Клипы</h1><button id="open" class="link">Открыть папку с клипами</button></div>
+ <div class="ctabs" role="tablist"><button type="button" class="sec sm on" data-c="all">Все клипы</button><button type="button" class="sec sm" data-c="ready">Не выложены</button></div>
+ <div id="c_ready" hidden>
+ <div class="pbar"><select id="pdest" aria-label="Куда публиковать"><option value="youtube">На YouTube</option><option value="telegram">В Telegram</option><option value="tiktok">В TikTok (черновик)</option></select>
+  <button class="sec sm" id="pall">Отметить все</button><button class="sm" id="pplan">Запланировать отмеченные</button><button class="sec sm adredo">Вставить рекламу</button></div>
+ <select class="grsort" aria-label="Порядок клипов"></select><div id="ready"></div>
+ </div>
+ <div id="c_all">
  <div id="ctb"><select id="sort" aria-label="Сортировка"><option value="time">По времени</option><option value="rating">По оценке</option></select>
   <select id="dest" aria-label="Куда отправлять"><option value="youtube">На YouTube</option><option value="telegram">В Telegram</option><option value="tiktok">В TikTok (черновик)</option></select>
   <button class="sec sm" id="best">Выбрать лучшие</button><input id="bestn" type="number" min="1" value="3" aria-label="Сколько лучших">
@@ -352,13 +365,13 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
  <div id="clips"></div>
  <h3 id="libh" hidden style="margin-top:var(--s4)">Все сохранённые клипы</h3><select class="grsort" aria-label="Порядок сохранённых клипов" hidden></select><div id="lib"></div>
  <details class="more"><summary>История запусков</summary><div id="hist" class="plan"></div><button class="sec sm" id="hclr" style="margin-top:6px">Очистить историю</button></details>
+ </div>
 </section>
 <section class="view" id="v_pub">
- <div class="vh"><h1>Публикация</h1></div>
- <div class="pbar"><select id="pdest" aria-label="Куда публиковать"><option value="youtube">На YouTube</option><option value="telegram">В Telegram</option><option value="tiktok">В TikTok (черновик)</option></select>
-  <button class="sec sm" id="pall">Отметить все</button><button class="sm" id="pplan">Запланировать отмеченные</button><button class="sec sm adredo">Вставить рекламу</button></div>
- <select class="grsort" aria-label="Порядок клипов"></select><div id="ready"></div>
- <details class="more" open><summary>План публикаций</summary><div id="plan" class="plan"></div></details>
+ <div class="vh"><h1>Расписание</h1></div>
+ <div class="hint" style="margin:0 0 var(--s3)">Клип можно перетащить на другой день: время останется тем же. Новые клипы ставятся из «Клипы» → «Не выложены».</div>
+ <div id="week"></div>
+ <details class="more" open><summary>Всё по порядку</summary><div id="plan" class="plan"></div></details>
 </section>
 </main>
 <div id="toasts" popover="manual" aria-live="polite"></div>
@@ -493,7 +506,7 @@ const findHtml=()=>`<div class="fs">${FIND.map(f=>`<label>${f[1]}</label><input 
 const F={};let cur=Object.keys(TABS)[0],inited=false,shown='';
 // --- разделы ---
 const VIEWS=['auto','manual','clips','pub'];let view='auto';
-function go(v){view=v;document.querySelectorAll('#nav b').forEach(b=>b.setAttribute('aria-current',b.dataset.v==v?'page':'false'));VIEWS.forEach(x=>$('v_'+x).classList.toggle('on',x==v));document.querySelectorAll('#nav b').forEach(b=>b.classList.toggle('on',b.dataset.v==v));if(v=='manual'&&!SEL)stPreview();if(v=='pub')loadReady()}
+function go(v){view=v;document.querySelectorAll('#nav b').forEach(b=>b.setAttribute('aria-current',b.dataset.v==v?'page':'false'));VIEWS.forEach(x=>$('v_'+x).classList.toggle('on',x==v));document.querySelectorAll('#nav b').forEach(b=>b.classList.toggle('on',b.dataset.v==v));if(v=='manual'&&!SEL)stPreview();if(v=='clips')loadReady();if(v=='pub')drawWeek()}
 document.querySelectorAll('#nav b').forEach(b=>{b.onclick=()=>go(b.dataset.v);b.onkeydown=e=>{if(e.key=='Enter'||e.key==' '){e.preventDefault();go(b.dataset.v)}}});
 // --- настройки: поля из TABS остаются в DOM, даже когда окно закрыто ---
 function pre(k){if(k=='Нарезка')return '<h4 style="margin:0">Что искать</h4>'+findHtml();
@@ -809,7 +822,7 @@ function askAd(pid,title,ok){const d=$('addlg'),p=PL().find(x=>x.id==pid)||{},ow
   $('adok').onclick=()=>{const time=d.querySelector('[name=adt]:checked').value,f=$('adp').value.trim()||file;
    if(time!='none'&&!f&&!linked){fail('Выбери файл рекламы: «Другой файл…»');return}ls('klipper-adtime',time);const pause=$('adpz').checked;ls('klipper-adpause',pause?'1':'0');ls('klipper-adsize',sz.value);done({time,file:f,pause,scale:+sz.value})};d.showModal()})}
 document.addEventListener('click',async e=>{const b=e.target.closest('.adredo');if(!b)return;
- await loadReady();const marked=RD.filter(c=>RDSEL.has(c.file)),L=view=='pub'&&marked.length?marked:RD;if(!L.length){fail('Готовых клипов нет');return}
+ await loadReady();const marked=RD.filter(c=>RDSEL.has(c.file)),L=view=='clips'&&!$('c_ready').hidden&&marked.length?marked:RD;if(!L.length){fail('Готовых клипов нет');return}
  const ad=await askAd('','Реклама в готовых клипах: '+L.length,'Переделать');if(!ad)return;const all=document.querySelectorAll('.adredo');all.forEach(x=>x.disabled=true);let n=0,bad=0;
  for(const c of L){b.textContent=`Переделываю ${++n} из ${L.length}…`;
   try{const r=await post('/api/ads/apply',{file:c.file,time:ad.time,adfile:ad.file,pause:ad.pause,scale:ad.scale,settings:read()});if(r.error){bad++;fail(r.error)}else ver[c.file]=Date.now()}catch(x){bad++}}
@@ -819,6 +832,18 @@ $('go').onclick=async()=>{const src=$('source').value.trim();if(!src){fail('Ук
  const ad=await askAd('','Когда показать рекламу?','Начать нарезку');if(!ad)return;
  const r=await post('/api/start',{source:src,ad,settings:read()});$('err').textContent=r.error||'';if(r.error){fail(r.error);return}shown='';CL=[];dead.clear();repl={};KEEP.clear();drawClips()};
 $('stop').onclick=()=>post('/api/cancel');$('open').onclick=()=>post('/api/open');
+document.querySelector('.ctabs').addEventListener('click',e=>{const b=e.target.closest('button[data-c]');if(!b)return;
+ document.querySelectorAll('.ctabs button').forEach(x=>x.classList.toggle('on',x==b));for(const k of ['all','ready'])$('c_'+k).hidden=k!=b.dataset.c;if(b.dataset.c=='ready')loadReady()});
+// неделя в «Расписании»: перетащить клип на другой день = то же время в тот день
+const dayKey=d=>localDt(d).slice(0,10);
+function drawWeek(){const plan=(window._s&&window._s.plan)||[];
+ $('week').innerHTML=Array.from({length:7},(_,i)=>{const d=new Date();d.setDate(d.getDate()+i);const k=dayKey(d);
+  const L=plan.filter(p=>String(p.when).slice(0,10)==k).sort((a,b)=>String(a.when).localeCompare(String(b.when)));
+  return `<div class="day" data-day="${k}"><b>${d.toLocaleDateString('ru-RU',{weekday:'short',day:'numeric'})}</b>`+L.map(p=>`<div class="slot${p.done?' done':''}" draggable="${!p.done&&!p.sending}" data-i="${esc(p.id)}" data-t="${esc(String(p.when).slice(11,16))}"><b>${esc(String(p.when).slice(11,16))}</b> ${p.done?'✓':''}${p.error?'⚠':''}<br>${esc(p.caption||bn(p.file))}<small>${PLACE[p.target]}</small></div>`).join('')+'</div>'}).join('')}
+$('week').addEventListener('dragstart',e=>{const t=e.target.closest('.slot');if(t)e.dataTransfer.setData('text/plain',t.dataset.i+' '+t.dataset.t)});
+$('week').addEventListener('dragover',e=>{if(e.target.closest('.day'))e.preventDefault()});
+$('week').addEventListener('drop',async e=>{const d=e.target.closest('.day');if(!d)return;e.preventDefault();const[id,t]=e.dataTransfer.getData('text/plain').split(' ');if(!t)return;
+ const r=await post('/api/plan/when',{id,when:d.dataset.day+'T'+t});if(r&&r.error)fail(r.error)});
 const fmt=t=>{t=Math.floor(t);const h=Math.floor(t/3600),m=Math.floor(t%3600/60),p=n=>String(n).padStart(2,'0');return (h?h+':'+p(m):m)+':'+p(t%60)};
 let CL=[],KEEP=new Set(),dead=new Set(),repl={},ver={},RUN=false;
 const dest=()=>$('dest').value;
@@ -1133,7 +1158,7 @@ async function tick(){try{const s=await (await api('/api/state')).json();window.
  if(!s.running&&shown!=key){shown=key;CL=s.clips.map(c=>repl[c.file]||c).filter(c=>!dead.has(c.file));drawClips()}
  const pl=(s.plan||[]).map(p=>`<div>${esc(String(p.when).replace('T',' ').slice(0,16))} · ${PLACE[p.target]} · ${esc(p.caption||bn(p.file))} ${p.error?'⚠ '+esc(p.error):p.done?'✓':p.sending?'загружается…':esc(p.wait||'')}
   ${p.sending?'':(p.done?(p.error?`<button class="sm" data-o="now" data-i="${esc(p.id)}">Повторить</button>`:''):`<button class="sm sec" data-o="up" data-i="${esc(p.id)}">↑</button><button class="sm sec" data-o="down" data-i="${esc(p.id)}">↓</button><button class="sm" data-o="now" data-i="${esc(p.id)}">Сейчас</button>`)+`<button class="sm sec" data-o="remove" data-i="${esc(p.id)}">✕</button>`}</div>`).join('');
- const pk=JSON.stringify(s.plan)+s.queue;if(pk!==window._pk){window._pk=pk;if(view=='pub')loadReady();$('plan').innerHTML=(pl||'Пока пусто')+((s.plan||[]).some(p=>p.done)?'<button class="sm sec" id="pcd">Убрать выложенные</button>':'')+(s.queue?`<div>В очереди нарезки: ${s.queue}</div>`:'');
+ const pk=JSON.stringify(s.plan)+s.queue;if(pk!==window._pk){window._pk=pk;if(view=='clips')loadReady();drawWeek();$('plan').innerHTML=(pl||'Пока пусто')+((s.plan||[]).some(p=>p.done)?'<button class="sm sec" id="pcd">Убрать выложенные</button>':'')+(s.queue?`<div>В очереди нарезки: ${s.queue}</div>`:'');
   $('plan').querySelectorAll('button[data-o]').forEach(b=>b.onclick=()=>{const o=b.dataset.o,go=async()=>{const r=await post('/api/plan/'+o,{id:b.dataset.i});if(r&&r.error)fail(r.error)};
    if(o=='now')mini('Выложить сейчас?','<p>Клип уйдёт сразу, не дожидаясь своего времени.</p>','Выложить',go);else if(o=='remove')mini('Убрать из плана?','<p>Клип не выйдет в это время.</p>','Убрать',go);else go()});if($('pcd'))$('pcd').onclick=()=>post('/api/plan/clear_done',{})}
  $('hist').innerHTML=(s.history||[]).slice(0,15).map(h=>`<div>${esc(h.when)} · ${esc(String(h.source).slice(0,40))} · ${h.error?'⚠ '+esc(h.error):esc(clipsW(h.clips))}</div>`).join('')||'Пока пусто';

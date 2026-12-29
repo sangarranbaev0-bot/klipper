@@ -914,7 +914,16 @@ class H(BaseHTTPRequestHandler):
                 elif idx >= 0 and plan[idx].get("sending"):
                     return self.send_json({"error": "Клип уже загружается: дождись конца"})
                 elif idx >= 0:
-                    if op == "remove":
+                    if op == "when":
+                        when = datetime.fromisoformat(str(body.get("when"))).replace(tzinfo=None)
+                        if plan[idx]["done"]:
+                            return self.send_json({"error": "Клип уже выложен"})
+                        if when <= datetime.now():  # прошедшее время значило бы «выложить сейчас» случайным движением мыши
+                            return self.send_json({"error": "Это время уже прошло"})
+                        plan[idx]["when"] = when.isoformat()
+                        plan[idx].pop("error", None)
+                        plan[idx].pop("wait", None)
+                    elif op == "remove":
                         plan.pop(idx)
                     elif op == "now":
                         plan[idx].update(when=time.strftime("%Y-%m-%dT%H:%M:%S"), done=False, error=None)

@@ -716,3 +716,24 @@ def test_sample_skips_broken_and_uses_clips(tmp_path, monkeypatch):
     REAL_FETCH(str(tmp_path / "s.mp4"), "bratishkinoff")
     assert os.path.isfile(tmp_path / "s.mp4") and asked == [("https://www.twitch.tv/bratishkinoff/a", None),
                                                            ("https://www.twitch.tv/bratishkinoff/b", None)]
+
+
+def test_plan_item_moves_to_another_day_but_not_into_the_past(monkeypatch):
+    import json, urllib.request
+    from klipper import server, watcher
+    monkeypatch.setattr(server, "publish_tick", lambda *a: None)
+    st = watcher.load()
+    st["plan"] = [{"id": "x", "file": "a.mp4", "target": "youtube", "done": False, "when": "2099-01-01T12:00:00"}]
+    watcher.save(st)
+    srv, url = server.serve()
+    try:
+        def move(when):
+            req = urllib.request.Request(url + "api/plan/when", json.dumps({"id": "x", "when": when}).encode(),
+                                         {"X-Klipper-Token": server.TOKEN, "Content-Type": "application/json"})
+            return json.load(urllib.request.urlopen(req))
+        assert "error" not in move("2099-01-03T12:00")
+        assert watcher.load()["plan"][0]["when"] == "2099-01-03T12:00:00"
+        assert "error" in move("2000-01-01T12:00")
+        assert watcher.load()["plan"][0]["when"] == "2099-01-03T12:00:00"
+    finally:
+        srv.shutdown()
