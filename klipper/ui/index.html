@@ -968,10 +968,12 @@ async function loadLib(){let L;try{L=(await post('/api/library',{})).clips||[]}c
  document.querySelector('#libh+.grsort').hidden=!L.length;
  $('lib').innerHTML=grouped(L,c=>`<div class="clip"><div class="th"><video src="${esc(relUrl(c.rel))}"${c.thumb?` poster="${esc(relUrl(c.thumb))}"`:''} controls playsinline preload="${c.thumb?'none':'metadata'}"></video></div><div class="ti">${esc(c.title)}</div>${scoresHtml(c)}<div class="b">${c.edit?`<button class="sm sec" data-ed="${encodeURIComponent(c.file)}">Править</button>`:''}<button class="sm sec" data-dl="${encodeURIComponent(c.file)}">Скачать</button><button class="sm sec" data-rm="${encodeURIComponent(c.file)}">Удалить</button></div></div>`)}
 // «Скачать»: в приложении окно «Сохранить как», в обычном браузере — его собственная загрузка
-async function saveClip(f){const name=bn(f);
+// имя файла = название клипа в приложении, без знаков, которые Windows не принимает
+const fileName=(title,f)=>{const n=String(title||'').replace(/\.mp4$/i,'').replace(/[\\/:*?"<>|\x00-\x1f]+/g,' ').replace(/\s+/g,' ').trim().slice(0,120).replace(/[. ]+$/,'');return(n||bn(f).replace(/\.mp4$/i,''))+'.mp4'};
+async function saveClip(f,title){const name=fileName(title,f);
  if(noWin()||!window.pywebview.api.save_as){const a=document.createElement('a');a.href=clipUrl(f,f);a.download=name;document.body.append(a);a.click();a.remove();return}
  try{const to=await window.pywebview.api.save_as(name);if(!to)return;const r=await post('/api/save_as',{file:f,to});if(r.error)fail(r.error);else toast('Сохранено: '+r.path)}catch(e){fail('Не удалось сохранить клип')}}
-$('lib').addEventListener('click',e=>{const d=e.target.closest('button[data-dl]');if(d)saveClip(decodeURIComponent(d.dataset.dl));const b=e.target.closest('button[data-ed]');if(b)openEd(decodeURIComponent(b.dataset.ed));
+$('lib').addEventListener('click',e=>{const d=e.target.closest('button[data-dl]');if(d)saveClip(decodeURIComponent(d.dataset.dl),d.closest('.clip').querySelector('.ti').textContent);const b=e.target.closest('button[data-ed]');if(b)openEd(decodeURIComponent(b.dataset.ed));
  const r=e.target.closest('button[data-rm]');if(!r)return;const f=decodeURIComponent(r.dataset.rm);
  mini('Удалить клип?','<p>Клип уберётся из списка и переедет в папку _discarded.</p>','Удалить',async()=>{r.closest('.clip').querySelector('video').removeAttribute('src');await discard(f);libKey='';loadLib();loadReady()})});
 $('nav').addEventListener('click',e=>{if(e.target.closest('[data-v=clips]'))loadLib()});
@@ -985,7 +987,7 @@ async function discard(f){const r=await post('/api/clip/discard',{file:f});if(r.
  dead.add(f);KEEP.delete(f);CL=CL.filter(c=>c.file!=f);drawClips();toast('Клип отбракован','info')}
 $('clips').addEventListener('click',e=>{const b=e.target.closest('button[data-a]');if(!b)return;const f=decodeURIComponent(b.closest('.clip').dataset.f),a=b.dataset.a;
  const mn=b.closest('.mn');if(mn)mn.open=false;
- if(a=='dl')saveClip(f);else if(a=='folder')post('/api/open');else if(a=='edit')openEd(f);else if(a=='discard')discard(f);else planDlg(CL.filter(c=>c.file==f),a)});
+ if(a=='dl')saveClip(f,b.closest('.clip').querySelector('.ti').textContent);else if(a=='folder')post('/api/open');else if(a=='edit')openEd(f);else if(a=='discard')discard(f);else planDlg(CL.filter(c=>c.file==f),a)});
 $('clips').addEventListener('change',e=>{if(!e.target.classList.contains('kp'))return;const f=decodeURIComponent(e.target.closest('.clip').dataset.f);e.target.checked?KEEP.add(f):KEEP.delete(f)});
 $('clips').addEventListener('mouseover',e=>{const t=e.target.closest('.th');if(!t)return;const v=t.querySelector('video');v.muted=true;if(v.paused){const p=v.play();if(p&&p.catch)p.catch(()=>{})}});
 $('clips').addEventListener('mouseout',e=>{const t=e.target.closest('.th');if(!t||t.contains(e.relatedTarget))return;const v=t.querySelector('video');v.pause();try{v.currentTime=0}catch(x){}});

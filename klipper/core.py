@@ -784,6 +784,42 @@ def free_name(folder, name, k):
         k += 1
 
 
+def file_title(title):
+    """Название клипа как имя файла: без знаков, которые не принимает Windows, и без точек (их библиотека считает временными файлами)."""
+    n = re.sub(r'[\\/:*?"<>|.\x00-\x1f]+', " ", str(title or ""))
+    n = " ".join(n.split()).lstrip("_ ")[:80].strip()
+    return n + " клип" if re.fullmatch(r"(?i)con|prn|aux|nul|com\d|lpt\d", n) else n
+
+
+def title_names(clips, root, record):
+    """Переименовывает готовые клипы (и их данные, обложку, субтитры) по названию. Имена не повторяются во всех папках:
+    по одному имени клип ищут и плеер, и редактор. record запоминается, чтобы клипы одной записи оставались вместе."""
+    taken = {os.path.splitext(f)[0].lower() for _, _, files in os.walk(root) for f in files if f.lower().endswith(".mp4")}
+    for c in clips:
+        _patch_meta(c.get("meta"), record=record)
+        name = file_title(c.get("title"))
+        if not name:
+            continue
+        new, k = name, 1
+        while new.lower() in taken:
+            k += 1
+            new = f"{name} {k}"
+        old = c["file"]
+        base = os.path.join(os.path.dirname(old), new)
+        try:
+            os.rename(old, base + ".mp4")
+        except OSError:  # файл занят (антивирус, плеер): клип остаётся под старым именем
+            continue
+        taken.add(new.lower())
+        c["file"] = base + ".mp4"
+        if os.path.isfile(clean_copy(old)):
+            os.replace(clean_copy(old), clean_copy(c["file"]))
+        for key, ext in (("meta", ".klipper.json"), ("thumb", ".jpg"), ("srt", ".srt")):
+            if c.get(key) and os.path.isfile(c[key]):
+                os.replace(c[key], base + ext)
+                c[key] = base + ext
+
+
 def part_label(cfg, n, total):
     return cfg["part_text"].replace("{n}", str(n)).replace("{total}", str(total)) if cfg["part_text"] else ""
 
@@ -2125,6 +2161,7 @@ def run(source, out_dir, cfg, log, progress, cancel):
         done = compile_video(done, said, name, out_dir, once, log)
     for c in done:  # оценка в sidecar, чтобы rerender мог её сохранить
         _patch_meta(c.get("meta"), rating=c["rating"], label=c["label"])
+    title_names(done, cfg.get("out_dir") or out_dir, name)
     if cfg["mode"] == "best":
         json.dump(used, open(_used_path(out_dir, name), "w"))
     json.dump(done, open(os.path.join(out_dir, f"{name}_clips.json"), "w", encoding="utf8"),
@@ -2382,7 +2419,7 @@ def rerender(meta_path, start, end, edits, cfg, out=None, cancel=None):
         warn = cut_clip(src, m, out, cfg, ws or None)
         m.pop("_keep", None)
         x = m.pop("_x", None) or {}
-        _patch_meta(x.get("meta"), rating=meta.get("rating"), label=meta.get("label"))
+        _patch_meta(x.get("meta"), rating=meta.get("rating"), label=meta.get("label"), record=meta.get("record"))
         if target and os.path.isfile(out):
             x = _swap(out, target, x)
             out = target

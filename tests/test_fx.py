@@ -98,3 +98,18 @@ def test_save_copy_of_clip(tmp_path, monkeypatch):
     assert open(r["path"], "rb").read() == b"video" and r["path"].endswith("мой клип.mp4")
     with pytest.raises(ValueError):
         server.save_copy("c.mp4", "relative.mp4")
+
+
+def test_clip_files_named_by_title(tmp_path):
+    from klipper import core, server
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "Смешной момент.mp4").write_bytes(b"x")  # такое имя уже занято в другой папке
+    f = tmp_path / "v_01.mp4"
+    f.write_bytes(b"x")
+    meta = tmp_path / "v_01.klipper.json"
+    meta.write_text("{}", "utf8")
+    c = {"file": str(f), "title": "Смешной момент.", "meta": str(meta), "thumb": "", "srt": ""}
+    core.title_names([c], str(tmp_path), "v")
+    assert c["file"] == str(tmp_path / "Смешной момент 2.mp4") and c["meta"].endswith("Смешной момент 2.klipper.json")
+    assert server.clip_order(c["file"], c)["record"] == "v"
+    assert core.file_title('a | b: "c"?') == "a b c"

@@ -296,7 +296,7 @@ def make_cover(body):
 def rerender_all(body):
     """Оформление открытого клипа — на остальные клипы той же записи. Моменты и эффекты у каждого свои."""
     first = Path(find_clip(body["file"])["file"]).resolve()
-    record = lambda p: re.sub(r"(_part)?_\d+$", "", p.stem)
+    record = lambda p: clip_order(p, {})["record"]
     look = body.get("settings") or {}
     extra = {k: v for k, v in (body.get("edits") or {}).items() if k in ("speed", "nick", "ad_file", "ad_off", "top_y", "sub_y", "ad_xy", "ad_scale")}
     done, errors = 0, []
@@ -394,7 +394,7 @@ def clip_order(path, c):
         d = {}
     scores = c.get("scores") or d.get("scores") or {}
     rating = c.get("rating") or d.get("rating") or (sum(scores.values()) / len(scores) if scores else 0)
-    name = re.sub(r"(_part)?_\d+$", "", p.stem)
+    name = d.get("record") or re.sub(r"(_part)?_\d+$", "", p.stem)
     return {"group": str(p.parent / name), "record": name, "mtime": p.stat().st_mtime,
             "start": c.get("start") if c.get("start") is not None else d.get("start") or 0, "rating": rating}
 

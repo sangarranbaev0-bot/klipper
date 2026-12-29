@@ -34,5 +34,5 @@ def test_folder_mode_skips_intro(tmp_path):
     cfg = {**core.DEFAULTS, "clips": 1, "subtitles": False, "crf": 36, "pre": 5, "post": 5, "skip_start": 0}
     res = core.run(str(d), str(tmp_path / "out"), cfg, print, lambda p: None, None)
     assert len(res) == 2
-    for c, peak in zip(sorted(res, key=lambda c: c["file"]), (120, 150)):
+    for c, peak in zip(sorted(res, key=lambda c: c["peak"]), (120, 150)):
         assert abs(c["peak"] - peak) <= 6  # а не заставка в начале
