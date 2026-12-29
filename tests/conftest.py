@@ -24,3 +24,13 @@ def make_video(path, env, seconds=None, sr=16000):
                    check=True)
     os.remove(wav)
     return str(path)
+
+
+@pytest.fixture(autouse=True)
+def no_stream_sample(monkeypatch):
+    """Тесты не качают настоящие стримы для предпросмотра."""
+    from klipper import core
+
+    def fetch(path, link):
+        raise RuntimeError("в тестах без сети")
+    monkeypatch.setattr(core, "fetch_sample", fetch)

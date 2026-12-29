@@ -277,7 +277,7 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
  </div>
  <h3 id="momh" hidden>Найденные моменты</h3><div id="moms"></div>
  </div>
- <div class="stage"><div class="frame"><img id="stimg" alt="Кадр будущего клипа" hidden><video id="stv" controls playsinline hidden></video></div><div id="stcap"></div></div>
+ <div class="stage"><div class="frame"><video id="stimg" aria-label="Пример будущего клипа" muted autoplay loop playsinline hidden></video><video id="stv" controls playsinline hidden></video></div><div id="stcap"></div></div>
  <aside id="lp" class="card" aria-label="Быстрые настройки">
   <label style="margin-top:0">Пресет</label><select id="lpset"></select>
   <label>Кадр</label><div class="seg" id="q_layout"><button type="button" data-v="facecam">С вебкой</button><button type="button" data-v="fill">Залипалка</button><button type="button" data-v="center">Без вебки</button><button type="button" data-v="blur">Весь кадр</button><button type="button" data-v="dialog">Диалог</button></div>
@@ -328,7 +328,7 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 <div id="toasts" popover="manual" aria-live="polite"></div>
 <dialog id="set" aria-label="Настройки"><div class="sh"><h3>Все настройки</h3><input id="sq" type="search" placeholder="Найти настройку…" aria-label="Найти настройку" autocomplete="off"><button class="sec" id="setx">К клипам</button></div>
  <nav id="snav" aria-label="Разделы настроек"></nav><div id="panes"></div>
- <aside id="pv"><div class="hint" style="margin:0 0 6px">Так будет выглядеть клип <span id="pvs"></span></div><img id="pvi" alt="Предпросмотр кадра" style="width:100%;aspect-ratio:9/16;object-fit:contain;background:#000;border-radius:var(--r2);border:1px solid var(--line)"></aside></dialog>
+ <aside id="pv"><div class="hint" style="margin:0 0 6px">Так будет выглядеть клип <span id="pvs"></span></div><video id="pvi" aria-label="Пример клипа" muted autoplay loop playsinline style="width:100%;aspect-ratio:9/16;object-fit:contain;background:#000;border-radius:var(--r2);border:1px solid var(--line)"></video><div class="hint" id="pvn"></div></aside></dialog>
 <dialog id="mini"><h3 id="mini_t"></h3><div id="mini_b"></div><div class="bt"><button id="mini_ok"></button><button class="sec" id="mini_x">Отмена</button></div></dialog>
 <dialog id="addlg" aria-labelledby="adh"><h3 id="adh"></h3><div id="adr">
  <label class="chk"><input type="radio" name="adt" value="start"> В начале, с 3-й секунды</label>
@@ -514,8 +514,10 @@ let pvT=0,pvN=0,tBusy=false,tKey='',tN=0;
 const PV=new Set(['Оформление','Уникализация']);
 const setOpen=()=>$('set').open;
 async function pvGo(){if(!setOpen())return;if(tBusy){clearTimeout(pvT);pvT=setTimeout(pvGo,1000);return}
- const n=++pvN;$('pvs').textContent='· обновляю…';const r=await post('/api/preview',{source:$('source').value.trim(),settings:read()});if(n!==pvN)return;
- if(r.error){$('pvs').textContent='· '+r.error;return}$('pvs').textContent='';$('pvi').src=r.file}
+ const n=++pvN;$('pvs').textContent='· обновляю…';const r=await post('/api/preview',{source:$('source').value.trim(),settings:read(),video:true});if(n!==pvN)return;
+ if(r.error){$('pvs').textContent='· '+r.error;return}$('pvs').textContent='';$('pvi').src=r.file;$('pvn').textContent=sampleNote(r);
+ if(r.sample=='loading'){clearTimeout(pvT);pvT=setTimeout(pvGo,5000)}}
+const sampleNote=r=>r.sample=='loading'?'Качаю отрывок стрима, пока показываю заглушку…':r.sample=='failed'?'Отрывок стрима не скачался: проверь интернет и перезапусти программу':''
 function pvShow(){const on=PV.has(cur)&&setOpen();$('set').classList.toggle('wpv',on);if(on){clearTimeout(pvT);pvT=setTimeout(pvGo,150)}
  if(cur=='Оформление'&&setOpen())setTimeout(thumbs,500)}
 // ленивые миниатюры: по одной, предпросмотр отдаёт один и тот же файл, поэтому забираем его сразу
@@ -841,8 +843,8 @@ $('clips').addEventListener('mouseout',e=>{const t=e.target.closest('.th');if(!t
 // --- монтажный стол: кадр, моменты, дорожка ---
 let SEL='',stT=0,stN=0,tlKey='';
 function stPreview(){clearTimeout(stT);stT=setTimeout(async()=>{if(SEL||view!='manual'||tBusy)return;const n=++stN;$('stcap').textContent='Обновляю кадр…';
- try{const r=await post('/api/preview',{source:$('source').value.trim(),settings:read()});if(n!==stN||SEL)return;
-  if(r.error){$('stcap').textContent=r.error;return}$('stimg').src=r.file;$('stimg').hidden=false;$('stv').hidden=true;$('stcap').textContent='Так будет выглядеть клип'}catch(e){$('stcap').textContent=''}},700)}
+ try{const r=await post('/api/preview',{source:$('source').value.trim(),settings:read(),video:true});if(n!==stN||SEL)return;
+  if(r.error){$('stcap').textContent=r.error;return}$('stimg').src=r.file;$('stimg').hidden=false;$('stv').hidden=true;$('stcap').textContent=sampleNote(r)||'Так будет выглядеть клип';if(r.sample=='loading')setTimeout(()=>{if(n===stN)stPreview()},5000)}catch(e){$('stcap').textContent=''}},700)}
 function pick(f){const c=CL.find(x=>x.file==f);SEL=c?f:'';
  if(!c){$('stv').hidden=true;$('stv').removeAttribute('src');stPreview()}else{$('stimg').hidden=true;$('stv').hidden=false;$('stv').src=clipUrl(c.file,c.file);
   $('stv').poster=c.thumb?clipUrl(c.thumb,c.file):'';

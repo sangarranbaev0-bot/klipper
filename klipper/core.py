@@ -1329,17 +1329,59 @@ def sample_video():
     return p
 
 
+SAMPLE_STREAMER = "bratishkinoff"
+SAMPLE_FMT = "bv*[height<=720]+ba/b[height<=720]/b"
+
+
+def stream_sample(source):
+    """(путь, ссылка) образца для предпросмотра: отрывок стрима из вставленной ссылки, иначе bratishkinoff."""
+    link = source if re.match(r"https?://", source or "") else SAMPLE_STREAMER
+    key = hashlib.md5(link.encode("utf8", "replace")).hexdigest()[:8]
+    return os.path.join(os.path.expanduser("~"), f".klipper_sample_{key}.mp4"), link
+
+
+def fetch_sample(path, link):
+    """Качает 10 секунд записи. Берёт место, где видно лицо: стример не всегда в кадре."""
+    from . import dialog, watcher
+    if re.search(r"/videos/\d+|watch\?v=|youtu\.be/|/shorts/", link):
+        url, spots = link, [600]
+    else:
+        kind, ch = watcher.kind(link)
+        _, url, dur = watcher.latest(ch, "videos?filter=archives&sort=time" if kind == "tw" else "streams")[0]
+        spots = [int(dur * f) for f in (0.4, 0.15, 0.65)] if dur > 60 else [0]
+    tmp = path + ".part.d"
+    try:
+        best = None
+        for t in spots:
+            got = download(url, tmp, name=str(t), fmt=SAMPLE_FMT, part=(t, t + 10))
+            best = best or got
+            if dialog.faces(got, 0, 10):
+                best = got
+                break
+        os.replace(best, path)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def preview(src, cfg, out_jpg):
     """Один кадр с текущим оформлением (без распознавания речи: субтитры показываются на примерных словах)."""
-    cfg = shape({**DEFAULTS, **cfg, "crf": 38})
+    video = out_jpg.endswith(".mp4")  # видео: 6 секунд с рекламой, как в готовом клипе
+    cfg = shape({**DEFAULTS, **cfg, "crf": 30 if video else 38})
     if not (src and os.path.isfile(src)):
         src = sample_video()
     d = duration(src)
-    t = 0.0 if d < 5 else min(30.0, d * 0.3)
-    m = {"start": t, "end": min(t + 2.4, d), "part_label": part_label(cfg, 1, 3)}
+    t = 0.0 if d < 8 else min(30.0, d * 0.3)
+    m = {"start": t, "end": min(t + (6 if video else 2.4), d), "part_label": part_label(cfg, 1, 3)}
+    words = [(w, s + k * 2.6, e + k * 2.6) for k in range(3 if video else 1) for w, s, e in SAMPLE_WORDS
+             if e + k * 2.6 <= m["end"] - t] if cfg["subtitles"] else None
+    if video:
+        ad = cfg["ad_file"] if os.path.isfile(cfg["ad_file"] or "") else ""
+        cut_clip(src, m, out_jpg, {**cfg, "ad_file": ad, "intro_file": "", "outro_file": "", "music_file": "",
+                                   "cut_pauses": False}, words)
+        return out_jpg
     tmp = out_jpg + ".mp4"
     try:
-        cut_clip(src, m, tmp, {**cfg, "ad_file": ""}, SAMPLE_WORDS if cfg["subtitles"] else None)
+        cut_clip(src, m, tmp, {**cfg, "ad_file": ""}, words)
         at = max(0.0, min(0.9, duration(tmp) - 0.2))  # у очень короткого видео кадр берём раньше
         subprocess.run([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-ss", str(at), "-i", tmp,
                         "-frames:v", "1", "-q:v", "4", out_jpg], check=True, **NO_WINDOW)

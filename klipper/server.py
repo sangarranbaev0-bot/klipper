@@ -19,6 +19,28 @@ watch = {"w": None}
 HISTORY = Path.home() / ".klipper_history.json"
 LOG = Path.home() / ".klipper_log.txt"
 PREVIEW_LOCK = threading.Lock()
+SAMPLES = {}  # путь образца → "loading" или "failed"
+
+
+def sample_for(source):
+    """Что показать в живом предпросмотре: свой файл или отрывок стрима (качается в фоне). (источник, состояние)."""
+    if source and os.path.isfile(source):
+        return source, ""
+    path, link = core.stream_sample(source)
+    if os.path.isfile(path):
+        return path, ""
+    if path not in SAMPLES:
+        SAMPLES[path] = "loading"
+
+        def get():
+            try:
+                core.fetch_sample(path, link)
+                SAMPLES.pop(path, None)
+            except Exception as e:
+                SAMPLES[path] = "failed"  # повторим после перезапуска программы
+                log_line("Отрывок стрима для предпросмотра не скачался: " + safe.redact(e)[:200])
+        threading.Thread(target=get, daemon=True).start()
+    return "", SAMPLES.get(path, "")
 queue = []  # [{"source","settings"}] очередь на нарезку, идёт по одному
 
 
@@ -355,11 +377,20 @@ def set_watch(on):
         watch["w"].start()
 
 
-def presets():
+BUILTIN_PRESETS = {name: {"layout": layout, "subtitles": True, "sub_style": style} for name, layout, style in (
+    ("Стример + игра", "facecam", "classic"), ("Стример + игра + залипалка", "facecam+fill", "yellow"),
+    ("Только экран", "center", "box"), ("Весь кадр", "blur", "minimal"), ("Диалог", "dialog", "karaoke"))}
+
+
+def own_presets():
     try:
         return json.loads(PRESETS.read_text("utf8"))
     except Exception:
         return {}
+
+
+def presets():
+    return {**BUILTIN_PRESETS, **own_presets()}
 
 
 # ключи, которые входят в пресет оформления (не токены и не каналы)
@@ -638,7 +669,10 @@ class H(BaseHTTPRequestHandler):
             self.end_headers()
             return self.wfile.write(r.stdout)
         if path.startswith("/preview/"):
-            return self.send_file(Path.home() / ".klipper_preview.jpg")
+            name = path[len("/preview/"):]
+            if not re.fullmatch(r"\.klipper_preview(_\d+)?\.(mp4|jpg)", name):
+                name = ".klipper_preview.jpg"
+            return self.send_file(Path.home() / name)
         if path.startswith("/test/"):
             return self.send_file(Path.home() / ".klipper_test.mp4")
         if path.startswith("/edsrc/"):  # исходник клипа для редактора: только тот, что записан в данных своего клипа
@@ -749,10 +783,20 @@ class H(BaseHTTPRequestHandler):
             set_autostart(bool(body["on"]))
             return self.send_json({"ok": True})
         if self.path == "/api/preview":
+            src, state = body.get("source", "").strip().strip('"'), ""
+            name = ".klipper_preview.jpg"
+            if body.get("video"):
+                src, state = sample_for(src)
+                name = f".klipper_preview_{time.time_ns()}.mp4"
             with PREVIEW_LOCK:  # один кадр за раз, чтобы не грузить компьютер
-                core.preview(body.get("source", "").strip().strip('"'), merge_settings(body.get("settings", {})),
-                             str(Path.home() / ".klipper_preview.jpg"))
-            return self.send_json({"file": "/preview/" + str(time.time())})
+                core.preview(src, merge_settings(body.get("settings", {})), str(Path.home() / name))
+                if body.get("video"):
+                    for old in sorted(Path.home().glob(".klipper_preview_*.mp4"))[:-3]:
+                        try:
+                            old.unlink()
+                        except OSError:  # ещё играет в окне
+                            pass
+            return self.send_json({"file": "/preview/" + name, "sample": state})
         if self.path == "/api/test_render":
             src = body["source"].strip().strip('"')
             if not os.path.isfile(src):
@@ -828,12 +872,12 @@ class H(BaseHTTPRequestHandler):
                                  args=(load_settings(),), daemon=True).start()
             return self.send_json({"ok": True})
         if self.path == "/api/preset":
-            p = presets()
+            p = own_presets()
             p[body["name"]] = safe.clean_settings({k: body["settings"][k] for k in LOOK if k in body["settings"]}, core.DEFAULTS)
             safe.write_json(PRESETS, p)
             return self.send_json({"ok": True})
         if self.path == "/api/preset/delete":
-            p = presets()
+            p = own_presets()
             p.pop(body["name"], None)
             safe.write_json(PRESETS, p)
             return self.send_json({"ok": True})

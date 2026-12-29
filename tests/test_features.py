@@ -1,3 +1,4 @@
+import time
 import pathlib
 import sys
 """Новые функции клиппера: автозумы, стили субтитров, паузы, хук, звук, вставки, поиск, метаданные, rerender, сигналы."""
@@ -645,3 +646,26 @@ def test_pace_from_log(monkeypatch, tmp_path):
     assert len(server.job["pace"]) == 1
     server.log_line("Клип 2/5 готов (без субтитров)")
     assert server.job["pace"][1:3] == [2, 5]
+
+
+def test_sample_source_and_video_preview(tmp_path, monkeypatch):
+    from klipper import core, server
+    assert core.stream_sample("")[1] == "bratishkinoff"
+    assert core.stream_sample("https://www.twitch.tv/buster")[1].endswith("buster")
+    monkeypatch.setattr(core, "stream_sample", lambda s: (str(tmp_path / "s.mp4"), "x"))
+    monkeypatch.setattr(core, "fetch_sample", lambda path, link: open(path, "w").close())
+    monkeypatch.setattr(server, "SAMPLES", {})
+    assert server.sample_for("")[0] == ""
+    for _ in range(100):
+        if server.sample_for("")[0]:
+            break
+        time.sleep(0.05)
+    assert server.sample_for("")[0] == str(tmp_path / "s.mp4")
+    out = str(tmp_path / "p.mp4")
+    core.preview("", {**core.DEFAULTS, "layout": "facecam"}, out)
+    assert 5 < core.duration(out) < 7
+
+
+def test_builtin_presets():
+    from klipper import server
+    assert server.presets()["Диалог"]["layout"] == "dialog"
