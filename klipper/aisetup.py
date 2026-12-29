@@ -6,6 +6,7 @@ from urllib.parse import urlparse
 BASE = "http://127.0.0.1:11434"
 MODEL = "qwen2.5:3b"
 STRONG = "qwen2.5:7b"  # для видеокарт NVIDIA от 8 ГБ
+VISION = "qwen2.5vl:3b"  # видит картинку; тоже только для таких карт, на слабых это минуты на кадр
 SRC = {"win32": ("https://github.com/ollama/ollama/releases/latest/download/OllamaSetup.exe", "OllamaSetup.exe"),
        "darwin": ("https://github.com/ollama/ollama/releases/latest/download/Ollama-darwin.zip", "Ollama-darwin.zip")}
 HOSTS = ("github.com", "githubusercontent.com")

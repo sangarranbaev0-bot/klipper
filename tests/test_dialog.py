@@ -211,3 +211,24 @@ def test_library_lists_saved_clips_only(tmp_path, monkeypatch):
     finally:
         srv.shutdown()
     assert [(c["rel"], c["thumb"]) for c in json.loads(got)["clips"]] == [("nick/a.mp4", "nick/a.jpg")]
+
+
+def test_source_is_what_moves_with_the_sound(tmp_path, monkeypatch):
+    # большой предмет слева мелькает в тишине, маленький справа — в такт звуку
+    src = str(tmp_path / "c.mp4")
+    box = "drawbox=x={}:y=240:w={}:h={}:color=white:t=fill:enable='{}(mod(t,1),0.5)*lt(mod(n,4),2)'"
+    subprocess.run([core.ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=black:s=960x540:r=16:d=8",
+                    "-f", "lavfi", "-i", "aevalsrc=sin(880*2*PI*t)*lt(mod(t\\,1)\\,0.5):d=8",
+                    "-vf", box.format(150, 80, 80, "gte") + "," + box.format(750, 60, 60, "lt"),
+                    "-shortest", "-pix_fmt", "yuv420p", src], check=True)
+    monkeypatch.setattr(dialog, "faces", lambda *a: [])
+    boxes, cuts = dialog.plan(src, 0, 8)
+    assert boxes[cuts[-1][1]][0] > 640, (boxes, cuts)
+
+
+def test_screen_is_seen_only_when_enabled(tmp_path, monkeypatch):
+    monkeypatch.setattr(core.extras, "see", lambda jpg, cfg: "кадр" if jpg[:2] == b"\xff\xd8" else "")
+    src = str(tmp_path / "v.mp4")
+    subprocess.run([core.ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=red:s=320x240:d=2",
+                    "-pix_fmt", "yuv420p", src], check=True)
+    assert core.screen_text(src, 1, {"vision": True}) == "кадр" and core.screen_text(src, 1, {}) == ""

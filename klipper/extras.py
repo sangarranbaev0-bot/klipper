@@ -376,6 +376,8 @@ def ai_improve(text, cfg, scores=None):
                   "Без хештегов. Пиши на языке расшифровки. Ещё оцени сам фрагмент от 1 до 10: interest (насколько интересно смотреть) "
                   "и completeness (законченная ли это мысль, понятна ли без остального стрима). Верни ТОЛЬКО JSON "
                   "{\"title\":\"...\",\"description\":\"...\",\"interest\":0,\"completeness\":0}.\nРасшифровка: " + text)
+        if cfg.get("_screen"):
+            prompt += "\nНа экране в это время: " + str(cfg["_screen"])
         r = _generate(base, {"model": str(cfg.get("ollama_model") or "qwen2.5:3b"), "prompt": prompt, "stream": False,
                              "format": "json", "keep_alive": "10m", "options": {"temperature": 0.95, "repeat_penalty": 1.15, **_dev(cfg)}}, 180)  # первый ответ ждёт загрузку модели
         d = json.loads(r.json()["response"])
@@ -407,6 +409,22 @@ def ollama_ready(cfg):
         return bool(base) and requests.get(base + "/api/tags", timeout=2).ok
     except Exception:
         return False
+
+
+def see(jpg, cfg):
+    """Что происходит на кадре, одной фразой (локальная модель со зрением). Ошибка: пустая строка."""
+    try:
+        import base64
+        from . import aisetup
+        base = _ollama(cfg)
+        if not base or not jpg:
+            return ""
+        r = _generate(base, {"model": aisetup.VISION, "stream": False, "keep_alive": "1m",
+                             "prompt": "Опиши по-русски одним коротким предложением, что происходит на этом кадре стрима.",
+                             "images": [base64.b64encode(jpg).decode()], "options": {"num_predict": 60, "temperature": 0}}, 90)
+        return str(r.json()["response"]).strip()[:200]
+    except Exception:
+        return ""
 
 
 def ai_rate(text, cfg):

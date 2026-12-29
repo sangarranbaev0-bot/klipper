@@ -132,7 +132,8 @@ def use_device(cfg):
 HW = {"h264_nvenc": "-preset p4 -rc vbr -cq {q} -b:v 0", "h264_qsv": "-global_quality {q}",
       "h264_amf": "-rc cqp -qp_i {q} -qp_p {q}",
       # кодировщик через Windows: работает на старых драйверах NVIDIA и AMD, где новые nvenc/amf уже не запускаются
-      "h264_mf": "-hw_encoding 1 -rate_control quality -quality {best}"}
+      "h264_mf": "-hw_encoding 1 -rate_control quality -quality {best}",
+      "h264_videotoolbox": "-q:v {best}"}  # Mac: аппаратный кодировщик чипов Apple
 
 
 @lru_cache(maxsize=1)
@@ -692,6 +693,12 @@ def fetch_later(name):
         _fetching[name].start()
 
 
+def cpu_threads():
+    """Потоки распознавания: примерно по числу настоящих ядер (по умолчанию всегда 4, на больших процессорах это мало)."""
+    n = os.cpu_count() or 4
+    return max(min(4, n), n // 2)
+
+
 def _cuda_dlls():
     """Библиотеки CUDA для распознавания берём из установленной Ollama: своих в программе нет (это сотни мегабайт)."""
     d = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Ollama", "lib", "ollama", "cuda_v12")
@@ -721,7 +728,7 @@ def _whisper(name):
                             raise
                 _models[name] = m
             except Exception:
-                _models[name] = WhisperModel(name_src, device="cpu", compute_type="int8")
+                _models[name] = WhisperModel(name_src, device="cpu", compute_type="int8", cpu_threads=cpu_threads())
         return _models[name]
 
 
@@ -1122,6 +1129,8 @@ def _finalize(src, out, m, raw, words, x, cfg, rm, warn):
     from .safe import write_json
     base = os.path.splitext(out)[0]
     scores = measure(x, src)
+    if words and cfg["ai_text"]:
+        cfg = {**cfg, "_screen": screen_text(src, (m["start"] + m["end"]) / 2, cfg)}
     title, desc, tags, _ = describe(words, cfg, scores)
     res = {"scores": scores, "title": title, "description": desc, "tags": tags, "thumb": "", "srt": "",
            "meta": meta_path_for(out)}
@@ -1543,9 +1552,25 @@ def _ai_order(cand):
     cand.sort(key=lambda m: -(0.6 * (m.get("ai") or 5) / 10 + 0.4 * m["score"] / top))
 
 
+def screen_text(src, t, cfg):
+    """Что на экране в момент t. Только когда модель со зрением включена для этой нарезки."""
+    if not cfg.get("vision"):
+        return ""
+    jpg = subprocess.run([ffmpeg_exe(), "-loglevel", "error", "-ss", str(max(0.0, t)), "-i", src, "-frames:v", "1",
+                          "-vf", "scale=640:-2", "-f", "mjpeg", "-"], capture_output=True, **NO_WINDOW).stdout
+    return extras.see(jpg, cfg)
+
+
 def _ai_rerank(cand, source, cfg, dur, log, cancel, progress=None):
     """ИИ (локальная Ollama) читает речь вокруг каждого кандидата и переставляет их: 60% оценка ИИ, 40% звук.
     Два сбоя подряд или 15 минут: останавливаемся и оставляем выбор по звуку."""
+    screens = {}
+    if cfg.get("vision"):  # сначала все кадры, потом все тексты: иначе модели перезагружаются на каждом моменте
+        log("ИИ смотрит, что на экране…")
+        for i, m in enumerate(cand):
+            if cancel and cancel.is_set():
+                raise InterruptedError
+            screens[i] = screen_text(source, m.get("peak", m["start"]), cfg)
     t0, miss = time.time(), 0
     for i, m in enumerate(cand, 1):
         if cancel and cancel.is_set():
@@ -1557,7 +1582,8 @@ def _ai_rerank(cand, source, cfg, dur, log, cancel, progress=None):
             progress(0.45 + 0.2 * i / len(cand))
         try:
             raw = transcribe_clip(source, max(0.0, m["start"]), min(dur, m["end"]), cfg)
-            m["ai"] = extras.ai_rate(" ".join(w for w, _, _ in raw), cfg)
+            seen = screens.get(i - 1)
+            m["ai"] = extras.ai_rate(" ".join(w for w, _, _ in raw) + (f"\nНа экране: {seen}" if seen else ""), cfg)
         except Exception:
             m["ai"] = None
         miss = miss + 1 if m["ai"] is None else 0
@@ -1650,6 +1676,12 @@ def run(source, out_dir, cfg, log, progress, cancel):
             and cfg["ollama_model"] != aisetup.best_model() and aisetup.has_model(aisetup.MODEL):  # ИИ стоит, а сильной модели ещё нет
         log("Для мощной видеокарты в фоне качается ИИ посильнее (4,7 ГБ), заработает со следующей нарезки")
         aisetup.pull_later(aisetup.best_model())
+    cfg["vision"] = False
+    if (cfg["ai_pick"] or cfg["ai_text"]) and cfg["device"] != "cpu" and aisetup.best_model() == aisetup.STRONG:
+        cfg["vision"] = aisetup.has_model(aisetup.VISION)
+        if not cfg["vision"] and aisetup.has_model(aisetup.MODEL):
+            log("В фоне качается ИИ, который видит картинку (3,2 ГБ), заработает в одной из следующих нарезок")
+            aisetup.pull_later(aisetup.VISION)
     if os.path.isdir(source):  # папка с сериями или видео: режем каждый файл по очереди
         vids = sorted(f for f in os.listdir(source) if f.lower().endswith((".mp4", ".mkv", ".mov", ".avi", ".webm", ".ts")))
         if not vids:
@@ -1802,7 +1834,8 @@ def run(source, out_dir, cfg, log, progress, cancel):
     log(f"Кандидатов: {len(cand)}. Режу клипы…")
     snap = cfg["snap_phrases"] and cfg["mode"] != "parts"
     # два клипа режутся одновременно только на 4+ ядрах: энкодер x264 и так занимает все ядра
-    workers = 2 if cfg["device"] == "both" or (os.cpu_count() or 1) >= 4 else 1
+    cores = os.cpu_count() or 1
+    workers = 3 if cores >= 12 else 2 if cfg["device"] == "both" or cores >= 4 else 1
     done, jobs, failed = [], [], []
     comp = cfg["video_format"] == "compilation"
     said, once = {}, {}

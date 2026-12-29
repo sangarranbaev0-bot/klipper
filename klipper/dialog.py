@@ -47,24 +47,6 @@ def faces(src, a, dur):
     return sorted(tuple(int(v) for v in np.median(np.array(g), axis=0)) for g in keep)
 
 
-def mouth_motion(src, a, dur, boxes):
-    """Насколько шевелится рот каждого, по полсекунды. Движение всей головы вычитается (по области глаз)."""
-    prev, rows = None, []
-    for img in _frames(src, a, dur, FPS):
-        img = img.astype(np.int16)
-        row = [0.0] * len(boxes)
-        if prev is not None:
-            d = np.abs(img - prev)
-            for i, (x, y, w, h) in enumerate(boxes):
-                mouth = d[y + h * 62 // 100:y + h * 95 // 100, x + w // 4:x + w * 3 // 4]
-                eyes = d[y + h // 5:y + h // 2, x + w // 8:x + w * 7 // 8]
-                row[i] = max(0.0, float(mouth.mean() - .6 * eyes.mean()))
-        rows.append(row)
-        prev = img
-    n = len(rows) // STEP
-    return np.array(rows[:n * STEP]).reshape(n, STEP, len(boxes)).mean(axis=1) if n else np.zeros((0, len(boxes)))
-
-
 def motion_curve(src, a, dur):
     """Сколько меняется картинка, по кадрам (FPS в секунду). Для вырезки пауз."""
     prev, out = None, []
@@ -75,21 +57,44 @@ def motion_curve(src, a, dur):
     return np.array(out)
 
 
-def motion_spots(src, a, dur):
-    """Где в кадре что-то происходит, по полсекунды: (x, y, w, h) или None. Годится для людей в масках, предметов и действий."""
+def analyze(src, a, dur, boxes, sound):
+    """Один проход по видео, каждые полсекунды: насколько шевелится рот каждого и где в кадре источник звука.
+    sound: громкость по кадрам (FPS в секунду). Источник: то, что движется в такт звуку, годится для масок и предметов.
+    Возвращает (scores [шаги × люди], [(x, y, w, h) или None])."""
     import cv2
-    prev, acc, k, out = None, np.zeros((54, 96), np.float32), 0, []
-    for img in _frames(src, a, dur, FPS):
+    prev, psmall, rows, spots, hist = None, None, [], [], []
+    for n, img in enumerate(_frames(src, a, dur, FPS)):
+        img = img.astype(np.int16)
         small = cv2.resize(img, (96, 54), interpolation=cv2.INTER_AREA).astype(np.float32)
+        row, diff = [0.0] * len(boxes), np.zeros_like(small)
         if prev is not None:
-            acc += np.abs(small - prev)
-        prev, k = small, k + 1
-        if k % STEP == 0:
-            m = cv2.blur(np.maximum(acc / STEP - np.median(acc) / STEP, 0), (11, 11))  # общий сдвиг камеры не в счёт
-            _, peak, _, (x, y) = cv2.minMaxLoc(m)
-            out.append((x * 10 - 60, y * 10 - 60, 120, 120) if peak > max(3.0, 3 * float(m.mean())) else None)
-            acc[:] = 0
-    return out
+            d, diff = np.abs(img - prev), np.abs(small - psmall)
+            for i, (x, y, w, h) in enumerate(boxes):  # движение всей головы вычитается (по области глаз)
+                mouth = d[y + h * 62 // 100:y + h * 95 // 100, x + w // 4:x + w * 3 // 4]
+                eyes = d[y + h // 5:y + h // 2, x + w // 8:x + w * 7 // 8]
+                row[i] = max(0.0, float(mouth.mean() - .6 * eyes.mean()))
+        prev, psmall = img, small
+        rows.append(row)
+        hist = (hist + [(diff, float(sound[n]) if n < len(sound) else 0.0)])[-16:]  # последние 2 с
+        if (n + 1) % STEP:
+            continue
+        move = np.mean([d_ for d_, _ in hist[-STEP:]], axis=0)
+        m = cv2.blur(np.maximum(move - np.median(move), 0), (11, 11))  # общий сдвиг камеры не в счёт
+        _, peak, _, (x, y) = cv2.minMaxLoc(m)
+        if peak <= max(3.0, 3 * float(m.mean())):
+            spots.append(None)
+            continue
+        e = np.array([v for _, v in hist])
+        if len(e) >= 8 and e.std() > .15 * e.mean() + 1e-6:  # звук меняется: ищем, что движется вместе с ним
+            stack = np.stack([d_ for d_, _ in hist])
+            stack = stack - stack.mean(axis=0)
+            e = e - e.mean()
+            corr = np.tensordot(e, stack, 1) / (np.sqrt((stack ** 2).sum(axis=0) * (e ** 2).sum()) + 1e-6)
+            _, _, _, (x, y) = cv2.minMaxLoc(m * (.15 + cv2.blur(np.maximum(corr, 0), (7, 7))))
+        spots.append((x * 10 - 60, y * 10 - 60, 120, 120))
+    k = len(rows) // STEP
+    scores = np.array(rows[:k * STEP]).reshape(k, STEP, len(boxes)).mean(axis=1) if k else np.zeros((0, len(boxes)))
+    return scores, spots
 
 
 def shots(targets):
@@ -103,7 +108,7 @@ def shots(targets):
         return [], []
     boxes, cuts, cur, last = [first], [(0.0, 0)], first, 0
     for i, t in enumerate(targets):
-        nxt = targets[i + 1] if i + 1 < len(targets) else t
+        nxt = targets[i + 1] if i + 1 < len(targets) else None  # одна последняя проверка не повод переключаться
         if t and nxt and i - last >= HOLD and far(t, cur) and not far(t, nxt):
             j = next((j for j, box in enumerate(boxes) if not far(t, box)), None)
             if j is None:
@@ -118,11 +123,11 @@ def plan(src, a, b):
     """Куда и когда смотрит кадр: сначала говорящее лицо, иначе место, где что-то происходит."""
     dur = b - a
     people = faces(src, a, dur)
-    spots = motion_spots(src, a, dur)
-    scores = mouth_motion(src, a, dur, people) if people else np.zeros((len(spots), 0))
-    n = min(len(scores), len(spots))
     x = core.extras.decode(src, a, dur)
-    rms = np.array([np.sqrt(np.mean(c * c)) if c.size else 0.0 for c in np.array_split(x, n)]) if n and x.size else np.ones(n)
+    sound = np.array([np.sqrt(np.mean(c * c)) if c.size else 0.0 for c in np.array_split(x, max(1, int(dur * FPS)))])
+    scores, spots = analyze(src, a, dur, people, sound)
+    n = len(spots)
+    rms = sound[:n * STEP].reshape(n, -1).mean(axis=1) if n and sound.size >= n * STEP else np.ones(n)
     loud = rms > max(float(rms.mean()) * .5, 1e-3) if n else []
     targets = []
     for i in range(n):
