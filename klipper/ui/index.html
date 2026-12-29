@@ -1042,8 +1042,11 @@ const wholeDl=s=>(s.log||[]).slice(-1).some(l=>l.startsWith('Скачано '))&
 const fdur=t=>{t=Math.max(0,Math.floor(t));const h=Math.floor(t/3600),m=Math.floor(t%3600/60);return (h?h+' ч ':'')+(h||m?m+' мин ':'')+t%60+' с'};
 function etaText(s){const p=s.progress||0,e=Math.max(0,Date.now()/1000-(s.t0||Date.now()/1000)),l=(s.log||[]).slice(-1)[0]||'',
  run='прошло '+fdur(e),dl=l.startsWith('Скачано ')?l+' · ':'';
- if(p>.98)return 'Почти готово · '+run;if(p<.04||e<8||wholeDl(s))return dl+run;
- return dl+run+' · осталось примерно '+fdur(e*(1-p)/p)}
+ if(p>.98)return 'Почти готово · '+run;if(wholeDl(s)||!s.pace)return dl+run; // до монтажа скорость неизвестна: не гадаем
+ const [r0,k,n,tk]=s.pace;
+ if(!k)return dl+run+' · остаток посчитаю после первого клипа';
+ const per=(tk-r0)/k,rest=per*(n-k)-(Date.now()/1000-tk); // по готовым клипам: между ними время только убывает
+ return dl+run+(n>k?' · осталось примерно '+fdur(Math.max(rest,per*.1)):'')}
 function linkProg(s){const a=$('lpst');if(!a)return;a.textContent=stageText(s);$('lpbar').style.width=Math.round((s.progress||0)*100)+'%';$('lpeta').textContent=etaText(s)+' · готово '+((s.progress||0)*100).toFixed(1)+'%'}
 function aiUi(a){const b=$('aib');if(!b||!a)return;
  if(a.state=='work'){b.innerHTML=`ИИ ставится: ${a.pct}% · ${esc(a.text)}`;return}

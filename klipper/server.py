@@ -43,6 +43,11 @@ def log_line(s):
         job["log"][-1] = s  # счётчик обновляется на месте, журнал не растёт
         return
     job["log"].append(s)
+    # темп нарезки: по нему интерфейс считает остаток [начало, готово, всего, когда готов последний]
+    if s.startswith("Кандидатов: "):
+        job["pace"] = [time.time()]
+    elif (m := re.match(r"Клип (\d+)/(\d+) готов", s)) and job.get("pace"):
+        job["pace"] = [job["pace"][0], int(m[1]), int(m[2]), time.time()]
     with open(LOG, "a", encoding="utf8") as f:
         f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + s + "\n")
 
@@ -269,7 +274,7 @@ def start_job(body):
         ad = body.get("ad")
         if isinstance(ad, dict):  # выбор из окна перед нарезкой
             cfg = core.pick_ad(cfg, str(ad.get("time")), str(ad.get("file") or "").strip().strip('"'), ad.get("pause"), ad.get("scale"))
-        job.update(running=True, log=[], progress=0.0, clips=[], error=None, signal=None, link=cfg.get("link", ""), t0=time.time())
+        job.update(running=True, log=[], progress=0.0, clips=[], error=None, signal=None, link=cfg.get("link", ""), t0=time.time(), pace=None)
         cancel.clear()
         cfg = {**cfg, "_on_signal": lambda g: job.update(signal=g)}  # дорожка стрима для интерфейса
 
@@ -317,7 +322,7 @@ def run_blocking(url, cfg):
     while True:
         with lock:
             if not job["running"]:
-                job.update(running=True, log=[], progress=0.0, clips=[], error=None, signal=None, link=cfg.get("link", ""), t0=time.time())
+                job.update(running=True, log=[], progress=0.0, clips=[], error=None, signal=None, link=cfg.get("link", ""), t0=time.time(), pace=None)
                 break
         time.sleep(5)
     cancel.clear()

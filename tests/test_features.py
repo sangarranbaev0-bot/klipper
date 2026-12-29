@@ -634,3 +634,14 @@ def test_find_cam(monkeypatch):
     assert x + w <= 1 and y + h <= 1 and x <= 840 / 960 <= x + w and y <= 440 / 540 <= y + h
     monkeypatch.setattr(dialog, "faces", lambda *a: [(60, 40, 60, 60)])  # лицо в настроенном окне
     assert core.find_cam("x", 0, 5, default) == default
+
+
+def test_pace_from_log(monkeypatch, tmp_path):
+    from klipper import server
+    monkeypatch.setattr(server, "LOG", tmp_path / "log.txt")
+    monkeypatch.setitem(server.job, "log", [])
+    monkeypatch.setitem(server.job, "pace", None)
+    server.log_line("Кандидатов: 5. Режу клипы…")
+    assert len(server.job["pace"]) == 1
+    server.log_line("Клип 2/5 готов (без субтитров)")
+    assert server.job["pace"][1:3] == [2, 5]
