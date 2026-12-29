@@ -15,6 +15,9 @@ from test_core import burst_env
 BASE = {**core.DEFAULTS, "subtitles": False, "crf": 36}
 
 
+from klipper import core as _core
+REAL_FETCH = _core.fetch_sample  # conftest подменяет загрузку в каждом тесте
+
 def size(p):
     r = subprocess.run([core.ffmpeg_exe(), "-hide_banner", "-i", p], capture_output=True, text=True)
     import re
@@ -692,3 +695,24 @@ def test_chat_asks_whole_seconds(monkeypatch):
     monkeypatch.setattr(chat.requests, "post", post)
     assert chat.fetch("1", 40.5) == [2, 7]
     assert all(type(a) is int for a in asked)
+
+
+def test_sample_skips_broken_and_uses_clips(tmp_path, monkeypatch):
+    from klipper import core, dialog, watcher
+    asked = []
+    monkeypatch.setattr(watcher, "latest", lambda url, tab: [("1", url + "/a", 100), ("2", url + "/b", 100)])
+
+    def download(url, folder, name="", fmt="", part=None):
+        asked.append((url, part))
+        if url.endswith("/a"):
+            raise RuntimeError("only for subscribers")
+        os.makedirs(folder, exist_ok=True)
+        p = os.path.join(folder, name + ".mp4")
+        open(p, "w").close()
+        return p
+    monkeypatch.setattr(core, "download", download)
+    monkeypatch.setattr(core, "duration", lambda p: 30)
+    monkeypatch.setattr(dialog, "faces", lambda *a: [(1, 1, 50, 50)])
+    REAL_FETCH(str(tmp_path / "s.mp4"), "bratishkinoff")
+    assert os.path.isfile(tmp_path / "s.mp4") and asked == [("https://www.twitch.tv/bratishkinoff/a", None),
+                                                           ("https://www.twitch.tv/bratishkinoff/b", None)]

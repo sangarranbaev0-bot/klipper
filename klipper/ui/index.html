@@ -542,7 +542,7 @@ async function pvGo(){if(!setOpen())return;if(tBusy){clearTimeout(pvT);pvT=setTi
  const n=++pvN;$('pvs').textContent='· обновляю…';const r=await post('/api/preview',{source:$('source').value.trim(),settings:read(),video:true});if(n!==pvN)return;
  if(r.error){$('pvs').textContent='· '+r.error;return}$('pvs').textContent='';$('pvi').src=r.file;$('pvn').textContent=sampleNote(r);
  if(r.sample=='loading'){clearTimeout(pvT);pvT=setTimeout(pvGo,5000)}}
-const sampleNote=r=>r.sample=='loading'?'Качаю отрывок стрима, пока показываю заглушку…':r.sample=='failed'?'Отрывок стрима не скачался: проверь интернет и перезапусти программу':''
+const sampleNote=r=>{const st=r.own?'пока показываю твой прошлый стрим':'пока показываю заглушку';return r.sample=='loading'?'Качаю отрывок стрима bratishkinoff, '+st+'…':r.sample=='failed'?'Отрывок стрима не скачался ('+(r.why||'нет связи')+'), '+st+'. Повторю через минуту.':''}
 function pvShow(){const on=PV.has(cur)&&setOpen();$('set').classList.toggle('wpv',on);if(on){clearTimeout(pvT);pvT=setTimeout(pvGo,150)}
  if(cur=='Оформление'&&setOpen())setTimeout(thumbs,500)}
 // ленивые миниатюры: по одной, предпросмотр отдаёт один и тот же файл, поэтому забираем его сразу
@@ -880,10 +880,11 @@ $('clips').addEventListener('change',e=>{if(!e.target.classList.contains('kp'))r
 $('clips').addEventListener('mouseover',e=>{const t=e.target.closest('.th');if(!t)return;const v=t.querySelector('video');v.muted=true;if(v.paused){const p=v.play();if(p&&p.catch)p.catch(()=>{})}});
 $('clips').addEventListener('mouseout',e=>{const t=e.target.closest('.th');if(!t||t.contains(e.relatedTarget))return;const v=t.querySelector('video');v.pause();try{v.currentTime=0}catch(x){}});
 // --- монтажный стол: кадр, моменты, дорожка ---
-let SEL='',stT=0,stN=0,tlKey='';
-function stPreview(){clearTimeout(stT);stT=setTimeout(async()=>{if(SEL||view!='manual'||tBusy)return;const n=++stN;$('stcap').textContent='Обновляю кадр…';
+let SEL='',stT=0,stN=0,tlKey='',stWait=false;
+function stPreview(){clearTimeout(stT);stT=setTimeout(async()=>{if(SEL||view!='manual'||tBusy)return;const n=++stN;if(!stWait)$('stcap').textContent='Обновляю кадр…'; // пока качается отрывок, подпись об этом не стирается
+
  try{const r=await post('/api/preview',{source:$('source').value.trim(),settings:read(),video:true});if(n!==stN||SEL)return;
-  if(r.error){$('stcap').textContent=r.error;return}$('stimg').src=r.file;$('stimg').hidden=false;$('stv').hidden=true;$('stcap').textContent=sampleNote(r)||'Так будет выглядеть клип';if(r.sample=='loading')setTimeout(()=>{if(n===stN)stPreview()},5000)}catch(e){$('stcap').textContent=''}},700)}
+  if(r.error){$('stcap').textContent=r.error;return}$('stimg').src=r.file;$('stimg').hidden=false;$('stv').hidden=true;$('stcap').textContent=sampleNote(r)||'Так будет выглядеть клип';stWait=!!r.sample;if(r.sample)setTimeout(()=>{if(n===stN)stPreview()},r.sample=='loading'?5000:65000)}catch(e){$('stcap').textContent=''}},700)}
 function pick(f){const c=CL.find(x=>x.file==f);SEL=c?f:'';
  if(!c){$('stv').hidden=true;$('stv').removeAttribute('src');stPreview()}else{$('stimg').hidden=true;$('stv').hidden=false;$('stv').src=clipUrl(c.file,c.file);
   $('stv').poster=c.thumb?clipUrl(c.thumb,c.file):'';

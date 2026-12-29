@@ -1360,24 +1360,59 @@ def stream_sample(source):
     return os.path.join(os.path.expanduser("~"), f".klipper_sample_{key}.mp4"), link
 
 
-def fetch_sample(path, link):
-    """Качает 10 секунд записи. Берёт место, где видно лицо: стример не всегда в кадре."""
-    from . import dialog, watcher
+def _sample_candidates(link):
+    """Откуда взять отрывок: (адрес, отрезки; None — ролик целиком). У Twitch сначала клипы: они открыты всем
+    и маленькие, а записи бывают только для подписчиков. Если канал из ссылки не отдаёт ничего, берём bratishkinoff."""
+    from . import watcher
     if re.search(r"/videos/\d+|watch\?v=|youtu\.be/|/shorts/", link):
-        url, spots = link, [600]
+        yield link, [(600, 610), (0, 10)]
     else:
-        kind, ch = watcher.kind(link)
-        _, url, dur = watcher.latest(ch, "videos?filter=archives&sort=time" if kind == "tw" else "streams")[0]
-        spots = [int(dur * f) for f in (0.4, 0.15, 0.65)] if dur > 60 else [0]
+        kind, url = watcher.kind(link)
+        tabs = ["clips?range=all", "videos?filter=archives&sort=time"] if kind == "tw" else ["streams", "videos"]
+        for tab in tabs:
+            try:
+                found = watcher.latest(url, tab)[:3]
+            except Exception as e:
+                yield e, None
+                continue
+            for _, u, dur in found:
+                if tab.startswith("clips"):
+                    yield u, [None]
+                else:
+                    a = int((dur or 0) * .4)
+                    yield u, [(a, a + 10)]
+    if link != SAMPLE_STREAMER:
+        yield from _sample_candidates(SAMPLE_STREAMER)
+
+
+def fetch_sample(path, link):
+    """Качает отрывок стрима. Берёт тот, где видно лицо: стример не всегда в кадре. Неудачные пропускает."""
+    from . import dialog
     tmp = path + ".part.d"
+    best, error, got_n = None, None, 0
     try:
-        best = None
-        for t in spots:
-            got = download(url, tmp, name=str(t), fmt=SAMPLE_FMT, part=(t, t + 10))
-            best = best or got
-            if dialog.faces(got, 0, 10):
-                best = got
-                break
+        for url, spots in _sample_candidates(link):
+            if isinstance(url, Exception):
+                error = url
+                continue
+            for part in spots:
+                try:
+                    got = download(url, tmp, name=str(got_n), fmt=SAMPLE_FMT, part=part)
+                    got_n += 1
+                    best = best or got
+                    face = dialog.faces(got, 0, min(10, duration(got)))
+                except Exception as e:
+                    error = e
+                    continue
+                if face:
+                    best = got
+                    break
+            else:
+                if got_n < 4:  # без лица пробуем ещё несколько, потом берём что есть
+                    continue
+            break
+        if not best:
+            raise RuntimeError(str(error or "у канала нет открытых записей и клипов"))
         os.replace(best, path)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

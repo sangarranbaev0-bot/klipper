@@ -21,6 +21,7 @@ HISTORY = Path.home() / ".klipper_history.json"
 LOG = Path.home() / ".klipper_log.txt"
 PREVIEW_LOCK = threading.Lock()
 SAMPLES = {}  # путь образца → "loading" или "failed"
+SAMPLE_ERR = {}  # путь образца → (когда не вышло, почему)
 
 
 def sample_for(source):
@@ -30,7 +31,8 @@ def sample_for(source):
     path, link = core.stream_sample(source)
     if os.path.isfile(path):
         return path, ""
-    if path not in SAMPLES:
+    failed = SAMPLES.get(path) == "failed" and time.time() - SAMPLE_ERR.get(path, (0, ""))[0] < 60
+    if SAMPLES.get(path) != "loading" and not failed:  # после неудачи пробуем снова через минуту
         SAMPLES[path] = "loading"
 
         def get():
@@ -38,10 +40,17 @@ def sample_for(source):
                 core.fetch_sample(path, link)
                 SAMPLES.pop(path, None)
             except Exception as e:
-                SAMPLES[path] = "failed"  # повторим после перезапуска программы
-                log_line("Отрывок стрима для предпросмотра не скачался: " + safe.redact(e)[:200])
+                why = safe.redact(e)[:200]
+                SAMPLE_ERR[path] = (time.time(), why)
+                SAMPLES[path] = "failed"
+                log_line("Отрывок стрима для предпросмотра не скачался: " + why)
         threading.Thread(target=get, daemon=True).start()
-    return "", SAMPLES.get(path, "")
+    # пока качается или если не вышло: показываем свой последний скачанный стрим, а не тестовую картинку
+    try:
+        own = max(OUT_DIR().rglob("_запас/*.mp4"), key=lambda p: p.stat().st_mtime, default=None)
+    except OSError:
+        own = None
+    return str(own or ""), SAMPLES.get(path, "")
 queue = []  # [{"source","settings"}] очередь на нарезку, идёт по одному
 
 
@@ -841,7 +850,8 @@ class H(BaseHTTPRequestHandler):
                             old.unlink()
                         except OSError:  # ещё играет в окне
                             pass
-            return self.send_json({"file": "/preview/" + name, "sample": state})
+            why = SAMPLE_ERR.get(core.stream_sample(body.get("source", "").strip().strip('"'))[0], (0, ""))[1] if state == "failed" else ""
+            return self.send_json({"file": "/preview/" + name, "sample": state, "why": why, "own": bool(state and src)})
         if self.path == "/api/test_render":
             src = body["source"].strip().strip('"')
             if not os.path.isfile(src):
