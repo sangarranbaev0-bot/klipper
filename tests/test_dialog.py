@@ -247,3 +247,10 @@ def test_editor_opens_old_clip_by_sidecar(tmp_path, monkeypatch):
     for bad in ("out/b.mp4", "c.mp4"):  # без данных и вне папки клипов
         with pytest.raises(ValueError):
             server.find_clip(str(tmp_path / bad))
+
+
+def test_smooth_switch_and_steady_spots():
+    spot = lambda x: (x, 100, 120, 120)
+    assert dialog.steady([spot(0), spot(0), spot(600), spot(0), spot(0), spot(0)]) == [None, None, None, None, spot(0), None]
+    g = dialog.graph([(100, 100, 80, 80), (700, 100, 80, 80)], [(0.0, 0), (3.0, 1)])
+    assert "clip((t-3.00)/0.35,0,1)" in g and "eval=frame" in g

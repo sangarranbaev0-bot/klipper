@@ -68,6 +68,7 @@ DEFAULTS = {
     "blur_on": True,        # размытие включено (области остаются в настройках, даже когда выключено)
     "particles": "",        # snow | sparks | "" — частицы поверх клипа
     "ad_file": "", "ad_when": "middle", "ad_time": "", "ad_pause": "", "ad_scale": 100, "ad_xy": [],
+    "man_shots": [], "cam_manual": False,  # кадры и вебка, расставленные вручную в редакторе
     "ad_at": -1.0, "ad_dur": 0.0, "top_y": 0.0, "sub_y": 0.0,  # из редактора: секунда и длина рекламы, верх надписи и субтитров долей кадра  # выбор перед нарезкой: start | middle | late и yes | no
       # свой рекламный ролик: middle | end | секунда
     "part_text": "",        # подпись у частей, например «Часть {n} из {total}»
@@ -511,24 +512,32 @@ def layout_graph(cfg, face=None, speaker=None):
     """Граф ffmpeg: вход [0:v] (и [1:v] у залипалки), выход без метки, к нему дописываются субтитры.
     speaker(высота) — фильтр «камера на говорящем»: занимает окно вебки, а без неё всю картинку."""
     cam, fill, lay = layout_parts(cfg["layout"])
-    if cam or fill or speaker:
+    shots = cfg.get("man_clip") or []
+    if cam or fill or speaker or shots:
         h = 1920 - 608 * cam - 612 * fill
 
         def cover(h):
             return f"scale=1080:{h}:force_original_aspect_ratio=increase,crop=1080:{h}"
         if speaker and not cam:
             main = speaker(h)
-        elif lay == "blur":
+        elif lay in ("blur", "movie"):
             main = (f"split[c][d];[c]scale=270:{h // 4}:force_original_aspect_ratio=increase,crop=270:{h // 4},boxblur=6:2,"
                     f"scale=1080:{h}:flags=bilinear[bg];[d]scale=1080:{h}:force_original_aspect_ratio=decrease:"
                     f"force_divisible_by=2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2")
         else:
             main = cover(h)
+        if shots:  # ручные кадры ложатся поверх автоматического с указанной секунды
+            n = len(shots)
+            auto = "split=%d%s;[mq0]%s[mo0];" % (n + 1, "".join(f"[mq{k}]" for k in range(n + 1)), main)
+            for k, (t, x, y, w, hh) in enumerate(shots, 1):
+                auto += (f"[mq{k}]crop=iw*{w}:ih*{hh}:iw*{x}:ih*{y},{cover(h)},setsar=1[ms{k}];"
+                         f"[mo{k - 1}][ms{k}]overlay=enable='gte(t,{t:.2f})'" + (f"[mo{k}];" if k < n else ""))
+            main = auto
         if not cam and not fill:
             return f"[0:v]{main},setsar=1"
         if cam:
             x, y, w, hh = cfg["facecam"]
-            top = speaker(608) if speaker else f"crop=iw*{w}:ih*{hh}:iw*{x}:ih*{y},{cover(608)}"
+            top = speaker(608) if speaker and not cfg.get("cam_manual") else f"crop=iw*{w}:ih*{hh}:iw*{x}:ih*{y},{cover(608)}"
             graph, stack = f"[0:v]split[a][b];[a]{top},setsar=1[cam];[b]{main},setsar=1[main];", "[cam][main]"
         else:
             graph, stack = f"[0:v]{main},setsar=1[main];", "[main]"
@@ -998,6 +1007,9 @@ def _cut_clip(src, m, out, cfg, words, work):
     if rm:
         words, idx = rm.words(words)
         hi = {j for j, oi in enumerate(idx) if oi in hi}
+    if cfg.get("man_shots"):  # секунды исходника переводим во время готового клипа (без вырезанных пауз)
+        rel = [(max(0.0, t - m["start"]), r) for t, *r in cfg["man_shots"] if t < m["end"]]
+        cfg = {**cfg, "man_clip": [(sum(max(0.0, min(t, e) - s) for s, e in keep) if keep else t, *r) for t, r in rel]}
     if layout_parts(cfg["layout"])[2] == "dialog":
         from . import dialog
         boxes, cuts = dialog.plan(src, m["start"], m["end"])
@@ -1005,7 +1017,7 @@ def _cut_clip(src, m, out, cfg, words, work):
             warn.append("диалог: в кадре нашёлся только один источник, камера не переключается")
         graph = layout_graph(cfg, speaker=lambda h: dialog.graph(boxes, cuts, keep, h))
     else:
-        if layout_parts(cfg["layout"])[0]:
+        if layout_parts(cfg["layout"])[0] and not cfg.get("cam_manual"):
             cam = find_cam(src, m["start"], dur, cfg["facecam"])
             if cam:
                 cfg = {**cfg, "facecam": cam}
@@ -2079,6 +2091,25 @@ def _edit_cfg(meta, folder, edits, cfg):
             cfg[k] = max(lo, min(hi, float((edits or {}).get(k, saved.get(k, DEFAULTS[k])))))
         except (TypeError, ValueError):
             raise ValueError("Неверное значение из редактора: " + k)
+    def rect(r):
+        x, y, w, hh = (max(0.0, min(1.0, float(q))) for q in r)
+        w, hh = min(w, 1 - x), min(hh, 1 - y)
+        if w < .03 or hh < .03:
+            raise ValueError("слишком маленький кадр")
+        return [round(q, 4) for q in (x, y, w, hh)]
+    try:
+        shots = (edits or {}).get("shots", saved.get("man_shots") or [])
+        cfg["man_shots"] = sorted([max(0.0, float(s[0])), *rect(s[1:])] for s in shots[:30])
+        cam = (edits or {}).get("cam")
+        cfg["cam_manual"] = bool(saved.get("cam_manual")) if cam is None else bool(cam)
+        if cam:  # окно вебки показано вручную: включаем его и в раскладке
+            cfg["facecam"] = rect(cam)
+            if not layout_parts(cfg["layout"])[0]:
+                cfg["layout"] = "facecam+" + cfg["layout"]
+        elif cfg["cam_manual"]:
+            cfg["facecam"] = rect(saved["facecam"])
+    except (TypeError, ValueError, KeyError, IndexError):
+        raise ValueError("Неверно задан ручной кадр")
     if (edits or {}).get("ad_off"):
         cfg = pick_ad(cfg, "none")
     if cfg["video_format"] != "shorts":

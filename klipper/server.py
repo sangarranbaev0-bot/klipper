@@ -170,8 +170,8 @@ def find_clip(f):
             return c
     p = Path(str(f)).resolve()  # клип из прошлых нарезок: его данные лежат рядом с файлом
     side = p.with_suffix(".klipper.json")
-    if p.suffix.lower() == ".mp4" and p.is_relative_to(OUT_DIR().resolve()) and p.is_file() and side.is_file():
-        return {"file": str(p), "meta": str(side)}
+    if p.suffix.lower() == ".mp4" and p.is_relative_to(OUT_DIR().resolve()) and p.is_file() and (side.is_file() or p.with_suffix(".jpg").is_file()):
+        return {"file": str(p), "meta": str(side) if side.is_file() else "", "thumb": str(p.with_suffix(".jpg")), "srt": str(p.with_suffix(".srt"))}
     raise ValueError("Клип не из этой программы")
 
 
@@ -202,6 +202,7 @@ def clip_meta(f):
     at = float(saved.get("ad_at", -1))
     at = at if at >= 0 else {"start": min(3.0, total / 2), "late": total * .8}.get(saved.get("ad_time"), total / 2)
     look = {k: saved.get(k, core.DEFAULTS[k]) for k in ("top_text", "music_file", "music_vol", "top_y", "sub_y")}
+    look.update(shots=saved.get("man_shots") or [], cam=saved.get("facecam") if saved.get("cam_manual") else [])
     return {"look": look, "ad": {"file": str(ad), "image": image, "at": at, "len": length},
             "source": src, "start": d.get("start", c.get("start")), "end": d.get("end", c.get("end")),
             "words": d.get("words", []), "dur": dur, "cuts": d.get("cuts", []), "pad": core.PART_PAD,
@@ -288,6 +289,20 @@ def ad_apply(body):
     except (ValueError, OSError):
         pass  # у старого клипа нет данных для правки
     return {"ok": True}
+
+
+def clip_order(path, c):
+    """Для группировки и сортировки: из какой записи клип (по имени без номера), когда сделан, где начинается и баллы."""
+    p = Path(path)
+    try:
+        d = json.loads(p.with_suffix(".klipper.json").read_text("utf8"))
+    except (OSError, ValueError):
+        d = {}
+    scores = c.get("scores") or d.get("scores") or {}
+    rating = c.get("rating") or d.get("rating") or (sum(scores.values()) / len(scores) if scores else 0)
+    name = re.sub(r"(_part)?_\d+$", "", p.stem)
+    return {"group": str(p.parent / name), "record": name, "mtime": p.stat().st_mtime,
+            "start": c.get("start") if c.get("start") is not None else d.get("start") or 0, "rating": rating}
 
 
 def discard_clip(f):
@@ -407,7 +422,8 @@ def set_watch(on):
 
 BUILTIN_PRESETS = {name: {"layout": layout, "subtitles": True, "sub_style": style} for name, layout, style in (
     ("Стример + игра", "facecam", "classic"), ("Стример + игра + залипалка", "facecam+fill", "yellow"),
-    ("Только экран", "center", "box"), ("Весь кадр", "blur", "minimal"), ("Диалог", "dialog", "karaoke"))}
+    ("Только экран", "center", "box"), ("Весь кадр", "blur", "minimal"), ("Диалог", "dialog", "karaoke"),
+    ("Диалог + залипалка", "fill+dialog", "karaoke"))}
 
 
 def own_presets():
@@ -841,6 +857,9 @@ class H(BaseHTTPRequestHandler):
             for c in clips:  # клипы, нарезанные раньше: те же хештеги, что у новых
                 if "#playerok" not in (c.get("tags") or []):
                     c["tags"] = extras.make_tags(core.folder_nick(Path(c["file"]).parent, cfg))
+            for c in clips:
+                parts = Path(c["rel"]).parts
+                c.update(clip_order(c["file"], c), who=parts[0] if len(parts) > 1 else "Без стримера")
             return self.send_json({"clips": clips})
         if self.path == "/api/aimeta":
             return self.send_json(ai_meta(str(body.get("file") or "")))
@@ -1094,10 +1113,9 @@ class H(BaseHTTPRequestHandler):
                         who = json.loads(p.with_suffix(".klipper.json").read_text("utf8")).get("streamer") or ""
                     except (OSError, ValueError):
                         pass
-                out.append({"who": who or "Без стримера", "edit": p.with_suffix(".klipper.json").is_file(), "file": str(p), "rel": p.relative_to(root).as_posix(), "title": c.get("title") or p.stem,
-                            "scores": c.get("scores") or {}, "rating": c.get("rating"),
+                out.append({**clip_order(p, c), "who": who or "Без стримера", "edit": p.with_suffix(".klipper.json").is_file(), "file": str(p), "rel": p.relative_to(root).as_posix(), "title": c.get("title") or p.stem,
+                            "scores": c.get("scores") or {},
                             "thumb": jpg.relative_to(root).as_posix() if jpg.is_file() else ""})
-            out.sort(key=lambda c: (c["who"] == "Без стримера", c["who"].lower()))  # внутри стримера новые первыми
             return self.send_json({"clips": out})
         if self.path == "/api/linkclips":
             with watcher.PLAN_LOCK:

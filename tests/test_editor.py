@@ -130,3 +130,36 @@ def test_editor_positions_and_timing(tmp_path, monkeypatch):
     assert ",768,1\n" in ass and ",8,60,60,960,1" in ass  # надпись на 0.4, субтитры на 0.5 высоты 1920
     off = core._edit_cfg(json.loads(meta.read_text("utf8")), str(tmp_path), {"ad_off": True}, {"banners": [{"file": str(ad)}]})
     assert off["banners"] == [] and off["ad_file"] == ""
+
+
+def test_library_order_and_delete_without_sidecar(tmp_path, monkeypatch):
+    from klipper import server
+    monkeypatch.setattr(server, "OUT_DIR", lambda: tmp_path)
+    monkeypatch.setattr(server.watcher, "STATE", tmp_path / "state.json", raising=False)
+    for n in ("game_1_01", "game_1_part_02"):
+        (tmp_path / (n + ".mp4")).write_bytes(b"x")
+        (tmp_path / (n + ".jpg")).write_bytes(b"x")
+    a, b = (server.clip_order(tmp_path / (n + ".mp4"), {"scores": {"q": 8}}) for n in ("game_1_01", "game_1_part_02"))
+    assert a["group"] == b["group"] and a["record"] == "game_1" and a["rating"] == 8
+    server.discard_clip(str(tmp_path / "game_1_01.mp4"))
+    assert not list(tmp_path.glob("game_1_01.*")) and len(list((tmp_path / "_discarded").iterdir())) == 2
+
+
+def test_manual_frames(tmp_path):
+    src = str(tmp_path / "s.mp4")
+    subprocess.run([core.ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+                    "color=red:s=320x180:d=6,format=yuv420p[a];color=blue:s=320x180:d=6,format=yuv420p[b];[a][b]hstack",
+                    "-t", "6", src], check=True)
+    meta = {"source": src, "cfg": {"subtitles": False, "device": "cpu", "layout": "center"}}
+    cfg = core._edit_cfg(meta, str(tmp_path), {"shots": [[1, 0, 0, .5, 1], [3, .5, 0, .5, 1]]}, {})
+    out = str(tmp_path / "o.mp4")
+    core.cut_clip(src, {"start": 0, "end": 5}, out, cfg)
+
+    def pixel(t):
+        r = subprocess.run([core.ffmpeg_exe(), "-loglevel", "error", "-ss", str(t), "-i", out, "-frames:v", "1",
+                            "-vf", "scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
+        return "red" if r[0] > r[2] + 80 else "blue" if r[2] > r[0] + 80 else "mix"
+    assert [pixel(0.4), pixel(2), pixel(4)] == ["mix", "red", "blue"]
+    cam = core._edit_cfg(meta, str(tmp_path), {"cam": [0, 0, .3, .5]}, {})
+    assert cam["cam_manual"] and cam["layout"] == "facecam+center" and cam["facecam"] == [0, 0, .3, .5]
+    core.cut_clip(src, {"start": 0, "end": 4}, str(tmp_path / "c.mp4"), {**cam, "man_shots": [[1, 0, 0, .5, 1]]})

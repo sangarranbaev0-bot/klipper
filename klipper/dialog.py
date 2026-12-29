@@ -8,7 +8,9 @@ from . import core
 
 W, H, FPS = 960, 540, 8
 STEP = 4        # решение раз в полсекунды (4 кадра)
-HOLD = 3        # не переключаемся чаще, чем раз в 1,5 с
+HOLD = 4        # не переключаемся чаще, чем раз в 2 с
+EASE = 0.35     # за столько секунд камера плавно переезжает на новое место
+BREATH = 0.06   # медленный наезд и отъезд внутри плана, чтобы кадр не стоял мёртво
 
 
 def _frames(src, a, dur, fps):
@@ -97,12 +99,19 @@ def analyze(src, a, dur, boxes, sound):
     return scores, spots
 
 
+def far(p, q):
+    return abs(p[0] + p[2] / 2 - q[0] - q[2] / 2) > W * .15 or abs(p[1] + p[3] / 2 - q[1] - q[3] / 2) > H * .2
+
+
+def steady(spots):
+    """Движение без лица берём, только если оно держится на месте три проверки: взмах руки не уводит камеру."""
+    return [s if s and 0 < i < len(spots) - 1 and all(n and not far(s, n) for n in (spots[i - 1], spots[i + 1])) else None
+            for i, s in enumerate(spots)]
+
+
 def shots(targets):
     """targets: куда смотреть каждые полсекунды (рамка или None). Возвращает (рамки, [(начало в секундах, номер)]).
     Переключаемся, только когда новое место держится две проверки подряд; в остальное время камера стоит."""
-    def far(p, q):
-        return abs(p[0] + p[2] / 2 - q[0] - q[2] / 2) > W * .15 or abs(p[1] + p[3] / 2 - q[1] - q[3] / 2) > H * .2
-
     first = next((t for t in targets if t), None)
     if not first:
         return [], []
@@ -129,6 +138,8 @@ def plan(src, a, b):
     n = len(spots)
     rms = sound[:n * STEP].reshape(n, -1).mean(axis=1) if n and sound.size >= n * STEP else np.ones(n)
     loud = rms > max(float(rms.mean()) * .5, 1e-3) if n else []
+    if people:
+        spots = steady(spots)
     targets = []
     for i in range(n):
         talk = int(scores[i].argmax()) if people else 0
@@ -153,9 +164,12 @@ def graph(boxes, cuts, keep=None, h=1920):
     def pos(axis):
         full, out, val = ("iw", "out_w", lambda bx: (bx[0] + bx[2] / 2) / W) if axis == "x" else \
                          ("ih", "out_h", lambda bx: (bx[1] + bx[3] * (.55 if wide else .7)) / H)
-        parts = []
-        for k, (t, i) in enumerate(cuts):
-            end = cuts[k + 1][0] if k + 1 < len(cuts) else 1e6
-            parts.append(f"gte(t,{t:.2f})*lt(t,{end:.2f})*{val(boxes[i]):.4f}")
-        return f"'min(max({full}*({'+'.join(parts)})-{out}/2,0),{full}-{out})'"
-    return f"crop={size}:{pos('x')}:{pos('y')},scale=1080:{h}"
+        parts = [f"{val(boxes[cuts[0][1]]):.4f}"]
+        for (_, p), (t, i) in zip(cuts, cuts[1:]):  # плавный переезд: добавляем разницу мест по кривой разгона
+            u = f"clip((t-{t:.2f})/{EASE},0,1)"
+            parts.append(f"{val(boxes[i]) - val(boxes[p]):+.4f}*gte(t,{t:.2f})*{u}*{u}*(3-2*{u})")
+        return f"'min(max({full}*({''.join(parts)})-{out}/2,0),{full}-{out})'"
+    ends = [t for t, _ in cuts[1:]] + [1e6]
+    z = f"(1+{BREATH}*(" + "+".join(f"gte(t,{t:.2f})*lt(t,{e:.2f})*abs(mod((t-{t:.2f})/6+1,2)-1)" for (t, _), e in zip(cuts, ends)) + "))"
+    return (f"crop={size}:{pos('x')}:{pos('y')},scale=1080:{h},"
+            f"scale=w='trunc(1080*{z}/2)*2':h='trunc({h}*{z}/2)*2':eval=frame,crop=1080:{h}:'540*({z}-1)':'{h / 2:.0f}*({z}-1)'")
