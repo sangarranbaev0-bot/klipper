@@ -608,3 +608,16 @@ def test_channel_rename_keeps_login_date(tmp_path, monkeypatch):
     build.return_value.channels.return_value.list.return_value.execute.return_value = {"items": [{"snippet": {"title": "Новое имя"}}]}
     publish.yt_refresh_channel("p1", build=build)
     assert publish.yt_channel("p1") == "Новое имя" and f.stat().st_mtime == 1000
+
+
+def test_channel_email_saved_and_removed(tmp_path, monkeypatch):
+    from unittest.mock import MagicMock
+    from klipper import publish
+    monkeypatch.setattr(publish, "TOKENS", str(tmp_path))
+    get = MagicMock()
+    get.return_value.json.return_value = {"email": "a@b.kz"}
+    monkeypatch.setattr(publish.requests, "get", get)
+    publish._save_email(MagicMock(token="t"), "p1")
+    assert publish.yt_email("p1") == "a@b.kz"
+    publish.yt_disconnect("p1")
+    assert publish.yt_email("p1") == ""

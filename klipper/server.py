@@ -117,7 +117,7 @@ def public_settings():
         threading.Thread(target=refresh_names, args=(dict(d, profiles=[dict(p) for p in d.get("profiles", [])]),), daemon=True).start()
     d.update({k: "***" for k in SECRETS if d.get(k)})
     d["profiles"] = [dict(p, tg_token="***" if p.get("tg_token") else "", yt_ok=publish.yt_ok(p["id"]),
-                          yt_channel=publish.yt_channel(p["id"]), yt_stats=publish.yt_stats_ok(p["id"]),
+                          yt_channel=publish.yt_channel(p["id"]), yt_stats=publish.yt_stats_ok(p["id"]), yt_email=publish.yt_email(p["id"]),
                           tt_ok=tiktok.ok(p["id"]), tt_name=tiktok.account(p["id"]), yt_until=publish.yt_until(p["id"]), yt_expired=publish.yt_expired(p["id"])) for p in d.get("profiles", [])]
     return d
 

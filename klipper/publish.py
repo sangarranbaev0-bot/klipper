@@ -37,7 +37,8 @@ def tg_send(token, chat_id, path, caption="", as_file=False):
 
 
 STATS_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly"
-SCOPES = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly", STATS_SCOPE]
+SCOPES = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly", STATS_SCOPE,
+          "openid", "https://www.googleapis.com/auth/userinfo.email"]  # почта только для показа под названием канала
 TOKENS = os.path.join(os.path.expanduser("~"), ".klipper_yt")
 USER_CLIENT = os.path.join(os.path.expanduser("~"), ".klipper_google_client.json")
 
@@ -94,10 +95,40 @@ def _alive(name):
         pass
 
 
+def _mail(name):
+    return os.path.join(TOKENS, f"email_{name or 'main'}.txt")
+
+
+def yt_email(name=""):
+    try:
+        with open(_mail(name), encoding="utf8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def _save_email(cred, name):
+    """Почта аккаунта Google. Без неё вход всё равно рабочий, поэтому ошибки не мешают."""
+    try:
+        mail = requests.get("https://openidconnect.googleapis.com/v1/userinfo", timeout=30,
+                            headers={"Authorization": "Bearer " + cred.token}).json().get("email", "")
+    except Exception:
+        mail = ""
+    try:
+        if mail:
+            fd = os.open(_mail(name), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf8") as f:
+                f.write(mail)
+        else:
+            os.unlink(_mail(name))  # не показываем почту прежнего аккаунта
+    except OSError:
+        pass
+
+
 def yt_disconnect(name=""):
-    for ext in ("json", "txt", "dead"):
+    for path in (_tok(name), _tok(name, "txt"), _tok(name, "dead"), _mail(name)):
         try:
-            os.unlink(_tok(name, ext))
+            os.unlink(path)
         except OSError:
             pass
 
@@ -214,6 +245,7 @@ def yt_connect(secrets_file="", name=""):
     fd = os.open(_tok(name, "txt"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf8") as f:
         f.write(title)
+    _save_email(cred, name)
     return title
 
 

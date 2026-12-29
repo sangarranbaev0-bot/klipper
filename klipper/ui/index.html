@@ -655,6 +655,7 @@ function ttHtml(p){const w=TT.profile==p.id&&TT.state=='waiting';
   ${p.tt_ok?`<label class="sw"><input type="checkbox" class="ttsw"${p.tt_auto?' checked':''}><i></i><span>Автопилот шлёт и в TikTok</span></label><div class="hint">Клип приходит черновиком: открой уведомление в приложении TikTok и опубликуй.</div>`:''}</div>`}
 function linkHtml(p,s){const ok=ytOk(p),nm=ytName(p),pl=PLN[platOf((p.sources||[])[0]||'')]||'',run=!!(s&&s.running);
  return `<div class="card link-c" data-id="${esc(p.id)}" role="tabpanel"><div class="lh"><div><div class="lt">${esc(p.name||'Стример')} → ${esc(ok&&nm?nm:'Мой канал')}</div>
+  ${ok?`<div class="ls">${esc(p.yt_email||'Почта появится после «Переподключить»')}</div>`:''}
   <div class="ls">${esc(pl)}${pl?' · ':''}${esc((p.sources||[]).join(', '))}</div></div>
   <details class="mn"><summary aria-label="Меню связки">⋯</summary><div class="pop"><button data-m="rename">Переименовать</button>${ok?'<button data-m="ytoff">Отключить YouTube</button>':''}<button data-m="tg">Добавить Telegram</button><button class="danger" data-m="del">Удалить</button></div></details></div>
   ${reHtml(p,ok)}
