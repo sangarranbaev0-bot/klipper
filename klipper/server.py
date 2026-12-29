@@ -89,9 +89,32 @@ def load_settings():
     return d
 
 
+NAMES_AT = [0.0]
+
+
+def refresh_names(cfg):
+    """Названия каналов и аккаунтов связок: при запуске и раз в 10 минут, в фоне."""
+    for p in cfg.get("profiles", []):
+        try:
+            if publish.yt_ok(p["id"]) and not publish.yt_expired(p["id"]):
+                title = publish.yt_refresh_channel(p["id"])
+                if title and YT.get("profile") == p["id"]:
+                    YT["channel"] = title
+        except Exception as e:
+            log_line("Название канала YouTube не обновилось: " + safe.redact(e))
+        try:
+            if tiktok.ok(p["id"]) and cfg.get("tt_key") and cfg.get("tt_secret"):
+                tiktok.refresh_name(cfg["tt_key"].strip(), cfg["tt_secret"].strip(), p["id"])
+        except Exception as e:
+            log_line("Имя аккаунта TikTok не обновилось: " + safe.redact(e))
+
+
 def public_settings():
     """Настройки для страницы: секреты заменены на «***»."""
     d = load_settings()
+    if time.time() - NAMES_AT[0] > 600:
+        NAMES_AT[0] = time.time()
+        threading.Thread(target=refresh_names, args=(dict(d, profiles=[dict(p) for p in d.get("profiles", [])]),), daemon=True).start()
     d.update({k: "***" for k in SECRETS if d.get(k)})
     d["profiles"] = [dict(p, tg_token="***" if p.get("tg_token") else "", yt_ok=publish.yt_ok(p["id"]),
                           yt_channel=publish.yt_channel(p["id"]), yt_stats=publish.yt_stats_ok(p["id"]),

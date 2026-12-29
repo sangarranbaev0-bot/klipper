@@ -217,6 +217,24 @@ def yt_connect(secrets_file="", name=""):
     return title
 
 
+def yt_refresh_channel(name="", build=None):
+    """Перечитывает название канала: его могли переименовать на YouTube."""
+    if build is None:
+        from googleapiclient.discovery import build
+    cred = _creds("", name, login=False)
+    items = build("youtube", "v3", credentials=cred).channels().list(part="snippet", mine=True).execute().get("items", [])
+    title = items[0]["snippet"]["title"] if items else ""
+    if title and title != yt_channel(name):
+        f, old = _tok(name, "txt"), None
+        if os.path.exists(f):
+            old = os.stat(f)
+        with open(f, "w", encoding="utf8") as out:
+            out.write(title)
+        if old:
+            os.utime(f, (old.st_atime, old.st_mtime))  # по дате файла считаются 7 дней входа
+    return title
+
+
 def yt_upload(secrets_file, path, title, desc="", tags=(), privacy="private", name="", publish_at=""):
     """Нужен свой OAuth-клиент Google (client_secret.json)."""
     from googleapiclient.discovery import build

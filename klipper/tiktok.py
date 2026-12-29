@@ -136,6 +136,16 @@ def connect(key, secret, name="", wait=300, opener=webbrowser.open):
     return tok["name"]
 
 
+def refresh_name(key, secret, name=""):
+    """Перечитывает имя аккаунта: его могли поменять в TikTok."""
+    u = _data(requests.get(API + "/user/info/", params={"fields": "display_name"},
+                           headers={"Authorization": "Bearer " + access(key, secret, name)}, timeout=30))
+    new, tok = (u.get("user") or {}).get("display_name", ""), _load(name)
+    if new and tok and tok.get("name") != new:
+        tok["name"] = new
+        _save(name, tok)
+
+
 def upload(key, secret, path, name="", pause=3):
     """Отправляет файл черновиком. Возвращает номер отправки."""
     head = {"Authorization": "Bearer " + access(key, secret, name), "Content-Type": "application/json; charset=UTF-8"}

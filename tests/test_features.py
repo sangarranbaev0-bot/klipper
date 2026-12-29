@@ -593,3 +593,18 @@ def test_device_choice_and_gpu_fallback(tmp_path, monkeypatch):
         core.use_device({"device": device})
         assert core._run(args).returncode == 0 and ran == want
     assert extras._dev({"device": "cpu"}) == {"num_gpu": 0} and extras._dev({}) == {}
+
+
+def test_channel_rename_keeps_login_date(tmp_path, monkeypatch):
+    import os
+    from unittest.mock import MagicMock
+    from klipper import publish
+    monkeypatch.setattr(publish, "TOKENS", str(tmp_path))
+    monkeypatch.setattr(publish, "_creds", lambda *a, **k: None)
+    f = tmp_path / "channel_p1.txt"
+    f.write_text("reznik stream", "utf8")
+    os.utime(f, (1000, 1000))
+    build = MagicMock()
+    build.return_value.channels.return_value.list.return_value.execute.return_value = {"items": [{"snippet": {"title": "Новое имя"}}]}
+    publish.yt_refresh_channel("p1", build=build)
+    assert publish.yt_channel("p1") == "Новое имя" and f.stat().st_mtime == 1000
