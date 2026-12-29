@@ -428,7 +428,7 @@ class Watcher(threading.Thread):
                         q.pop("sending", None)
                         q.pop("wait", None)
                         if offline:  # нет интернета: остаётся в плане, уйдёт на следующем обходе
-                            q["wait"] = "нет интернета, повторю сам"
+                            q["wait"] = "нет связи, повторю сам"
                             continue
                         q["done"] = True
                         if err:

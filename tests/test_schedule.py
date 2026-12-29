@@ -118,3 +118,9 @@ def test_no_internet_keeps_clip_in_plan(tmp_path, monkeypatch):
     w.publish_due({})  # связь вернулась
     p = watcher.load()["plan"][0]
     assert p["done"] and "wait" not in p
+
+
+def test_handshake_timeout_is_retried():
+    from klipper import core
+    assert core.NO_DNS.search("_ssl.c:993: The handshake operation timed out")
+    assert not core.NO_DNS.search("The read operation timed out")  # ролик мог уже дойти: не повторяем

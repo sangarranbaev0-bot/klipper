@@ -1414,8 +1414,8 @@ PART_PAD = 90  # запас до и после момента: подгонка 
 
 NET_ERR = re.compile(r"Failed to resolve|getaddrinfo|timed out|Connection ?(reset|aborted|refused|error)|"
                      r"RemoteDisconnected|TransportError|SSL|10054|10060|11001|Unable to find the server", re.I)
-# адрес не нашёлся: запрос не дошёл до сайта, повтор не задвоит ролик
-NO_DNS = re.compile(r"Unable to find the server|getaddrinfo|Failed to resolve|11001", re.I)
+# адрес не нашёлся или защищённое соединение не открылось: запрос не дошёл до сайта, повтор не задвоит ролик
+NO_DNS = re.compile(r"Unable to find the server|getaddrinfo|Failed to resolve|11001|handshake operation timed out", re.I)
 NET_WAIT = (5, 15, 30)  # паузы между повторами, секунды
 
 
