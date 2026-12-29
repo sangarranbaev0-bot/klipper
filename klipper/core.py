@@ -2091,6 +2091,11 @@ def rerender(meta_path, start, end, edits, cfg, out=None, cancel=None):
         cfg["ad_scale"] = int(max(30, min(200, float((edits or {}).get("ad_scale") or saved.get("ad_scale", 100)))))
     except (TypeError, ValueError, OverflowError):
         raise ValueError("Неверный размер рекламы")
+    adfile = str((edits or {}).get("ad_file") or "").strip().strip('"')
+    if adfile:  # реклама, выбранная прямо в редакторе
+        if not os.path.isfile(adfile):
+            raise ValueError("Файл рекламы не найден: " + adfile)
+        cfg = pick_ad(cfg, cfg["ad_time"] or "middle", adfile, None, cfg["ad_scale"])
     if cfg["video_format"] != "shorts":
         cfg["layout"] = "wide"
     blur = (edits or {}).get("blur")  # области, замазанные в редакторе: весь список для этого клипа

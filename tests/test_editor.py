@@ -63,3 +63,18 @@ def test_rerender_blur_areas(tmp_path, monkeypatch):
                        ({"blur": [[.8, 0, .2, .2]]}, {"subtitles": False}), ({"blur": []}, {"subtitles": False})):
         core.rerender(str(meta), 0, 5, edits, cfg)
     assert [len(a) for a in got] == [2, 1, 0] and got[1] == [[.8, 0, .2, .2]]
+
+
+def test_rerender_adds_ad_from_editor(tmp_path, monkeypatch):
+    import json
+    from klipper import core
+    src, ad = tmp_path / "s.mp4", tmp_path / "ad.png"
+    src.write_bytes(b"x")
+    ad.write_bytes(b"x")
+    meta = tmp_path / "a_01.klipper.json"
+    meta.write_text(json.dumps({"source": str(src), "start": 0, "end": 5, "cfg": {}}))
+    got = []
+    monkeypatch.setattr(core, "cut_clip", lambda s, m, out, cfg, words: got.append(cfg))
+    monkeypatch.setattr(core, "duration", lambda p: 10.0)
+    core.rerender(str(meta), 0, 5, {"ad_file": str(ad), "ad_scale": 150}, {"subtitles": False})
+    assert got[0]["banners"][0]["file"] == str(ad) and got[0]["ad_scale"] == 150 and got[0]["ad_time"] == "middle"

@@ -350,6 +350,7 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
  <span class="spin" id="ed_sp">Пересобираю, это может занять до минуты…</span>
  <div class="edmain"><div class="edscreen"><video id="edv" preload="auto" playsinline></video><div id="edbl"></div></div>
   <div class="edside"><div class="pr"><button type="button" class="sec sm" id="eb_add" aria-pressed="false">▦ Замазать область</button><button type="button" class="sec sm" id="eb_clr">Убрать всё</button></div><div class="hint" id="eb_hint"></div>
+   <label for="eo_adfile">Ваша реклама</label><div class="pr"><input id="eo_adfile" placeholder="как сейчас"><button type="button" class="sec sm" data-pick="banner">Выбрать…</button></div>
    <label for="eo_ad">Размер вашей рекламы: <span id="eo_adv"></span></label><input id="eo_ad" type="range" min="30" max="200" step="5" value="100"><div class="hint" id="eo_adh"></div>
    <label for="eo_top">Надпись сверху</label><input id="eo_top" placeholder="как сейчас">
    <label for="eo_style">Субтитры</label><select id="eo_style"></select>
@@ -905,11 +906,11 @@ async function edFilm(src){const g=++edGen,box=$('ed_film'),v=document.createEle
   for(let i=0;i<24&&g==edGen;i++){const seek=wait('seeked');v.currentTime=edA+(edB-edA)*(i+.5)/24;await seek;const c=document.createElement('canvas');c.width=160;c.height=90;c.getContext('2d').drawImage(v,0,0,160,90);if(g==edGen)box.appendChild(c)}}catch(e){}
  v.removeAttribute('src');v.load()}
 async function openEd(f){EDF=f;EDM=null;EDC=[];EDSP=[];edUndo=[];edSel=-1;edStop=edDrag=null;$('edt').textContent='Редактор: '+bn(f);edv.removeAttribute('src');$('ed_w').textContent='Загружаю…';$('ed_hint').textContent='';$('ed_film').textContent='';$('ed_go').disabled=true;$('ed_sp').classList.remove('on');
- for(const id of ['eo_top','eo_style','eo_layout','eo_music'])$(id).value='';EB=[];ebDirty=false;ebMode(false);ebDraw();$('eb_add').disabled=true;$('eo_adh').textContent='';$('ed_zoom').value=1;$('ed_tl').style.width='100%';$('ed').showModal();
+ for(const id of ['eo_top','eo_style','eo_layout','eo_music','eo_adfile'])$(id).value='';EB=[];ebDirty=false;ebMode(false);ebDraw();$('eb_add').disabled=true;$('eo_adh').textContent='';$('ed_zoom').value=1;$('ed_tl').style.width='100%';$('ed').showModal();
  try{const r=await (await api('/api/clipmeta?file='+encodeURIComponent(f))).json();if(r.error)throw new Error(r.error);EDM=r;
   const s=+r.start||0,e=+r.end||0,dur=+r.dur;edA=Math.max(0,s-(r.pad||90));edB=Math.min(dur||e+(r.pad||90),e+(r.pad||90));EDC=(r.cuts||[]).map(c=>[+c[0],+c[1]]);
-  $('eo_ad').value=$('eo_ad').defaultValue=r.ad_scale||100;eoAdv();$('eo_ad').disabled=!r.has_ad;
-  $('eo_adh').textContent=r.has_ad?'Новый размер появится после «Пересобрать».':'В этом клипе вашей рекламы нет: добавь её кнопкой «Вставить рекламу».';
+  $('eo_ad').value=$('eo_ad').defaultValue=r.ad_scale||100;eoAdv();
+  $('eo_adh').textContent=r.has_ad?'Новый размер появится после «Пересобрать».':'В этом клипе вашей рекламы нет: выбери файл выше, задай размер и нажми «Пересобрать».';
   EB=(r.blur_areas||[]).map(a=>a.slice());$('eb_add').disabled=!dur;ebDraw();
   $('ed_sn').min=$('ed_en').min=edA;$('ed_sn').max=$('ed_en').max=edB;$('ed_sn').value=s;$('ed_en').value=e;
   const src=dur?'/edsrc/'+encodeURIComponent(f):clipUrl(f,f);edv.onloadedmetadata=()=>{if(dur)edv.currentTime=s;edDraw()};edv.src=src;if(dur)edFilm(src);edDraw();
@@ -939,7 +940,7 @@ $('ed_x').onclick=()=>$('ed').close();
 $('ed_go').onclick=async()=>{const s=+$('ed_sn').value,e=+$('ed_en').value;if(!(e>s)){fail('Конец должен быть позже начала');return}
  const words={};$('ed_w').querySelectorAll('input').forEach(i=>{if(i.value!==i.defaultValue)words[i.dataset.i]=i.value.trim()});
  $('ed_go').disabled=true;$('ed_sp').classList.add('on');
- try{const r=await post('/api/rerender',{file:EDF,start:s,end:e,settings:edLook(),edits:{words,...(ebDirty?{blur:EB}:{}),...(EDC.length||(EDM.cuts||[]).length?{cuts:EDC}:{}),...($('eo_ad').value!==$('eo_ad').defaultValue?{ad_scale:+$('eo_ad').value}:{})}});
+ try{const r=await post('/api/rerender',{file:EDF,start:s,end:e,settings:edLook(),edits:{words,...($('eo_adfile').value.trim()?{ad_file:$('eo_adfile').value.trim()}:{}),...(ebDirty?{blur:EB}:{}),...(EDC.length||(EDM.cuts||[]).length?{cuts:EDC}:{}),...($('eo_ad').value!==$('eo_ad').defaultValue?{ad_scale:+$('eo_ad').value}:{})}});
   if(r.error||!r.clip){fail(r.error||'Не удалось пересобрать');return}
   const i=CL.findIndex(c=>c.file==EDF),nc=r.clip;if(i>=0){CL[i]=nc;repl[EDF]=nc;if(KEEP.delete(EDF))KEEP.add(nc.file)}
   ver[nc.file]=Date.now();libKey='';drawClips();loadReady();$('ed').close();toast(i>=0?'Клип пересобран':'Готово: исправленный клип сохранён рядом со старым')}
