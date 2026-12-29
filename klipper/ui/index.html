@@ -801,10 +801,11 @@ async function loadReady(){try{RD=(await post('/api/ready',{})).clips||[]}catch(
   return `<div class="clip" data-f="${f}"><div class="th"><video src="${esc(relUrl(c.rel)+(ver[c.file]?'?r='+ver[c.file]:''))}"${poster?` poster="${esc(poster)}"`:''} controls playsinline preload="${poster?'none':'metadata'}"></video></div>
   <div class="ti">${esc(c.title||bn(c.file))}</div><div class="when${c.error?' bad':c.when?' set':''}">${c.error?esc(c.error):c.when?'Выйдет '+esc(nice(c.when)):'Время не назначено'}</div>
   <label class="chk keep"><input type="checkbox" class="pk"${RDSEL.has(c.file)?' checked':''}> Отметить</label>
-  <div class="b"><button class="sm pri" data-p="plan">${c.when?'Изменить время':'Запланировать'}</button><button class="sm sec" data-p="del">Удалить</button></div></div>`}).join(''):'<div class="empty">Все нарезанные клипы опубликованы, или их ещё нет.</div>'}
+  <div class="b"><button class="sm pri" data-p="plan">${c.when?'Изменить время':'Запланировать'}</button><button class="sm sec" data-p="edit">Править</button><button class="sm sec" data-p="del">Удалить</button></div></div>`}).join(''):'<div class="empty">Все нарезанные клипы опубликованы, или их ещё нет.</div>'}
 $('ready').addEventListener('change',e=>{const f=decodeURIComponent(e.target.closest('.clip').dataset.f);e.target.checked?RDSEL.add(f):RDSEL.delete(f)});
 $('ready').addEventListener('click',e=>{const b=e.target.closest('button[data-p]');if(!b)return;const f=decodeURIComponent(b.closest('.clip').dataset.f);
  if(b.dataset.p=='plan')planDlg(RD.filter(c=>c.file==f),$('pdest').value);
+ else if(b.dataset.p=='edit')openEd(f);
  else mini('Удалить клип?','<p>Клип уберётся из списка и переедет в папку _discarded.</p>','Удалить',async()=>{await discard(f);loadReady()})});
 $('pall').onclick=()=>{const all=RD.every(c=>RDSEL.has(c.file));RD.forEach(c=>all?RDSEL.delete(c.file):RDSEL.add(c.file));loadReady()};
 $('pplan').onclick=()=>{const L=RD.filter(c=>RDSEL.has(c.file));if(!L.length){fail('Отметь клипы галочкой');return}planDlg(L.slice().reverse(),$('pdest').value)};
@@ -824,7 +825,8 @@ const scoresHtml=c=>{const L=Object.entries(SC).filter(([k])=>c.scores&&c.scores
 let libKey='';
 async function loadLib(){let L;try{L=(await post('/api/library',{})).clips||[]}catch(e){return}
  const now=new Set(CL.map(c=>c.file));L=L.filter(c=>!now.has(c.file));const k=JSON.stringify(L);if(k==libKey)return;libKey=k;$('libh').hidden=!L.length;
- $('lib').innerHTML=L.map((c,i)=>`${!i||c.who!=L[i-1].who?`<h4 style="grid-column:1/-1;margin:0">${esc(c.who)} · ${L.filter(x=>x.who==c.who).length}</h4>`:''}<div class="clip"><div class="th"><video src="${esc(relUrl(c.rel))}"${c.thumb?` poster="${esc(relUrl(c.thumb))}"`:''} controls playsinline preload="${c.thumb?'none':'metadata'}"></video></div><div class="ti">${esc(c.title)}</div>${scoresHtml(c)}</div>`).join('')}
+ $('lib').innerHTML=L.map((c,i)=>`${!i||c.who!=L[i-1].who?`<h4 style="grid-column:1/-1;margin:0">${esc(c.who)} · ${L.filter(x=>x.who==c.who).length}</h4>`:''}<div class="clip"><div class="th"><video src="${esc(relUrl(c.rel))}"${c.thumb?` poster="${esc(relUrl(c.thumb))}"`:''} controls playsinline preload="${c.thumb?'none':'metadata'}"></video></div><div class="ti">${esc(c.title)}</div>${scoresHtml(c)}${c.edit?`<div class="b"><button class="sm sec" data-ed="${encodeURIComponent(c.file)}">Править</button></div>`:''}</div>`).join('')}
+$('lib').addEventListener('click',e=>{const b=e.target.closest('button[data-ed]');if(b)openEd(decodeURIComponent(b.dataset.ed))});
 $('nav').addEventListener('click',e=>{if(e.target.closest('[data-v=clips]'))loadLib()});
 function drawClips(){moments();loadLib();$('ctb').classList.toggle('on',CL.length>0);$('sigw').classList.toggle('on',$('sigw').classList.contains('on')&&CL.length>0);
  $('clips').innerHTML=CL.length?sorted().map(card).join(''):`<div class="empty">${RUN?'Клипы появятся здесь, когда нарезка закончится':'Пока нет клипов. Открой «Нарезка», вставь ссылку на видео и нажми «Сделать клипы». Клипы автопилота выходят на YouTube по расписанию.'}</div>`}
@@ -907,7 +909,7 @@ async function openEd(f){EDF=f;EDM=null;EDC=[];EDSP=[];edUndo=[];edSel=-1;edStop
   const s=+r.start||0,e=+r.end||0,dur=+r.dur;edA=Math.max(0,s-(r.pad||90));edB=Math.min(dur||e+(r.pad||90),e+(r.pad||90));EDC=(r.cuts||[]).map(c=>[+c[0],+c[1]]);
   $('eo_ad').value=$('eo_ad').defaultValue=r.ad_scale||100;eoAdv();
   $('ed_sn').min=$('ed_en').min=edA;$('ed_sn').max=$('ed_en').max=edB;$('ed_sn').value=s;$('ed_en').value=e;
-  const src=dur?'/edsrc/'+encodeURIComponent(bn(f)):clipUrl(f,f);edv.onloadedmetadata=()=>{if(dur)edv.currentTime=s;edDraw()};edv.src=src;if(dur)edFilm(src);edDraw();
+  const src=dur?'/edsrc/'+encodeURIComponent(f):clipUrl(f,f);edv.onloadedmetadata=()=>{if(dur)edv.currentTime=s;edDraw()};edv.src=src;if(dur)edFilm(src);edDraw();
   $('ed_hint').textContent=dur?`Тяни оранжевые края, режь и удаляй куски. Доступно с запасом: ${fmt(edA)}–${fmt(edB)}. Текст, субтитры и музыка появятся после «Пересобрать».`:'Исходник этого клипа уже удалён (клип нарезан старой версией): посмотреть можно, а менять нечего.';
   const W=r.words||[];$('ed_w').innerHTML=W.length?W.map((w,i)=>`<input data-i="${i}" value="${esc(w.w)}" title="${fmt(+w.s||0)}" aria-label="Слово ${i+1}">`).join(''):'<span class="hint">Слов нет.</span>';
   $('ed_go').disabled=false}catch(e){$('ed').close();fail(String(e.message||e)||'Не удалось открыть редактор')}}
@@ -921,8 +923,8 @@ $('ed_go').onclick=async()=>{const s=+$('ed_sn').value,e=+$('ed_en').value;if(!(
  $('ed_go').disabled=true;$('ed_sp').classList.add('on');
  try{const r=await post('/api/rerender',{file:EDF,start:s,end:e,settings:edLook(),edits:{words,...(EDC.length||(EDM.cuts||[]).length?{cuts:EDC}:{}),...($('eo_ad').value!==$('eo_ad').defaultValue?{ad_scale:+$('eo_ad').value}:{})}});
   if(r.error||!r.clip){fail(r.error||'Не удалось пересобрать');return}
-  const i=CL.findIndex(c=>c.file==EDF),nc=r.clip;if(i>=0)CL[i]=nc;else CL.push(nc);repl[EDF]=nc;if(KEEP.delete(EDF))KEEP.add(nc.file);
-  ver[nc.file]=Date.now();drawClips();$('ed').close();toast('Клип пересобран')}
+  const i=CL.findIndex(c=>c.file==EDF),nc=r.clip;if(i>=0){CL[i]=nc;repl[EDF]=nc;if(KEEP.delete(EDF))KEEP.add(nc.file)}
+  ver[nc.file]=Date.now();libKey='';drawClips();loadReady();$('ed').close();toast(i>=0?'Клип пересобран':'Готово: исправленный клип сохранён рядом со старым')}
  catch(x){fail('Не удалось пересобрать')}finally{$('ed_go').disabled=false;$('ed_sp').classList.remove('on')}};
 // --- график сигналов ---
 let SIG=null;

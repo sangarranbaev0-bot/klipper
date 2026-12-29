@@ -167,6 +167,10 @@ def find_clip(f):
     for c in job["clips"] + [c for c in watcher.load().get("made", [])[::-1] if c["file"] == str(f)]:
         if c.get("file") and os.path.basename(c["file"]) == key:
             return c
+    p = Path(str(f)).resolve()  # клип из прошлых нарезок: его данные лежат рядом с файлом
+    side = p.with_suffix(".klipper.json")
+    if p.suffix.lower() == ".mp4" and p.is_relative_to(OUT_DIR().resolve()) and p.is_file() and side.is_file():
+        return {"file": str(p), "meta": str(side)}
     raise ValueError("Клип не из этой программы")
 
 
@@ -679,7 +683,8 @@ class H(BaseHTTPRequestHandler):
             try:
                 name = urllib.parse.unquote(path[7:])
                 clips = job["clips"] + watcher.load().get("made", [])
-                c = next(c for c in clips[::-1] if os.path.basename(c.get("file") or "") == name)
+                c = find_clip(name) if os.path.isabs(name) else \
+                    next(c for c in clips[::-1] if os.path.basename(c.get("file") or "") == name)
                 p = Path(json.loads(meta_path(c).read_text("utf8"))["source"])
                 if p.suffix.lower() in (".mp4", ".mkv", ".mov", ".avi", ".webm", ".ts"):
                     return self.send_file(p)
@@ -1055,7 +1060,7 @@ class H(BaseHTTPRequestHandler):
                         who = json.loads(p.with_suffix(".klipper.json").read_text("utf8")).get("streamer") or ""
                     except (OSError, ValueError):
                         pass
-                out.append({"who": who or "Без стримера", "file": str(p), "rel": p.relative_to(root).as_posix(), "title": c.get("title") or p.stem,
+                out.append({"who": who or "Без стримера", "edit": p.with_suffix(".klipper.json").is_file(), "file": str(p), "rel": p.relative_to(root).as_posix(), "title": c.get("title") or p.stem,
                             "scores": c.get("scores") or {}, "rating": c.get("rating"),
                             "thumb": jpg.relative_to(root).as_posix() if jpg.is_file() else ""})
             out.sort(key=lambda c: (c["who"] == "Без стримера", c["who"].lower()))  # внутри стримера новые первыми

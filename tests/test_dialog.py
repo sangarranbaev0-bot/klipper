@@ -1,3 +1,4 @@
+import pytest
 import subprocess
 
 import numpy as np
@@ -233,3 +234,16 @@ def test_screen_is_seen_only_when_enabled(tmp_path, monkeypatch):
     subprocess.run([core.ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=red:s=320x240:d=2",
                     "-pix_fmt", "yuv420p", src], check=True)
     assert core.screen_text(src, 1, {"vision": True}) == "кадр" and core.screen_text(src, 1, {}) == ""
+
+
+def test_editor_opens_old_clip_by_sidecar(tmp_path, monkeypatch):
+    from klipper import server
+    (tmp_path / "out").mkdir()
+    for p in ("out/a.mp4", "out/a.klipper.json", "out/b.mp4", "c.mp4", "c.klipper.json"):
+        (tmp_path / p).write_bytes(b"{}")
+    monkeypatch.setattr(server, "OUT_DIR", lambda: tmp_path / "out")
+    monkeypatch.setitem(server.job, "clips", [])
+    assert server.find_clip(str(tmp_path / "out/a.mp4"))["meta"].endswith("a.klipper.json")
+    for bad in ("out/b.mp4", "c.mp4"):  # без данных и вне папки клипов
+        with pytest.raises(ValueError):
+            server.find_clip(str(tmp_path / bad))
