@@ -26,7 +26,7 @@ def load_json(path):
 
 def fetch(vid, total, cancel=None, progress=None, client_id=None, sha=None):
     """Времена всех сообщений повтора чата. Листаем по времени (так Twitch не просит проверку)."""
-    times, off = [], 0.0
+    times, off = [], 0  # Twitch принимает только целые секунды
     while off < total:
         if cancel and cancel.is_set():
             raise InterruptedError
@@ -46,8 +46,8 @@ def fetch(vid, total, cancel=None, progress=None, client_id=None, sha=None):
             off += 30  # пустое место в чате, прыгаем дальше
             continue
         got = [e["node"]["contentOffsetSeconds"] for e in edges]
-        times += got
-        off = max(got) + 0.01 if max(got) > off else off + 1
+        times += [t for t in got if t >= off]  # ответ может начинаться чуть раньше запрошенной секунды
+        off = int(max(off, max(got))) + 1
         if progress:
             progress(min(off / total, 1))
     return times

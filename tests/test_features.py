@@ -669,3 +669,26 @@ def test_sample_source_and_video_preview(tmp_path, monkeypatch):
 def test_builtin_presets():
     from klipper import server
     assert server.presets()["Диалог"]["layout"] == "dialog"
+
+
+def test_chat_asks_whole_seconds(monkeypatch):
+    from klipper import chat
+    asked = []
+
+    class R:
+        def __init__(self, off):
+            self.off = off
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            edges = [{"node": {"contentOffsetSeconds": t}} for t in (2, 7) if self.off <= 7]
+            return [{"data": {"video": {"comments": {"edges": edges}}}}]
+
+    def post(url, json, **kw):
+        asked.append(json[0]["variables"]["contentOffsetSeconds"])
+        return R(asked[-1])
+    monkeypatch.setattr(chat.requests, "post", post)
+    assert chat.fetch("1", 40.5) == [2, 7]
+    assert all(type(a) is int for a in asked)
