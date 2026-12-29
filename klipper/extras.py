@@ -669,6 +669,18 @@ _ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv
         "-movflags", "+faststart", "-y"]
 
 
+def _xy(v):
+    """Центр баннера долями кадра или пусто."""
+    try:
+        return [max(0.0, min(1.0, float(v[0]))), max(0.0, min(1.0, float(v[1])))] if v else []
+    except (TypeError, ValueError, IndexError, KeyError):
+        return []
+
+
+def _place(b, default):
+    return f"W*{b['xy'][0]:.4f}-w/2:H*{b['xy'][1]:.4f}-h/2" if b.get("xy") else default
+
+
 def clean_banners(v):
     """Баннеры связки: до 5, поля проверены (они попадают в ffmpeg). mode: over — поверх, stop — остановить клип и показать."""
     out = []
@@ -687,7 +699,7 @@ def clean_banners(v):
                     "at": num("at", 0, 3600, 0), "until": num("until", 0, 3600, 0), "size": int(num("size", 10, 100, 50)), "scale": int(num("scale", 30, 200, 100)),
                     "pos": b.get("pos") if b.get("pos") in BANNER_POS else "bottom", "dur": num("dur", 1, 30, 5),
                     "bg": b.get("bg") if b.get("bg") in BG_KEY or b.get("bg") == "auto" else "",
-                    "loop": bool(b.get("loop")) and b.get("mode") != "stop"})
+                    "loop": bool(b.get("loop")) and b.get("mode") != "stop", **({"xy": xy} if (xy := _xy(b.get("xy"))) else {})})
     return out
 
 
@@ -763,7 +775,7 @@ def _banner_over(clip, b, total):
         return
     w = int(round(1080 * b["size"] * b["scale"] / 10000 / 2)) * 2
     g = (f"[1:v]scale={w}:-2,format=rgba{_bg(b)},setpts=PTS-STARTPTS+{at:.3f}/TB[b];"
-         f"[0:v][b]overlay={BANNER_POS[b['pos']]}:enable='between(t,{at:.3f},{at + d:.3f})':eof_action=pass[vo]")
+         f"[0:v][b]overlay={_place(b, BANNER_POS[b['pos']])}:enable='between(t,{at:.3f},{at + d:.3f})':eof_action=pass[vo]")
     maps = ["-map", "[vo]"]
     if has_audio(clip):
         if b_audio:
@@ -791,7 +803,7 @@ def _banner_stop(clip, b, total):
          f"[0:v]trim=start={t:.3f},setpts=PTS-STARTPTS,{norm}[v3];"
          f"[0:v]trim=start={t:.3f},setpts=PTS-STARTPTS,select=eq(n\\,0),loop=loop=-1:size=1,trim=duration={d:.3f},"
          f"setpts=PTS-STARTPTS,fps=30,format=yuv420p[fz];"
-         f"[1:v]scale={w}:-2,format=rgba{_bg(b)},setpts=PTS-STARTPTS[bv];[fz][bv]overlay=(W-w)/2:(H-h)/2:eof_action=pass,"
+         f"[1:v]scale={w}:-2,format=rgba{_bg(b)},setpts=PTS-STARTPTS[bv];[fz][bv]overlay={_place(b, '(W-w)/2:(H-h)/2')}:eof_action=pass,"
          f"setsar=1,format=yuv420p[v2];")
     clip_a = has_audio(clip)
     ca = "[0:a]" if clip_a else "[2:a]"

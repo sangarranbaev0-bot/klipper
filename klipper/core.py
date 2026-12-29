@@ -67,7 +67,7 @@ DEFAULTS = {
     "overlay_image": "", "overlay_pos": "bottom", "overlay_size": 60,  # картинка/логотип поверх (ширина, % кадра)
     "blur_on": True,        # размытие включено (области остаются в настройках, даже когда выключено)
     "particles": "",        # snow | sparks | "" — частицы поверх клипа
-    "ad_file": "", "ad_when": "middle", "ad_time": "", "ad_pause": "", "ad_scale": 100,  # выбор перед нарезкой: start | middle | late и yes | no
+    "ad_file": "", "ad_when": "middle", "ad_time": "", "ad_pause": "", "ad_scale": 100, "ad_xy": [],  # выбор перед нарезкой: start | middle | late и yes | no
       # свой рекламный ролик: middle | end | секунда
     "part_text": "",        # подпись у частей, например «Часть {n} из {total}»
     "update_repo": "sangarranbaev0-bot/klipper",      # «владелец/репозиторий» на GitHub, где лежат релизы
@@ -1154,7 +1154,7 @@ def _finalize(src, out, m, raw, words, x, cfg, rm, warn):
     scores = measure(x, src)
     if words and cfg["ai_text"]:
         cfg = {**cfg, "_screen": screen_text(src, (m["start"] + m["end"]) / 2, cfg)}
-    title, desc, tags, _ = describe(words, cfg, scores)
+    title, desc, tags, _ = (*m["_keep"], False) if m.get("_keep") else describe(words, cfg, scores)  # правка не переименовывает клип
     res = {"scores": scores, "title": title, "description": desc, "tags": tags, "thumb": "", "srt": "",
            "meta": meta_path_for(out)}
     peak = 0.0
@@ -1215,7 +1215,8 @@ def _put_ads(clip, cfg):
     if pause is not None:  # баннер «по кругу» идёт весь клип, ставить на паузу ради него нечего
         banners = [b if b.get("loop") else {**b, "mode": "stop" if pause else "over"} for b in banners]
     scale = cfg.get("ad_scale") or 100
-    banners = [{**b, "scale": scale} for b in banners]
+    xy = cfg.get("ad_xy") or []
+    banners = [{**b, "scale": scale, "xy": xy} for b in banners]
     at = None
     if cfg.get("ad_time") in AD_TIMES:
         total = duration(clip)
@@ -1224,7 +1225,7 @@ def _put_ads(clip, cfg):
         banners = [b if b.get("loop") else
                    {**b, "at": at if b.get("mode") == "stop" else _fit(at, b["file"], total), "until": 0} for b in banners]
     if cfg["ad_file"]:
-        insert_ad(clip, cfg["ad_file"], cfg["ad_when"] if at is None else at, pause, scale)
+        insert_ad(clip, cfg["ad_file"], cfg["ad_when"] if at is None else at, pause, scale, xy)
     if banners:
         extras.apply_banners(clip, banners)
 
@@ -1255,7 +1256,7 @@ def redo_ads(clip, cfg):
             os.remove(tmp)
 
 
-def insert_ad(clip, ad, when="middle", pause=None, scale=100):
+def insert_ad(clip, ad, when="middle", pause=None, scale=100, xy=None):
     """Вставляет свой рекламный ролик в клип: в середину, в конец или на секунде N."""
     if not os.path.isfile(ad):
         raise FileNotFoundError("Реклама не найдена: " + ad)
@@ -1264,12 +1265,12 @@ def insert_ad(clip, ad, when="middle", pause=None, scale=100):
     keyed = extras.alpha_info(ad)[0] or extras.green_screen(ad)
     if pause is None:
         pause = not keyed  # прозрачный или зелёный фон по умолчанию идёт поверх, обычный ролик вставляется
-    if keyed or not pause or scale != 100:  # поверх идущего видео или поверх стоп-кадра (так же с другим размером)
+    if keyed or not pause or scale != 100 or xy:  # поверх идущего видео или поверх стоп-кадра (так же с другим размером)
         w, h = extras.clip_size(clip)
         if not pause:
             t = max(0.0, min(t, total - duration(ad)))  # чтобы реклама успела доиграть
         extras.apply_banners(clip, [{"file": ad, "mode": "stop" if pause else "over", "size": 56 if w > h else 100,
-                                     "pos": "center", "at": t, "scale": scale}])
+                                     "pos": "center", "at": t, "scale": scale, "xy": xy}])
         return
     has_a = "Audio:" in subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", ad], capture_output=True, text=True, encoding="utf8", errors="replace",
                                        **NO_WINDOW).stderr
@@ -2049,6 +2050,110 @@ def run(source, out_dir, cfg, log, progress, cancel):
 
 # ---------- правка готового клипа и график сигналов ----------
 
+def _edit_cfg(meta, folder, edits, cfg):
+    """Настройки пересборки клипа: сохранённые в клипе, поверх них текущие и правки редактора."""
+    saved = meta.get("cfg", {})
+    xy = (edits or {}).get("ad_xy") or saved.get("ad_xy") or []  # куда перетащили рекламу
+    cfg = {**DEFAULTS, **saved, **(cfg or {})}
+    use_device(cfg)
+    cfg["video_format"] = saved.get("video_format", "shorts")  # правка не меняет формат готового клипа
+    cfg["ad_time"], cfg["ad_pause"] = saved.get("ad_time", ""), saved.get("ad_pause", "")
+    try:  # ползунок в редакторе; не трогали: как было у клипа
+        cfg["ad_scale"] = int(max(30, min(200, float((edits or {}).get("ad_scale") or saved.get("ad_scale", 100)))))
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Неверный размер рекламы")
+    adfile = str((edits or {}).get("ad_file") or "").strip().strip('"')
+    if adfile:  # реклама, выбранная прямо в редакторе
+        if not os.path.isfile(adfile):
+            raise ValueError("Файл рекламы не найден: " + adfile)
+        cfg = pick_ad(cfg, cfg["ad_time"] or "middle", adfile, None, cfg["ad_scale"])
+    if cfg["video_format"] != "shorts":
+        cfg["layout"] = "wide"
+    blur = (edits or {}).get("blur")  # области, замазанные в редакторе: весь список для этого клипа
+    if blur is None:  # не трогали: замазанное в клипе остаётся, плюс общие области из настроек
+        blur = [list(r) for r in dict.fromkeys(tuple(r) for r in (saved.get("blur_areas") or []) + (cfg.get("blur_areas") or []))]
+    else:
+        blur = safe.clean_settings({"blur_areas": blur}, DEFAULTS).get("blur_areas", [])
+        cfg["blur_on"] = True
+    cfg["blur_areas"] = blur
+    cfg["streamer"] = meta.get("streamer") or folder_nick(folder, cfg)
+    try:
+        cfg["ad_xy"] = [max(0.0, min(1.0, float(xy[0]))), max(0.0, min(1.0, float(xy[1])))] if xy else []
+    except (TypeError, ValueError, IndexError, KeyError):
+        raise ValueError("Неверное место рекламы")
+    return cfg
+
+
+def ad_stage(meta_path, at, edits, cfg, out_jpg):
+    """Живой кадр для редактора: клип без рекламы и отдельно сама реклама, чтобы таскать её мышью."""
+    with open(meta_path, encoding="utf8") as f:
+        meta = json.load(f)
+    src = meta.get("source") or ""
+    if not os.path.isfile(src):
+        raise RuntimeError("Исходник этого клипа уже удалён")
+    cfg = _edit_cfg(meta, os.path.dirname(os.path.abspath(meta_path)), {**(edits or {}), "ad_file": (edits or {}).get("ad_file")}, cfg)
+    t = max(0.0, min(float(at), duration(src) - 1.0))
+    words = [(w["w"], max(0.0, w["s"] - t), min(1.0, w["e"] - t)) for w in meta.get("words") or [] if w["e"] > t and w["s"] < t + 1]
+    clean = {**cfg, "ad_file": "", "banners": [], "intro_file": "", "outro_file": "", "music_file": "", "cut_pauses": False, "crf": 30}
+    tmp = out_jpg + ".mp4"
+    try:
+        cut_clip(src, {"start": t, "end": t + 1.0}, tmp, clean, words)
+        _ff_ok(["-y", "-ss", "0.4", "-i", tmp, "-frames:v", "1", "-q:v", "4", out_jpg])
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    W, H = extras.frame(cfg)
+    res = {"w": W, "h": H, "ad": "", "xy": cfg["ad_xy"], "scale": cfg["ad_scale"], "size": 0, "pos": "center", "full": False}
+    banner = (extras.clean_banners(cfg.get("banners")) or [None])[0]
+    if cfg["ad_file"] and os.path.isfile(cfg["ad_file"]):  # свой ролик: по центру, без прозрачности на весь кадр
+        file = cfg["ad_file"]
+        keyed = extras.alpha_info(file)[0] or extras.green_screen(file)
+        pause = {"yes": True, "no": False}.get(cfg.get("ad_pause"), not keyed)
+        res.update(size=0.56 if W > H else 1.0, full=bool(pause and not keyed))
+    elif banner and os.path.isfile(banner["file"]):
+        file = banner["file"]
+        res.update(size=banner["size"] / 100, pos=banner["pos"])
+    else:
+        return res
+    res["size"] *= 1080 / W  # ширина рекламы долей ширины кадра при размере 100%
+    png = out_jpg + ".png"
+    skip = [] if file.lower().endswith(extras.IMG_EXT) or duration(file) < 2 else ["-ss", "1"]
+    _ff_ok(["-y", *extras.alpha_info(file)[1], *skip, "-i", file, "-frames:v", "1", "-vf",
+            "scale=480:-2,format=rgba" + extras._bg({"file": file, "bg": banner["bg"] if banner and not cfg["ad_file"] else ""}), png])
+    res["ad"] = png
+    return res
+
+
+def _ff_ok(args):
+    r = subprocess.run([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", *args], capture_output=True, **NO_WINDOW)
+    if r.returncode:
+        raise RuntimeError("кадр не получился: " + r.stderr.decode("utf8", "replace").strip()[-200:])
+
+
+def _swap(tmp, target, x):
+    """Пересобранный клип занимает место старого: видео, данные, обложка и субтитры под прежними именами."""
+    a, b = tmp[:-4], target[:-4]
+    old = os.stat(target) if os.path.isfile(target) else None
+    for attempt in range(20):  # Windows не даёт заменить файл, пока плеер его отпускает
+        try:
+            os.replace(tmp, target)  # сначала видео: не вышло, значит старый клип цел полностью
+            break
+        except PermissionError:
+            if attempt == 19:
+                raise RuntimeError("Клип сейчас открыт в плеере или другой программе: закрой его и повтори")
+            time.sleep(0.5)
+    for ext in (".klipper.json", ".jpg", ".srt"):
+        if os.path.isfile(a + ext):
+            os.replace(a + ext, b + ext)
+        elif ext == ".srt" and os.path.isfile(b + ext):
+            os.remove(b + ext)
+    if old:  # срок хранения считается от нарезки, не от правки
+        os.utime(target, (old.st_atime, old.st_mtime))
+    if os.path.isfile(clean_copy(target)):  # копия без рекламы относится к старой версии
+        os.remove(clean_copy(target))
+    return {**x, **{k: b + x[k][len(a):] for k in ("meta", "thumb", "srt") if x.get(k)}}
+
+
 def rerender(meta_path, start, end, edits, cfg, out=None, cancel=None):
     """Пересобирает клип по sidecar-json: новые границы (секунды исходника) и правки слов субтитров.
     edits = {"words": {"<номер слова>": "новый текст" или "" (удалить)}}. Возвращает dict клипа, как в run."""
@@ -2083,33 +2188,12 @@ def rerender(meta_path, start, end, edits, cfg, out=None, cancel=None):
             raise ValueError("Текст слова должен быть строкой")
         if t.strip() and w["e"] > start and w["s"] < end:
             ws.append((t.strip(), max(0.0, w["s"] - start), min(end - start, w["e"] - start)))
-    cfg = {**DEFAULTS, **saved, **(cfg or {})}
-    use_device(cfg)
-    cfg["video_format"] = saved.get("video_format", "shorts")  # правка не меняет формат готового клипа
-    cfg["ad_time"], cfg["ad_pause"] = saved.get("ad_time", ""), saved.get("ad_pause", "")
-    try:  # ползунок в редакторе; не трогали: как было у клипа
-        cfg["ad_scale"] = int(max(30, min(200, float((edits or {}).get("ad_scale") or saved.get("ad_scale", 100)))))
-    except (TypeError, ValueError, OverflowError):
-        raise ValueError("Неверный размер рекламы")
-    adfile = str((edits or {}).get("ad_file") or "").strip().strip('"')
-    if adfile:  # реклама, выбранная прямо в редакторе
-        if not os.path.isfile(adfile):
-            raise ValueError("Файл рекламы не найден: " + adfile)
-        cfg = pick_ad(cfg, cfg["ad_time"] or "middle", adfile, None, cfg["ad_scale"])
-    if cfg["video_format"] != "shorts":
-        cfg["layout"] = "wide"
-    blur = (edits or {}).get("blur")  # области, замазанные в редакторе: весь список для этого клипа
-    if blur is None:  # не трогали: замазанное в клипе остаётся, плюс общие области из настроек
-        blur = [list(r) for r in dict.fromkeys(tuple(r) for r in (saved.get("blur_areas") or []) + (cfg.get("blur_areas") or []))]
-    else:
-        blur = safe.clean_settings({"blur_areas": blur}, DEFAULTS).get("blur_areas", [])
-        cfg["blur_on"] = True
-    cfg["blur_areas"] = blur
     folder = os.path.dirname(os.path.abspath(meta_path))
-    cfg["streamer"] = meta.get("streamer") or folder_nick(folder, cfg)
-    if not out:
-        stem = re.sub(r"_\d+$", "", os.path.basename(meta_path)[: -len(".klipper.json")])
-        out = free_name(folder, stem, 1)
+    cfg = _edit_cfg(meta, folder, edits, cfg)
+    target = ""
+    if not out:  # правка меняет тот же клип: собираем во временный файл и подменяем им старый
+        target = os.path.abspath(meta_path)[: -len(".klipper.json")] + ".mp4"
+        out = target[:-4] + ".edit.mp4"
     # клип растянули в запас: субтитры для добавленного распознаём заново
     if cfg["subtitles"] or cfg["mask_profanity"]:
         new = ((start, min(end, meta.get("start", start))), (max(start, meta.get("end", end)), end))
@@ -2128,12 +2212,23 @@ def rerender(meta_path, start, end, edits, cfg, out=None, cancel=None):
          "cuts": [(a, b) for a, b in cuts if b > a]}
     if cancel and cancel.is_set():
         raise InterruptedError
-    cfg_abs = {**cfg, "ad_file": cfg["ad_file"]}
-    warn = cut_clip(src, m, out, cfg_abs, ws or None)
-    x = m.pop("_x", None) or {}
+    if meta.get("title"):
+        m["_keep"] = (meta["title"], meta.get("description") or meta["title"], meta.get("tags") or [])
+    try:
+        warn = cut_clip(src, m, out, cfg, ws or None)
+        m.pop("_keep", None)
+        x = m.pop("_x", None) or {}
+        _patch_meta(x.get("meta"), rating=meta.get("rating"), label=meta.get("label"))
+        if target and os.path.isfile(out):
+            x = _swap(out, target, x)
+            out = target
+    finally:
+        if target:  # после ошибки временные файлы не остаются
+            for ext in (".mp4", ".klipper.json", ".jpg", ".srt"):
+                if os.path.isfile(target[:-4] + ".edit" + ext):
+                    os.remove(target[:-4] + ".edit" + ext)
     m.pop("_meta", None)
     m.pop("cuts", None)
-    _patch_meta(x.get("meta"), rating=meta.get("rating"), label=meta.get("label"))
     rating = meta.get("rating") or 5
     return {**m, "rating": rating, "label": meta.get("label") or ("В Shorts" if rating >= 8 else "Можно" if rating >= 5 else "Проходная"),
             "file": out, "warn": warn, "title": "", "description": "", "tags": [], "thumb": "", "srt": "", "meta": "", **x}

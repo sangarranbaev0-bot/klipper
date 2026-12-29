@@ -23,8 +23,7 @@ def test_reserve_edit_and_cleanup(tmp_path):
     assert d2["source"] == d["source"] and d2["cuts"] == [[70, 80], [100, 105]]
     # запас удаляется только вместе с последним клипом, который на него ссылается
     folder = (tmp_path / "out").resolve()
-    assert watcher.spare_source(m["_x"]["meta"], folder) is None
-    os.remove(new["meta"])
+    assert new["meta"] == m["_x"]["meta"]  # клип один, запас уходит вместе с ним
     assert watcher.spare_source(m["_x"]["meta"], folder) == Path(d["source"]).resolve()
 
 
@@ -78,3 +77,41 @@ def test_rerender_adds_ad_from_editor(tmp_path, monkeypatch):
     monkeypatch.setattr(core, "duration", lambda p: 10.0)
     core.rerender(str(meta), 0, 5, {"ad_file": str(ad), "ad_scale": 150}, {"subtitles": False})
     assert got[0]["banners"][0]["file"] == str(ad) and got[0]["ad_scale"] == 150 and got[0]["ad_time"] == "middle"
+
+
+def test_ad_stage_and_position(tmp_path):
+    import json, subprocess
+    from klipper import core, extras
+    src, ad = str(tmp_path / "s.mp4"), str(tmp_path / "ad.png")
+    ff = [core.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i"]
+    subprocess.run(ff + ["testsrc2=s=640x360:d=5:r=10", "-pix_fmt", "yuv420p", "-c:v", "libx264", src], check=True)
+    subprocess.run(ff + ["color=red:s=200x100", "-frames:v", "1", ad], check=True)
+    meta = tmp_path / "a_01.klipper.json"
+    meta.write_text(json.dumps({"source": src, "start": 0, "end": 4, "cfg": {}}))
+    r = core.ad_stage(str(meta), 1, {"ad_file": ad, "ad_xy": [0.25, 2]}, {"subtitles": False}, str(tmp_path / "st.jpg"))
+    assert r["xy"] == [0.25, 1.0] and r["size"] == 0.6 and os.path.getsize(r["ad"]) and os.path.getsize(tmp_path / "st.jpg")
+    b = extras.clean_banners([{"file": ad, "xy": [0.25, 0.5]}])[0]
+    assert extras._place(b, "x") == "W*0.2500-w/2:H*0.5000-h/2"
+    out = core.rerender(str(meta), 0, 4, {"ad_file": ad, "ad_xy": [0.5, 0.2]}, {"subtitles": False})
+    px = subprocess.run(ff[:4] + ["-ss", "2", "-i", out["file"], "-frames:v", "1", "-vf", "crop=2:2:540:384,format=rgb24",
+                                  "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
+    assert px[0] > 200 and px[1] < 60 and px[2] < 60  # реклама там, куда перетащили
+
+
+def test_edit_keeps_one_clip(tmp_path):
+    src = str(tmp_path / "s.mp4")
+    subprocess.run([core.ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=red:s=320x240:d=12",
+                    "-pix_fmt", "yuv420p", src], check=True)
+    cfg = {**core.DEFAULTS, "subtitles": False, "device": "cpu", "crf": 36}
+    out = str(tmp_path / "a_01.mp4")
+    m = {"start": 0.0, "end": 8.0, "_meta": True}
+    core.cut_clip(src, m, out, cfg)
+    meta = Path(m["_x"]["meta"])
+    d = json.loads(meta.read_text("utf8"))
+    meta.write_text(json.dumps({**d, "title": "Моё название"}), "utf8")
+    os.utime(out, (1000000, 1000000))
+    for end in (6, 4):
+        new = core.rerender(str(meta), 0, end, {}, cfg)
+    assert new["file"] == out and new["meta"] == str(meta) and new["title"] == "Моё название"
+    assert abs(core.duration(out) - 4) < 0.5 and os.path.getmtime(out) == 1000000
+    assert sorted(p.name for p in tmp_path.glob("a_0*")) == ["a_01.jpg", "a_01.klipper.json", "a_01.mp4"]

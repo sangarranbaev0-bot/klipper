@@ -2,6 +2,7 @@
 from urllib.parse import urlparse
 import json
 import shutil
+import base64
 import hmac, re, mimetypes, secrets, os, subprocess, sys, threading, time, urllib.parse, uuid
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -229,6 +230,8 @@ def exclusive(fn):
 
 
 def rerender_clip(body):
+    if watcher.PUB_LOCK.locked():
+        raise ValueError("Идёт загрузка ролика: дождись конца и повтори")
     c = find_clip(body["file"])
     mp = meta_path(c)
     cfg = merge_settings(body.get("settings", {}))
@@ -894,6 +897,16 @@ class H(BaseHTTPRequestHandler):
             f = filler.generate(body["style"], str(out / f"{body['style']}_{int(time.time())}.mp4"),
                                 int(body.get("seconds", 45)))
             return self.send_json({"file": f})
+        if self.path == "/api/adstage":
+            mp = meta_path(find_clip(body["file"]))
+            jpg = str(Path.home() / ".klipper_stage.jpg")
+            with PREVIEW_LOCK:
+                r = core.ad_stage(str(mp), float(body["at"]), body.get("edits") or {}, merge_settings(body.get("settings", {})), jpg)
+                url = lambda f, kind: f"data:image/{kind};base64," + base64.b64encode(Path(f).read_bytes()).decode()
+                r["bg"] = url(jpg, "jpeg")
+                if r["ad"]:
+                    r["ad"] = url(r["ad"], "png")
+            return self.send_json(r)
         if self.path == "/api/rerender":
             return self.send_json(rerender_clip(body))
         if self.path == "/api/ads/apply":

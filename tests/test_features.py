@@ -383,7 +383,7 @@ def test_rerender_new_bounds_and_edits(tmp_path, monkeypatch):
     c = res[0]
     new = core.rerender(c["meta"], c["start"] + 1, c["end"] - 1, {"words": {"2": "ТАЙНА", "1": ""}},
                         {**core.DEFAULTS, "crf": 38, "export_srt": True}, None, None)
-    assert new["file"] != c["file"] and os.path.isfile(new["file"]) and os.path.isfile(c["file"])
+    assert new["file"] == c["file"] and os.path.isfile(new["file"]) and os.path.isfile(c["file"])
     assert set(c) <= set(new) | {"warn"} and new["rating"] == c["rating"]
     assert abs(core.duration(new["file"]) - (c["end"] - c["start"] - 2)) < 1
     srt = open(new["srt"], encoding="utf8").read()
