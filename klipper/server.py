@@ -210,9 +210,17 @@ def clip_meta(f):
         length = 5
     at = float(saved.get("ad_at", -1))
     at = at if at >= 0 else {"start": min(3.0, total / 2), "late": total * .8}.get(saved.get("ad_time"), total / 2)
-    look = {k: saved.get(k, core.DEFAULTS[k]) for k in ("top_text", "music_file", "music_vol", "top_y", "sub_y")}
+    look = {k: saved.get(k, core.DEFAULTS[k]) for k in ("top_text", "music_file", "music_vol", "music_at", "fx_vol", "sub_size", "sub_highlight", "sub_highlight_color", "top_y", "sub_y")}
+    look.update(speed=saved.get("speed", 1), nick=bool(saved.get("nick")), fx=saved.get("ed_fx") or [])
     look.update(shots=saved.get("man_shots") or [], cam=saved.get("facecam") if saved.get("cam_manual") else [])
-    return {"look": look, "ad": {"file": str(ad), "image": image, "at": at, "len": length},
+    loud = []  # самые громкие моменты: для подсказок «сделать наезд» и «взять кадр»
+    if dur:
+        try:
+            a, b = float(d.get("start") or 0), float(d.get("end") or 0)
+            loud = [round(a + t, 1) for t in core.extras.zoom_times(core.extras.decode(src, a, b - a), b - a)[:3]]
+        except Exception:
+            pass
+    return {"loud": loud, "look": look, "ad": {"file": str(ad), "image": image, "at": at, "len": length},
             "source": src, "start": d.get("start", c.get("start")), "end": d.get("end", c.get("end")),
             "words": d.get("words", []), "dur": dur, "cuts": d.get("cuts", []), "pad": core.PART_PAD,
             "ad_scale": d.get("cfg", {}).get("ad_scale", 100),
@@ -271,6 +279,37 @@ def rerender_clip(body):
     job["clips"] = [new if x is c else x for x in job["clips"]]
     watcher.made_add([new])
     return {"clip": new}
+
+
+def make_cover(body):
+    """Обложка клипа: кадр на выбранной секунде и крупный текст. Кладётся рядом с клипом, как обычная обложка."""
+    f = Path(find_clip(body["file"])["file"]).resolve()
+    if not f.is_file() or not f.is_relative_to(OUT_DIR().resolve()):
+        raise ValueError("Файл клипа не найден")
+    pic = str(body.get("picture") or "").strip().strip('"')
+    if pic and not (pic.lower().endswith(core.extras.IMG_EXT) and os.path.isfile(pic)):
+        raise ValueError("Картинка не найдена: " + pic)
+    core.cover(pic or str(f), max(0.0, float(body.get("at") or 0)), str(body.get("text") or "")[:40], str(f.with_suffix(".jpg")))
+    return {"ok": True}
+
+
+def rerender_all(body):
+    """Оформление открытого клипа — на остальные клипы той же записи. Моменты и эффекты у каждого свои."""
+    first = Path(find_clip(body["file"])["file"]).resolve()
+    record = lambda p: re.sub(r"(_part)?_\d+$", "", p.stem)
+    look = body.get("settings") or {}
+    extra = {k: v for k, v in (body.get("edits") or {}).items() if k in ("speed", "nick", "ad_file", "ad_off", "top_y", "sub_y", "ad_xy", "ad_scale")}
+    done, errors = 0, []
+    for p in sorted(first.parent.glob("*.mp4")):
+        if p == first or "." in p.stem or record(p) != record(first) or not p.with_suffix(".klipper.json").is_file():
+            continue
+        try:
+            d = json.loads(p.with_suffix(".klipper.json").read_text("utf8"))
+            rerender_clip({"file": str(p), "start": d["start"], "end": d["end"], "settings": look, "edits": extra})
+            done += 1
+        except Exception as e:
+            errors.append(f"{p.name}: {safe.redact(e)[:100]}")
+    return {"done": done, "errors": errors[:5]}
 
 
 def ad_apply(body):
@@ -964,6 +1003,10 @@ class H(BaseHTTPRequestHandler):
                 if r["ad"]:
                     r["ad"] = url(r["ad"], "png")
             return self.send_json(r)
+        if self.path == "/api/cover":
+            return self.send_json(make_cover(body))
+        if self.path == "/api/rerender_all":
+            return self.send_json(rerender_all(body))
         if self.path == "/api/rerender":
             return self.send_json(rerender_clip(body))
         if self.path == "/api/ads/apply":

@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 import gc, json, math, os, random, re, shutil, subprocess, sys, tempfile, threading, time, wave
 import numpy as np
 from . import chat, extras, safe
+from . import fx as fx_marks
 
 # без окна и с приоритетом «ниже среднего»: пока ПК свободен, ffmpeg берёт всё, иначе уступает другим программам
 NO_WINDOW = {"creationflags": 0x08000000 | 0x00004000} if sys.platform == "win32" else {}
@@ -98,6 +99,8 @@ DEFAULTS = {
     "cut_pauses": False, "pause_min": 0.45,  # вырезать паузы длиннее pause_min с и слова-паразиты
     "hook_text": "", "hook_secs": 2.5,       # заголовок-крючок в начале: "" выкл., "auto" из речи, или свой текст
     "norm_audio": True,     # выровнять громкость (loudnorm)
+    "ed_fx": [], "speed": 1.0, "nick": False,  # эффекты из редактора, скорость клипа, ник стримера в углу
+    "music_at": 0.0, "fx_vol": 1.0,          # с какой секунды клипа вступает музыка, громкость звуков редактора
     "music_file": "", "music_vol": 0.15,     # фоновая музыка по кругу, приглушается под речь
     "sfx": False,           # «свуш» на автозумах
     "intro_file": "", "outro_file": "",      # ролики до и после клипа
@@ -1059,6 +1062,17 @@ def _cut_clip(src, m, out, cfg, words, work):
         graph += (f"[g{n}];[{n}:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},format=gbrp[p{n}];[g{n}]format=gbrp[q{n}];"
                   f"[q{n}][p{n}]blend=all_mode=screen:shortest=1")
         n += 1
+    # эффекты редактора: секунды исходника переводим во время готового клипа
+    marks = []
+    for it in cfg.get("ed_fx") or []:
+        t = it["t"] - m["start"]
+        if 0 <= t < dur:
+            marks.append({**it, "t": sum(max(0.0, min(t, e) - s) for s, e in keep) if keep else t})
+    graph += fx_marks.video(marks, (W, H))
+    more, pics = fx_marks.images(marks, (W, H), n)
+    inputs += more
+    n += len(more) // 4
+    graph += pics
     hook = ""
     if str(cfg["hook_text"]).strip():
         hook = (extras.make_title(words, "") if str(cfg["hook_text"]).strip().lower() == "auto" else str(cfg["hook_text"]).strip())[:80]
@@ -1068,6 +1082,10 @@ def _cut_clip(src, m, out, cfg, words, work):
         open(os.path.join(work, "s.ass"), "w", encoding="utf8").write(
             make_ass(words if cfg["subtitles"] and words else [], cfg, m.get("part_label", ""), hook, hi))
         graph += ",ass=s.ass" + (f":fontsdir={shlex_q(cfg['font_dir'])}" if cfg["font_dir"] else "")
+    stickers = fx_marks.ass(marks, (W, H), cfg.get("streamer", "") if cfg.get("nick") else "")
+    if stickers:
+        open(os.path.join(work, "fx.ass"), "w", encoding="utf8").write(stickers)
+        graph += ",ass=fx.ass"
     if rm:  # вырезание пауз: до раскладки оставляем только нужные куски
         graph = f"[0:v]select='{rm.select()}',setpts=N/FRAME_RATE/TB[cv];" + graph.replace("[0:v]", "[cv]", 1)
     music_idx = None
@@ -1075,7 +1093,13 @@ def _cut_clip(src, m, out, cfg, words, work):
         inputs += ["-stream_loop", "-1", "-i", cfg["music_file"]]
         music_idx = n
         n += 1
+    bad = bad + [(q["t"], q["t"] + fx_marks.LEN["beep"]) for q in marks if q["k"] == "beep"]  # «запикать»: слово под писком глушим
+    more, noises = fx_marks.sounds(marks, n)
+    inputs += more
     ag = extras.audio_graph(extras.has_audio(src), dur2, keep, bad, extras.swoosh_times(zooms), cfg, music_idx, cfg["sfx"])
+    if noises:
+        ag = fx_marks.mix(ag or extras.audio_graph(extras.has_audio(src), dur2, keep, bad, [], {**cfg, "norm_audio": True}, music_idx, False)
+                          or f"anullsrc=r=44100:cl=stereo,atrim=0:{dur2:.2f}[aout]", noises, extras.num(cfg, "fx_vol", 0.1, 3.0, 1.0))
     if ag:
         graph += "[vout];" + ag
         amap = ["-map", "[aout]"]
@@ -1089,6 +1113,10 @@ def _cut_clip(src, m, out, cfg, words, work):
     shutil.rmtree(work, ignore_errors=True)
     if r.returncode:
         raise RuntimeError(r.stderr.strip()[-400:])
+    speed = max(0.75, min(1.5, float(cfg.get("speed") or 1)))
+    if abs(speed - 1) > 0.01:
+        extras.respeed(out, speed)
+        words = [(w[0], w[1] / speed, w[2] / speed) for w in words]
     if m.get("_meta"):  # данные для заголовка, обложки и sidecar-json: считаются по готовому клипу
         try:
             m["_x"] = _finalize(src, out, m, raw, words, x, cfg, rm, warn)
@@ -2156,6 +2184,12 @@ def _edit_cfg(meta, folder, edits, cfg):
         blur = safe.clean_settings({"blur_areas": blur}, DEFAULTS).get("blur_areas", [])
         cfg["blur_on"] = True
     cfg["blur_areas"] = blur
+    cfg["ed_fx"] = fx_marks.clean((edits or {}).get("fx", saved.get("ed_fx") or []))
+    try:
+        cfg["speed"] = max(0.75, min(1.5, float((edits or {}).get("speed", saved.get("speed", 1)))))
+    except (TypeError, ValueError):
+        raise ValueError("Неверная скорость")
+    cfg["nick"] = bool((edits or {}).get("nick", saved.get("nick")))
     cfg["streamer"] = meta.get("streamer") or folder_nick(folder, cfg)
     try:
         cfg["ad_xy"] = [max(0.0, min(1.0, float(xy[0]))), max(0.0, min(1.0, float(xy[1])))] if xy else []
@@ -2174,7 +2208,7 @@ def ad_stage(meta_path, at, edits, cfg, out_jpg):
     cfg = _edit_cfg(meta, os.path.dirname(os.path.abspath(meta_path)), {**(edits or {}), "ad_file": (edits or {}).get("ad_file")}, cfg)
     t = max(0.0, min(float(at), duration(src) - 1.0))
     words = [(w["w"], max(0.0, w["s"] - t), min(1.0, w["e"] - t)) for w in meta.get("words") or [] if w["e"] > t and w["s"] < t + 1]
-    clean = {**cfg, "ad_file": "", "banners": [], "intro_file": "", "outro_file": "", "music_file": "", "cut_pauses": False, "crf": 30}
+    clean = {**cfg, "speed": 1.0, "ad_file": "", "banners": [], "intro_file": "", "outro_file": "", "music_file": "", "cut_pauses": False, "crf": 30}
     tmp = out_jpg + ".mp4"
     try:
         cut_clip(src, {"start": t, "end": t + 1.0}, tmp, clean, words)
@@ -2209,6 +2243,28 @@ def ad_stage(meta_path, at, edits, cfg, out_jpg):
             "scale=480:-2,format=rgba" + extras._bg({"file": file, "bg": banner["bg"] if banner and not cfg["ad_file"] else ""}), png])
     res["ad"] = png
     return res
+
+
+def cover(clip, at, text, out_jpg):
+    """Кадр клипа с крупной надписью."""
+    at = 0.0 if clip.lower().endswith(extras.IMG_EXT) else min(at, max(0.0, duration(clip) - 0.1))
+    work = tempfile.mkdtemp()
+    try:
+        vf = []
+        if text.strip():
+            W, H = extras.clip_size(clip)
+            open(os.path.join(work, "c.ass"), "w", encoding="utf8").write(
+                f"[Script Info]\nScriptType: v4.00+\nPlayResX: {W}\nPlayResY: {H}\n\n[V4+ Styles]\n"
+                "Format: Name,Fontname,Fontsize,PrimaryColour,OutlineColour,Bold,BorderStyle,Outline,Alignment,MarginL,MarginR,MarginV,Encoding\n"
+                f"Style: C,Arial,{W // 8},&H0000E5FF,&H00000000,-1,1,9,2,60,60,{H // 4},1\n\n"
+                "[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n"
+                f"Dialogue: 0,0:00:00.00,9:00:00.00,C,,0,0,0,,{safe.ass_text(text).upper()}\n")
+            vf = ["-vf", "ass=c.ass"]
+        r = _run(["-ss", f"{at:.2f}", "-i", os.path.abspath(clip), "-frames:v", "1", *vf, "-q:v", "3", "-y", os.path.abspath(out_jpg)], cwd=work)
+        if r.returncode:
+            raise RuntimeError("обложка не получилась: " + r.stderr.strip()[-200:])
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def _ff_ok(args):

@@ -568,7 +568,7 @@ def audio_graph(has_a, dur, keep, bad, zooms, cfg, music_idx, sfx):
     if mus:
         vol = num(cfg, "music_vol", 0.0, 1.0, 0.15)
         g += (f"{cur}asplit=2[s1][s2];[{music_idx}:a]{fmt},volume={vol:.3f}[mu];"
-              f"[mu][s1]sidechaincompress=threshold=0.04:ratio=10:attack=20:release=400[mc];"
+              f"[mu]adelay={int(num(cfg, 'music_at', 0.0, 600.0, 0.0) * 1000)}:all=1,afade=t=out:st={max(0.0, dur - 1.5):.2f}:d=1.5[mf];[mf][s1]sidechaincompress=threshold=0.04:ratio=10:attack=20:release=400[mc];"
               f"[s2][mc]amix=inputs=2:duration=first:dropout_transition=0,volume=2[mx];")
         cur = "[mx]"
     if norm:
@@ -828,3 +828,15 @@ def apply_banners(clip, banners):
         _banner_over(clip, b, core.duration(clip))
     for b in sorted((x for x in bs if x["mode"] == "stop"), key=lambda x: -x["at"]):
         _banner_stop(clip, b, core.duration(clip))
+
+
+def respeed(clip, speed):
+    """Ускоряет или замедляет готовый клип вместе со звуком и субтитрами."""
+    from . import core
+    tmp = clip + ".speed.mp4"
+    a = ["-filter:a", f"atempo={speed:.3f}", "-c:a", "aac", "-b:a", "160k"] if has_audio(clip) else []
+    r = core._run(["-i", clip, "-filter:v", f"setpts=PTS/{speed:.3f},fps=30", *a, "-c:v", "libx264", "-preset", "veryfast",
+                   "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-y", tmp])
+    if r.returncode:
+        raise RuntimeError("скорость не изменилась: " + r.stderr.strip()[-300:])
+    os.replace(tmp, clip)
