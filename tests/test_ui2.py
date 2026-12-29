@@ -364,6 +364,7 @@ def test_editor_rerender(ui, monkeypatch):
     pg.click("#clips .clip:has-text('Лучший') button[data-a=edit]")
     pg.wait_for_selector("#ed_w input", state="attached")
     assert pg.is_visible("#ed") and pg.locator("#ed_w input").count() == 2
+    pg.click(".edrail [data-tab=frame]")
     pg.fill("#ed_en", "125")
     pg.click(".edrail [data-tab=subs]")
     pg.fill("#ed_w input[data-i='1']", "")
@@ -391,6 +392,7 @@ def test_editor_without_words_and_bad_range(ui, monkeypatch):
     pg.route("**/api/clipmeta*", lambda r: r.fulfill(json={"source": "/s.mp4", "start": 10, "end": 40, "words": [], "dur": 0}))
     pg.click("#clips .clip:first-child button[data-a=edit]")
     pg.wait_for_selector("#ed_w .hint", state="attached")
+    pg.click(".edrail [data-tab=frame]")
     pg.fill("#ed_en", "5")
     pg.click("#ed_go")
     pg.wait_for_selector(".toast.err")

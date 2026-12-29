@@ -2283,6 +2283,8 @@ def ad_stage(meta_path, at, edits, cfg, out_jpg):
     _ff_ok(["-y", *extras.alpha_info(file)[1], *skip, "-i", file, "-frames:v", "1", "-vf",
             "scale=480:-2,format=rgba" + extras._bg({"file": file, "bg": banner["bg"] if banner and not cfg["ad_file"] else ""}), png])
     res["ad"] = png
+    if not file.lower().endswith(extras.IMG_EXT):
+        res["ad_len"] = duration(file)  # длина блока рекламы на дорожке
     return res
 
 

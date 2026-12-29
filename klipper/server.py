@@ -1175,6 +1175,8 @@ class H(BaseHTTPRequestHandler):
                 raise ValueError(str(e))
             except Exception as e:
                 msg = str(e)
+                if isinstance(e, (OSError, TimeoutError)) or re.search(r"(?i)10060|10061|timed out|handshake|unable to find the server", msg):
+                    raise ValueError("Нет связи с YouTube: проверь VPN и нажми «Обновить»")
                 if "accessNotConfigured" in msg or "has not been used" in msg:
                     msg = "В проекте Google Cloud не включён YouTube Analytics API"
                 raise ValueError(safe.redact(msg)[:300])

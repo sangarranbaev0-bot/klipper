@@ -113,3 +113,14 @@ def test_clip_files_named_by_title(tmp_path):
     assert c["file"] == str(tmp_path / "Смешной момент 2.mp4") and c["meta"].endswith("Смешной момент 2.klipper.json")
     assert server.clip_order(c["file"], c)["record"] == "v"
     assert core.file_title('a | b: "c"?') == "a b c"
+
+
+def test_video_ad_length_for_timeline(tmp_path):
+    from klipper import core
+    src, ad = str(tmp_path / "v.mp4"), str(tmp_path / "ad.mp4")
+    core._run(["-f", "lavfi", "-i", "testsrc2=s=640x360:r=15:d=4", "-pix_fmt", "yuv420p", "-y", src])
+    core._run(["-f", "lavfi", "-i", "color=c=red:s=360x640:r=15:d=3", "-pix_fmt", "yuv420p", "-y", ad])
+    meta = tmp_path / "c.klipper.json"
+    meta.write_text('{"source": "%s", "cfg": {"subtitles": false}}' % src, "utf8")
+    r = core.ad_stage(str(meta), 1.0, {"ad_file": ad}, {}, str(tmp_path / "s.jpg"))
+    assert 2.8 < r["ad_len"] < 3.2
