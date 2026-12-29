@@ -25,7 +25,7 @@ def test_structure_and_manual_run(tmp_path, monkeypatch):
         pg.goto(url)
         pg.wait_for_selector("#f_clips", state="attached")
         # верхняя панель: 3 вкладки, шестерёнка; старых переключателей нет
-        assert pg.locator("#nav b").all_inner_texts() == ["Нарезка", "Клипы", "Расписание", "Автопилот", "Помощь"]
+        assert pg.locator("#nav b").all_inner_texts() == ["Нарезка", "Клипы", "Редактор", "Расписание", "Автопилот", "Помощь"]
         assert pg.is_visible("#gear") and pg.locator("#modes, #tabs, #onb").count() == 0
         assert pg.evaluate("document.querySelector('#nav b.on').dataset.v") == "auto"
         assert pg.is_visible("#wiz") and pg.is_visible("#wz_src") and not pg.is_visible("#source")
@@ -97,3 +97,11 @@ def test_token_only_in_meta(tmp_path, monkeypatch):
         assert pg.evaluate("TOKEN") == server.TOKEN
         b.close()
     srv.shutdown()
+
+
+def test_ui_ids_are_unique():
+    import collections
+    import re
+    html = open(os.path.join(os.path.dirname(__file__), "..", "klipper", "ui", "index.html"), encoding="utf8").read()
+    ids = collections.Counter(re.findall(r'\sid="([A-Za-z_][\w-]*)"', html))
+    assert [k for k, v in ids.items() if v > 1] == []

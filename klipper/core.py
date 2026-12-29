@@ -1087,6 +1087,8 @@ def _cut_clip(src, m, out, cfg, words, work):
     if stickers:
         open(os.path.join(work, "fx.ass"), "w", encoding="utf8").write(stickers)
         graph += ",ass=fx.ass"
+    if cfg.get("proxy"):  # черновик для живого просмотра в редакторе
+        graph += ",scale=iw/2:ih/2"
     if rm:  # вырезание пауз: до раскладки оставляем только нужные куски
         graph = f"[0:v]select='{rm.select()}',setpts=N/FRAME_RATE/TB[cv];" + graph.replace("[0:v]", "[cv]", 1)
     music_idx = None
@@ -2209,7 +2211,8 @@ def ad_stage(meta_path, at, edits, cfg, out_jpg):
     cfg = _edit_cfg(meta, os.path.dirname(os.path.abspath(meta_path)), {**(edits or {}), "ad_file": (edits or {}).get("ad_file")}, cfg)
     t = max(0.0, min(float(at), duration(src) - 1.0))
     words = [(w["w"], max(0.0, w["s"] - t), min(1.0, w["e"] - t)) for w in meta.get("words") or [] if w["e"] > t and w["s"] < t + 1]
-    clean = {**cfg, "speed": 1.0, "ad_file": "", "banners": [], "intro_file": "", "outro_file": "", "music_file": "", "cut_pauses": False, "crf": 30}
+    clean = {**cfg, "speed": 1.0, "ad_file": "", "banners": [], "intro_file": "", "outro_file": "", "music_file": "", "cut_pauses": False, "crf": 30,
+             "subtitles": False, "top_text": "", "hook_text": ""}  # текст редактор рисует сам, поверх
     tmp = out_jpg + ".mp4"
     try:
         cut_clip(src, {"start": t, "end": t + 1.0}, tmp, clean, words)
@@ -2225,7 +2228,7 @@ def ad_stage(meta_path, at, edits, cfg, out_jpg):
     default = 200 - dy if pos == "top" else H / 2 - n / 2 - dy if pos == "middle" else H - n - (70 if W > H else mv) - dy
     res = {"title_y": cfg["top_y"] or (50 if W > H else 160) / H, "sub_y": cfg["sub_y"] or max(0.0, min(.95, default / H)),
            "title_h": n * .8 / H, "sub_h": n / H, "title": bool(cfg["top_text"].strip()), "subs": bool(cfg["subtitles"]),
-           "w": W, "h": H, "ad": "", "xy": cfg["ad_xy"], "scale": cfg["ad_scale"], "size": 0, "pos": "center", "full": False}
+           "w": W, "h": H, "style": cfg["sub_style"], "ad": "", "xy": cfg["ad_xy"], "scale": cfg["ad_scale"], "size": 0, "pos": "center", "full": False}
     banner = (extras.clean_banners(cfg.get("banners")) or [None])[0]
     if cfg["ad_file"] and os.path.isfile(cfg["ad_file"]):  # свой ролик: по центру, без прозрачности на весь кадр
         file = cfg["ad_file"]
@@ -2244,6 +2247,23 @@ def ad_stage(meta_path, at, edits, cfg, out_jpg):
             "scale=480:-2,format=rgba" + extras._bg({"file": file, "bg": banner["bg"] if banner and not cfg["ad_file"] else ""}), png])
     res["ad"] = png
     return res
+
+
+def ed_proxy(meta_path, a, b, edits, cfg, out):
+    """Черновик для живого просмотра: только раскладка кадра и замазанное. Текст, реклама и эффекты рисуются поверх в редакторе."""
+    with open(meta_path, encoding="utf8") as f:
+        meta = json.load(f)
+    src = meta.get("source") or ""
+    if not os.path.isfile(src):
+        raise RuntimeError("Исходник этого клипа уже удалён")
+    cfg = _edit_cfg(meta, os.path.dirname(os.path.abspath(meta_path)), {**(edits or {}), "ad_file": None}, cfg)
+    total = duration(src)
+    a = max(0.0, min(float(a), total - 1.0))
+    b = max(a + 1.0, min(float(b), total, a + 620))
+    cut_clip(src, {"start": a, "end": b}, out, {**cfg, "speed": 1.0, "ad_file": "", "banners": [], "intro_file": "", "outro_file": "",
+             "music_file": "", "cut_pauses": False, "subtitles": False, "top_text": "", "hook_text": "", "ed_fx": [], "nick": False,
+             "norm_audio": False, "sfx": False, "crf": 28, "proxy": True})
+    return {"a": a, "b": b}
 
 
 def cover(clip, at, text, out_jpg):

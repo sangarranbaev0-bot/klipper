@@ -43,6 +43,12 @@ class Api:
         r = webview.windows[0].create_file_dialog(webview.OPEN_DIALOG, file_types=("Файл доступа Google (*.json)",))
         return r[0] if r else ""
 
+    def save_as(self, name):
+        """Окно «Сохранить как» для готового клипа."""
+        import webview
+        r = webview.windows[0].create_file_dialog(webview.SAVE_DIALOG, save_filename=name, file_types=("Видео (*.mp4)",))
+        return (r if isinstance(r, str) else r[0]) if r else ""
+
     def pick_folder(self):
         import webview
         r = webview.windows[0].create_file_dialog(webview.FOLDER_DIALOG)

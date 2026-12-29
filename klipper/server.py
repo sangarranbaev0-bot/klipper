@@ -220,7 +220,7 @@ def clip_meta(f):
             loud = [round(a + t, 1) for t in core.extras.zoom_times(core.extras.decode(src, a, b - a), b - a)[:3]]
         except Exception:
             pass
-    return {"loud": loud, "look": look, "ad": {"file": str(ad), "image": image, "at": at, "len": length},
+    return {"nick": d.get("streamer") or "", "loud": loud, "look": look, "ad": {"file": str(ad), "image": image, "at": at, "len": length},
             "source": src, "start": d.get("start", c.get("start")), "end": d.get("end", c.get("end")),
             "words": d.get("words", []), "dur": dur, "cuts": d.get("cuts", []), "pad": core.PART_PAD,
             "ad_scale": d.get("cfg", {}).get("ad_scale", 100),
@@ -310,6 +310,52 @@ def rerender_all(body):
         except Exception as e:
             errors.append(f"{p.name}: {safe.redact(e)[:100]}")
     return {"done": done, "errors": errors[:5]}
+
+
+def import_video(path):
+    """Своё видео в редактор: копия первых 3 минут в mp4 плюс данные клипа, как у нарезанного."""
+    src = Path(str(path or "").strip().strip('"'))
+    if src.suffix.lower() not in (".mp4", ".mov", ".mkv", ".avi", ".webm") or not src.is_file():
+        raise ValueError("Выбери видеофайл (mp4, mov, mkv, avi, webm)")
+    total = core.duration(str(src))
+    if total < 3:
+        raise ValueError("Видео короче 3 секунд")
+    base = OUT_DIR() / "Мои видео"
+    keep = base / "_source"  # папки с «_» библиотека не показывает
+    keep.mkdir(parents=True, exist_ok=True)
+    stem = re.sub(r"[^\w\- ]", "_", src.stem)[:60].strip() or "video"
+    n = 1
+    while (base / f"{stem}_{n:02d}.mp4").exists() or (keep / f"{stem}_{n:02d}.mp4").exists():
+        n += 1
+    name = f"{stem}_{n:02d}.mp4"
+    end = min(total, 180.0)
+    # shortcut: копия-исходник остаётся после удаления клипа; чистить, если своих видео станет много
+    r = core._run(["-i", str(src.resolve()), "-t", f"{end:.2f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                   "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:a", "aac", "-b:a", "160k",
+                   "-movflags", "+faststart", "-y", str(keep / name)])
+    if r.returncode:
+        (keep / name).unlink(missing_ok=True)
+        raise ValueError("Это видео не открылось: " + r.stderr.strip()[-200:])
+    out = base / name
+    shutil.copy(keep / name, out)
+    core.cover(str(out), 1.0, "", str(out.with_suffix(".jpg")))
+    end = core.duration(str(out))
+    safe.write_json(str(out.with_suffix(".klipper.json")), {"source": str(keep / name), "start": 0, "end": end, "words": [],
+                    "title": src.stem[:100], "cfg": {"subtitles": False}})
+    return {"file": str(out), "cut": total > 180}
+
+
+def save_copy(file, to):
+    """«Скачать»: копия готового клипа туда, куда показал пользователь."""
+    src = Path(find_clip(file)["file"])
+    dst = Path(str(to or ""))
+    if not dst.is_absolute() or not dst.parent.is_dir():
+        raise ValueError("Выбери папку, куда сохранить")
+    if dst.suffix.lower() != ".mp4":
+        dst = dst.with_name(dst.name + ".mp4")
+    if not (dst.exists() and dst.samefile(src)):
+        shutil.copy2(src, dst)
+    return {"ok": True, "path": str(dst)}
 
 
 def ad_apply(body):
@@ -779,6 +825,10 @@ class H(BaseHTTPRequestHandler):
             except (StopIteration, ValueError, KeyError, OSError):
                 pass
             return self.send_error(404)
+        if path.startswith("/edproxy/"):
+            if not re.fullmatch(r"\.klipper_proxy_\d+\.mp4", path[9:]):
+                return self.send_error(404)
+            return self.send_file(Path.home() / path[9:])
         if path.startswith("/clip/"):
             rel = urllib.parse.unquote(path[6:])
             base = (Path(load_settings().get("out_dir") or OUT)).resolve()
@@ -1007,6 +1057,30 @@ class H(BaseHTTPRequestHandler):
                 if r["ad"]:
                     r["ad"] = url(r["ad"], "png")
             return self.send_json(r)
+        if self.path == "/api/edproxy":
+            mp = meta_path(find_clip(body["file"]))
+            with PREVIEW_LOCK:
+                for old in Path.home().glob(".klipper_proxy_*.mp4"):
+                    try:
+                        old.unlink()
+                    except OSError:  # Windows: ещё открыт в плеере, удалим в следующий раз
+                        pass
+                name = f".klipper_proxy_{time.time_ns()}.mp4"
+                r = core.ed_proxy(str(mp), float(body["a"]), float(body["b"]), body.get("edits") or {},
+                                  clip_cfg(mp, body.get("settings")), str(Path.home() / name))
+            return self.send_json({**r, "name": name})
+        if self.path == "/api/media":  # картинка, звук или музыка для живого просмотра
+            p = Path(str(body.get("path") or "").strip().strip('"'))
+            kind = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif",
+                    ".bmp": "image/bmp", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".ogg": "audio/ogg",
+                    ".aac": "audio/aac", ".flac": "audio/flac"}.get(p.suffix.lower())
+            if not kind or not p.is_file() or p.stat().st_size > 30_000_000:
+                raise ValueError("Файл для просмотра не открылся")
+            return self.send_json({"url": f"data:{kind};base64," + base64.b64encode(p.read_bytes()).decode()})
+        if self.path == "/api/save_as":
+            return self.send_json(save_copy(body.get("file"), body.get("to")))
+        if self.path == "/api/import":
+            return self.send_json(import_video(body.get("path")))
         if self.path == "/api/cover":
             return self.send_json(make_cover(body))
         if self.path == "/api/rerender_all":

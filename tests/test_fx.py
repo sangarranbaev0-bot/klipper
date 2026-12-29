@@ -41,3 +41,60 @@ def test_ask_before_publishing_holds_the_clip(monkeypatch):
     monkeypatch.setattr(publish, "publish_one", lambda *a: pytest.fail("вышел без разрешения"))
     w.publish_due({})
     assert not st["plan"][0]["done"]
+
+
+def test_own_video_opens_in_editor(tmp_path, monkeypatch):
+    from klipper import server
+    monkeypatch.setattr(server, "OUT_DIR", lambda: tmp_path / "out")
+    src = str(tmp_path / "мой ролик.mkv")
+    assert core._run(["-f", "lavfi", "-i", "testsrc2=s=321x241:r=10:d=5", "-y", src]).returncode == 0
+    r = server.import_video(src)
+    d = json.loads(open(r["file"][:-4] + ".klipper.json", encoding="utf8").read())
+    assert os.path.isfile(r["file"]) and os.path.isfile(d["source"]) and not r["cut"] and abs(d["end"] - 5) < 0.5
+    with pytest.raises(ValueError):
+        server.import_video("/etc/passwd")
+
+
+def test_live_preview_draft(tmp_path, monkeypatch):
+    from klipper import server
+    monkeypatch.setattr(server, "OUT_DIR", lambda: tmp_path / "out")
+    src = str(tmp_path / "a.mp4")
+    assert core._run(["-f", "lavfi", "-i", "testsrc2=s=640x360:r=10:d=8", "-y", src]).returncode == 0
+    clip = server.import_video(src)["file"]
+    out = str(tmp_path / "draft.mp4")
+    r = core.ed_proxy(clip[:-4] + ".klipper.json", 1, 5, {}, {**core.DEFAULTS, "top_text": "x"}, out)
+    assert r == {"a": 1.0, "b": 5.0} and abs(core.duration(out) - 4) < 0.5
+    assert core.extras.clip_size(out) == (540, 960)
+
+
+def test_every_filler_style_draws(tmp_path):
+    import random
+    from klipper import filler
+    for name in filler.STYLES:
+        gen = getattr(filler, "_" + name)(random.Random(1), 200)
+        frames = list(gen)
+        assert len(frames) == 200 and frames[-1].shape == (filler.H, filler.W, 3) and (frames[0] != frames[-1]).any(), name
+
+
+def test_youtube_upload_uses_system_proxy(monkeypatch):
+    import httplib2
+    from klipper import publish
+    for k in ("https_proxy", "HTTPS_PROXY", "no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(publish.urllib.request, "getproxies", lambda: {"https": "https://127.0.0.1:10809"})
+    publish.system_proxy()
+    p = httplib2.proxy_info_from_environment("https")
+    assert (p.proxy_host, p.proxy_port) == ("127.0.0.1", 10809)
+    for k in ("https_proxy", "no_proxy"):
+        monkeypatch.delenv(k)
+
+
+def test_save_copy_of_clip(tmp_path, monkeypatch):
+    from klipper import server
+    clip = tmp_path / "c.mp4"
+    clip.write_bytes(b"video")
+    monkeypatch.setattr(server, "find_clip", lambda f: {"file": str(clip)})
+    r = server.save_copy("c.mp4", str(tmp_path / "мой клип"))
+    assert open(r["path"], "rb").read() == b"video" and r["path"].endswith("мой клип.mp4")
+    with pytest.raises(ValueError):
+        server.save_copy("c.mp4", "relative.mp4")

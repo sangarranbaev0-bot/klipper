@@ -4,6 +4,7 @@ import json
 import os
 import re
 import requests
+import urllib.request
 
 from . import extras, safe, tiktok
 from .safe import redact
@@ -133,11 +134,23 @@ def yt_disconnect(name=""):
             pass
 
 
+def system_proxy():
+    """Загрузка на YouTube идёт через httplib2, а он не видит прокси Windows (так работают многие VPN). Передаём его явно."""
+    found = urllib.request.getproxies()
+    url = found.get("https") or found.get("http")
+    if not url or os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY"):
+        return
+    os.environ["https_proxy"] = "http://" + url.split("://")[-1]
+    if not (os.environ.get("no_proxy") or os.environ.get("NO_PROXY")):
+        os.environ["no_proxy"] = "127.0.0.1,localhost"  # интерфейс программы и Ollama остаются напрямую
+
+
 def _creds(secrets_file="", name="", login=True, force=False):
     """Вход в YouTube. У каждого профиля свой токен в папке пользователя, а не рядом с программой (она может быть только для чтения)."""
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
     from google_auth_oauthlib.flow import InstalledAppFlow
+    system_proxy()
     tok = _tok(name)
     if login:
         secrets_file = google_client_path(secrets_file)
