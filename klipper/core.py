@@ -2022,7 +2022,10 @@ def rerender(meta_path, start, end, edits, cfg, out=None, cancel=None):
     use_device(cfg)
     cfg["video_format"] = saved.get("video_format", "shorts")  # правка не меняет формат готового клипа
     cfg["ad_time"], cfg["ad_pause"] = saved.get("ad_time", ""), saved.get("ad_pause", "")
-    cfg["ad_scale"] = saved.get("ad_scale", 100)
+    try:  # ползунок в редакторе; не трогали: как было у клипа
+        cfg["ad_scale"] = int(max(30, min(200, float((edits or {}).get("ad_scale") or saved.get("ad_scale", 100)))))
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Неверный размер рекламы")
     if cfg["video_format"] != "shorts":
         cfg["layout"] = "wide"
     folder = os.path.dirname(os.path.abspath(meta_path))

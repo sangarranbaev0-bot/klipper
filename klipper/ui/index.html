@@ -354,6 +354,7 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
    <label for="eo_layout">Кадр</label><select id="eo_layout"><option value="">Как сейчас</option><option value="facecam">С вебкой</option><option value="center">Без вебки</option><option value="blur">Весь кадр</option><option value="dialog">Диалог</option><option value="facecam+dialog">С вебкой + диалог</option><option value="facecam+fill">С вебкой + залипалка</option></select>
    <label for="eo_music">Музыка</label><div class="pr"><input id="eo_music" placeholder="как сейчас"><button type="button" class="sec sm" data-pick="audio">Выбрать…</button></div>
    <label for="eo_vol">Громкость музыки</label><input id="eo_vol" type="range" min="0.02" max="0.6" step="0.01" value="0.15">
+   <label for="eo_ad">Размер рекламы: <span id="eo_adv"></span></label><input id="eo_ad" type="range" min="30" max="200" step="5" value="100">
    <label>Слова (очисти поле, чтобы убрать слово)</label><div id="ed_w"></div></div></div>
  <div class="edb"><button type="button" class="sm" id="ed_play">▶</button><span id="ed_time"></span>
   <button type="button" class="sm sec" id="ed_split" title="Клавиша S">✂ Разрезать</button><button type="button" class="sm sec" id="ed_del" title="Клавиша Delete">🗑 Удалить кусок</button>
@@ -901,11 +902,13 @@ async function openEd(f){EDF=f;EDM=null;EDC=[];EDSP=[];edUndo=[];edSel=-1;edStop
  for(const id of ['eo_top','eo_style','eo_layout','eo_music'])$(id).value='';$('ed_zoom').value=1;$('ed_tl').style.width='100%';$('ed').showModal();
  try{const r=await (await api('/api/clipmeta?file='+encodeURIComponent(f))).json();if(r.error)throw new Error(r.error);EDM=r;
   const s=+r.start||0,e=+r.end||0,dur=+r.dur;edA=Math.max(0,s-(r.pad||90));edB=Math.min(dur||e+(r.pad||90),e+(r.pad||90));EDC=(r.cuts||[]).map(c=>[+c[0],+c[1]]);
+  $('eo_ad').value=$('eo_ad').defaultValue=r.ad_scale||100;eoAdv();
   $('ed_sn').min=$('ed_en').min=edA;$('ed_sn').max=$('ed_en').max=edB;$('ed_sn').value=s;$('ed_en').value=e;
   const src=dur?'/edsrc/'+encodeURIComponent(bn(f)):clipUrl(f,f);edv.onloadedmetadata=()=>{if(dur)edv.currentTime=s;edDraw()};edv.src=src;if(dur)edFilm(src);edDraw();
   $('ed_hint').textContent=dur?`Тяни оранжевые края, режь и удаляй куски. Доступно с запасом: ${fmt(edA)}–${fmt(edB)}. Текст, субтитры и музыка появятся после «Пересобрать».`:'Исходник этого клипа уже удалён (клип нарезан старой версией): посмотреть можно, а менять нечего.';
   const W=r.words||[];$('ed_w').innerHTML=W.length?W.map((w,i)=>`<input data-i="${i}" value="${esc(w.w)}" title="${fmt(+w.s||0)}" aria-label="Слово ${i+1}">`).join(''):'<span class="hint">Слов нет.</span>';
   $('ed_go').disabled=false}catch(e){$('ed').close();fail(String(e.message||e)||'Не удалось открыть редактор')}}
+const eoAdv=()=>$('eo_adv').textContent=$('eo_ad').value+'%';$('eo_ad').oninput=eoAdv;
 function edLook(){const o={},top=$('eo_top').value.trim(),st=$('eo_style').value,l=$('eo_layout').value,m=$('eo_music').value.trim();
  if(top)o.top_text=top;if(st=='off')o.subtitles=false;else if(st){o.sub_style=st;o.subtitles=true}if(l)o.layout=l;if(m){o.music_file=m;o.music_vol=+$('eo_vol').value}return o}
 $('ed').addEventListener('close',()=>{edGen++;edv.pause();edv.removeAttribute('src');edv.load()});
@@ -913,7 +916,7 @@ $('ed_x').onclick=()=>$('ed').close();
 $('ed_go').onclick=async()=>{const s=+$('ed_sn').value,e=+$('ed_en').value;if(!(e>s)){fail('Конец должен быть позже начала');return}
  const words={};$('ed_w').querySelectorAll('input').forEach(i=>{if(i.value!==i.defaultValue)words[i.dataset.i]=i.value.trim()});
  $('ed_go').disabled=true;$('ed_sp').classList.add('on');
- try{const r=await post('/api/rerender',{file:EDF,start:s,end:e,settings:edLook(),edits:EDC.length||(EDM.cuts||[]).length?{words,cuts:EDC}:{words}});
+ try{const r=await post('/api/rerender',{file:EDF,start:s,end:e,settings:edLook(),edits:{words,...(EDC.length||(EDM.cuts||[]).length?{cuts:EDC}:{}),...($('eo_ad').value!==$('eo_ad').defaultValue?{ad_scale:+$('eo_ad').value}:{})}});
   if(r.error||!r.clip){fail(r.error||'Не удалось пересобрать');return}
   const i=CL.findIndex(c=>c.file==EDF),nc=r.clip;if(i>=0)CL[i]=nc;else CL.push(nc);repl[EDF]=nc;if(KEEP.delete(EDF))KEEP.add(nc.file);
   ver[nc.file]=Date.now();drawClips();$('ed').close();toast('Клип пересобран')}

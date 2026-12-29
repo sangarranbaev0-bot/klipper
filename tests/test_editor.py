@@ -26,3 +26,20 @@ def test_reserve_edit_and_cleanup(tmp_path):
     assert watcher.spare_source(m["_x"]["meta"], folder) is None
     os.remove(new["meta"])
     assert watcher.spare_source(m["_x"]["meta"], folder) == Path(d["source"]).resolve()
+
+
+def test_editor_changes_ad_size(tmp_path, monkeypatch):
+    import json, subprocess
+    from klipper import core
+    src = str(tmp_path / "s.mp4")
+    subprocess.run([core.ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=red:s=320x240:d=10",
+                    "-pix_fmt", "yuv420p", src], check=True)
+    meta = tmp_path / "a_1.klipper.json"
+    meta.write_text(json.dumps({"source": src, "start": 0, "end": 8, "words": [],
+                                "cfg": {"ad_scale": 80, "subtitles": False, "mask_profanity": False}}), "utf8")
+    seen = []
+    monkeypatch.setattr(core, "cut_clip", lambda s, m, out, cfg, words=None: seen.append(cfg["ad_scale"]))
+    core.rerender(str(meta), 0, 8, {}, {})
+    core.rerender(str(meta), 0, 8, {"ad_scale": 150}, {})
+    core.rerender(str(meta), 0, 8, {"ad_scale": 999}, {})
+    assert seen == [80, 150, 200]

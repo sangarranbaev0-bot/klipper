@@ -137,7 +137,8 @@ def clip_meta(f):
     except Exception:
         dur = 0
     return {"source": src, "start": d.get("start", c.get("start")), "end": d.get("end", c.get("end")),
-            "words": d.get("words", []), "dur": dur, "cuts": d.get("cuts", []), "pad": core.PART_PAD}
+            "words": d.get("words", []), "dur": dur, "cuts": d.get("cuts", []), "pad": core.PART_PAD,
+            "ad_scale": d.get("cfg", {}).get("ad_scale", 100)}
 
 
 def ai_meta(f):
@@ -202,6 +203,12 @@ def ad_apply(body):
     if when != "none" and not (cfg["ad_file"] or cfg.get("banners")):
         raise ValueError("Не выбран файл рекламы")
     exclusive(lambda: core.redo_ads(str(f), cfg))
+    try:  # редактор при пересборке должен помнить выбранную рекламу и её размер
+        mp = meta_path(find_clip(body["file"]))
+        saved = json.loads(mp.read_text("utf8")).get("cfg", {})
+        core._patch_meta(str(mp), cfg={**saved, **{k: cfg[k] for k in ("ad_file", "banners", "ad_time", "ad_pause", "ad_scale") if k in cfg}})
+    except (ValueError, OSError):
+        pass  # у старого клипа нет данных для правки
     return {"ok": True}
 
 
