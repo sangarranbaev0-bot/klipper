@@ -136,8 +136,8 @@ dialog::backdrop{background:#000a}
 #cheat table{border-collapse:collapse}#cheat td{padding:5px 14px 5px 0}
 #mini{width:min(460px,94vw)}#mini .bt{display:flex;gap:var(--s2);margin-top:var(--s3)}#mini .bt button{margin:0}
 #ed{width:min(1200px,96vw);max-height:96vh}.edhead{display:flex;gap:8px;align-items:center}.edhead h3{margin:0 auto 0 0}
-.edmain{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:var(--s4);margin-top:var(--s3)}.edscreen{background:#000;border-radius:var(--r1);display:flex;align-items:center;justify-content:center;min-height:240px}#edv{width:100%;max-height:48vh;cursor:pointer}
-.edside{max-height:48vh;overflow:auto;padding-right:4px}.edside label:first-child{margin-top:0}
+.edmain{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:var(--s4);margin-top:var(--s3)}.edscreen{position:relative;background:#000;border-radius:var(--r1);display:flex;align-items:center;justify-content:center;min-height:240px}#edv{width:100%;max-height:48vh;cursor:pointer}
+.edside{max-height:48vh;overflow:auto;padding-right:4px}.edside label:first-child{margin-top:0}#edbl{position:absolute;pointer-events:none;touch-action:none}#edbl.draw{pointer-events:auto;cursor:crosshair}#edbl i{position:absolute;border:2px dashed var(--ac);background:rgba(0,0,0,.35);backdrop-filter:blur(8px);pointer-events:none}
 #ed_w{display:flex;flex-wrap:wrap;gap:6px;margin-top:var(--s2)}#ed_w input{width:auto;min-width:50px;field-sizing:content;padding:4px 8px}
 .edb{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}#ed_time{font-variant-numeric:tabular-nums;min-width:150px}.edz{margin:0 0 0 auto;display:flex;gap:6px;align-items:center}.edn{margin:0;display:flex;gap:6px;align-items:center}.edn input{width:100px}
 .edscroll{overflow-x:auto;background:#000;border-radius:var(--r1)}#ed_tl{position:relative;height:76px;min-width:100%;touch-action:none;cursor:pointer;user-select:none}
@@ -348,13 +348,14 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
  <button class="sec" id="cheatx" style="margin-top:var(--s3)">Закрыть</button></dialog>
 <dialog id="ed" aria-labelledby="edt"><div class="edhead"><h3 id="edt">Редактор клипа</h3><button class="sec sm" id="ed_x">Закрыть</button><button id="ed_go">Пересобрать</button></div>
  <span class="spin" id="ed_sp">Пересобираю, это может занять до минуты…</span>
- <div class="edmain"><div class="edscreen"><video id="edv" preload="auto" playsinline></video></div>
-  <div class="edside"><label for="eo_top">Надпись сверху</label><input id="eo_top" placeholder="как сейчас">
+ <div class="edmain"><div class="edscreen"><video id="edv" preload="auto" playsinline></video><div id="edbl"></div></div>
+  <div class="edside"><div class="pr"><button type="button" class="sec sm" id="eb_add" aria-pressed="false">▦ Замазать область</button><button type="button" class="sec sm" id="eb_clr">Убрать всё</button></div><div class="hint" id="eb_hint"></div>
+   <label for="eo_ad">Размер вашей рекламы: <span id="eo_adv"></span></label><input id="eo_ad" type="range" min="30" max="200" step="5" value="100"><div class="hint" id="eo_adh"></div>
+   <label for="eo_top">Надпись сверху</label><input id="eo_top" placeholder="как сейчас">
    <label for="eo_style">Субтитры</label><select id="eo_style"></select>
    <label for="eo_layout">Кадр</label><select id="eo_layout"><option value="">Как сейчас</option><option value="facecam">С вебкой</option><option value="center">Без вебки</option><option value="blur">Весь кадр</option><option value="dialog">Диалог</option><option value="facecam+dialog">С вебкой + диалог</option><option value="facecam+fill">С вебкой + залипалка</option></select>
    <label for="eo_music">Музыка</label><div class="pr"><input id="eo_music" placeholder="как сейчас"><button type="button" class="sec sm" data-pick="audio">Выбрать…</button></div>
    <label for="eo_vol">Громкость музыки</label><input id="eo_vol" type="range" min="0.02" max="0.6" step="0.01" value="0.15">
-   <label for="eo_ad">Размер рекламы: <span id="eo_adv"></span></label><input id="eo_ad" type="range" min="30" max="200" step="5" value="100">
    <label>Слова (очисти поле, чтобы убрать слово)</label><div id="ed_w"></div></div></div>
  <div class="edb"><button type="button" class="sm" id="ed_play">▶</button><span id="ed_time"></span>
   <button type="button" class="sm sec" id="ed_split" title="Клавиша S">✂ Разрезать</button><button type="button" class="sm sec" id="ed_del" title="Клавиша Delete">🗑 Удалить кусок</button>
@@ -904,15 +905,32 @@ async function edFilm(src){const g=++edGen,box=$('ed_film'),v=document.createEle
   for(let i=0;i<24&&g==edGen;i++){const seek=wait('seeked');v.currentTime=edA+(edB-edA)*(i+.5)/24;await seek;const c=document.createElement('canvas');c.width=160;c.height=90;c.getContext('2d').drawImage(v,0,0,160,90);if(g==edGen)box.appendChild(c)}}catch(e){}
  v.removeAttribute('src');v.load()}
 async function openEd(f){EDF=f;EDM=null;EDC=[];EDSP=[];edUndo=[];edSel=-1;edStop=edDrag=null;$('edt').textContent='Редактор: '+bn(f);edv.removeAttribute('src');$('ed_w').textContent='Загружаю…';$('ed_hint').textContent='';$('ed_film').textContent='';$('ed_go').disabled=true;$('ed_sp').classList.remove('on');
- for(const id of ['eo_top','eo_style','eo_layout','eo_music'])$(id).value='';$('ed_zoom').value=1;$('ed_tl').style.width='100%';$('ed').showModal();
+ for(const id of ['eo_top','eo_style','eo_layout','eo_music'])$(id).value='';EB=[];ebDirty=false;ebMode(false);ebDraw();$('eb_add').disabled=true;$('eo_adh').textContent='';$('ed_zoom').value=1;$('ed_tl').style.width='100%';$('ed').showModal();
  try{const r=await (await api('/api/clipmeta?file='+encodeURIComponent(f))).json();if(r.error)throw new Error(r.error);EDM=r;
   const s=+r.start||0,e=+r.end||0,dur=+r.dur;edA=Math.max(0,s-(r.pad||90));edB=Math.min(dur||e+(r.pad||90),e+(r.pad||90));EDC=(r.cuts||[]).map(c=>[+c[0],+c[1]]);
-  $('eo_ad').value=$('eo_ad').defaultValue=r.ad_scale||100;eoAdv();
+  $('eo_ad').value=$('eo_ad').defaultValue=r.ad_scale||100;eoAdv();$('eo_ad').disabled=!r.has_ad;
+  $('eo_adh').textContent=r.has_ad?'Новый размер появится после «Пересобрать».':'В этом клипе вашей рекламы нет: добавь её кнопкой «Вставить рекламу».';
+  EB=(r.blur_areas||[]).map(a=>a.slice());$('eb_add').disabled=!dur;ebDraw();
   $('ed_sn').min=$('ed_en').min=edA;$('ed_sn').max=$('ed_en').max=edB;$('ed_sn').value=s;$('ed_en').value=e;
   const src=dur?'/edsrc/'+encodeURIComponent(f):clipUrl(f,f);edv.onloadedmetadata=()=>{if(dur)edv.currentTime=s;edDraw()};edv.src=src;if(dur)edFilm(src);edDraw();
   $('ed_hint').textContent=dur?`Тяни оранжевые края, режь и удаляй куски. Доступно с запасом: ${fmt(edA)}–${fmt(edB)}. Текст, субтитры и музыка появятся после «Пересобрать».`:'Исходник этого клипа уже удалён (клип нарезан старой версией): посмотреть можно, а менять нечего.';
   const W=r.words||[];$('ed_w').innerHTML=W.length?W.map((w,i)=>`<input data-i="${i}" value="${esc(w.w)}" title="${fmt(+w.s||0)}" aria-label="Слово ${i+1}">`).join(''):'<span class="hint">Слов нет.</span>';
   $('ed_go').disabled=false}catch(e){$('ed').close();fail(String(e.message||e)||'Не удалось открыть редактор')}}
+// замазать рекламу стрима: прямоугольники в долях кадра исходника
+let EB=[],ebDirty=false,ebA=null;
+function ebFit(){const l=$('edbl'),vw=edv.videoWidth,vh=edv.videoHeight;if(!vw){l.style.width='0';return}
+ const k=Math.min(edv.clientWidth/vw,edv.clientHeight/vh),w=vw*k,h=vh*k;
+ Object.assign(l.style,{width:w+'px',height:h+'px',left:edv.offsetLeft+(edv.clientWidth-w)/2+'px',top:edv.offsetTop+(edv.clientHeight-h)/2+'px'})}
+function ebDraw(extra){ebFit();$('edbl').innerHTML=EB.concat(extra?[extra]:[]).map(([x,y,w,h])=>`<i style="left:${x*100}%;top:${y*100}%;width:${w*100}%;height:${h*100}%"></i>`).join('');$('eb_clr').disabled=!EB.length}
+function ebMode(on){$('edbl').classList.toggle('draw',on);$('eb_add').setAttribute('aria-pressed',on);$('eb_hint').textContent=on?'Обведи мышью рекламу на видео. Замажется после «Пересобрать».':''}
+$('eb_add').onclick=()=>{ebMode(!$('edbl').classList.contains('draw'));edv.pause();ebDraw()};
+$('eb_clr').onclick=()=>{EB=[];ebDirty=true;ebDraw()};
+const ebPos=e=>{const b=$('edbl').getBoundingClientRect(),c=v=>Math.min(Math.max(v,0),1);return[c((e.clientX-b.left)/b.width),c((e.clientY-b.top)/b.height)]},
+ ebRect=e=>{const p=ebPos(e);return[Math.min(ebA[0],p[0]),Math.min(ebA[1],p[1]),Math.abs(p[0]-ebA[0]),Math.abs(p[1]-ebA[1])].map(v=>+v.toFixed(4))};
+$('edbl').onpointerdown=e=>{ebA=ebPos(e);$('edbl').setPointerCapture(e.pointerId)};
+$('edbl').onpointermove=e=>{if(ebA)ebDraw(ebRect(e))};
+$('edbl').onpointerup=e=>{if(!ebA)return;const r=ebRect(e);ebA=null;if(r[2]>.01&&r[3]>.01){EB.push(r);ebDirty=true}ebDraw()};
+edv.addEventListener('loadedmetadata',()=>ebDraw());addEventListener('resize',()=>{if($('ed').open)ebDraw()});
 const eoAdv=()=>$('eo_adv').textContent=$('eo_ad').value+'%';$('eo_ad').oninput=eoAdv;
 function edLook(){const o={},top=$('eo_top').value.trim(),st=$('eo_style').value,l=$('eo_layout').value,m=$('eo_music').value.trim();
  if(top)o.top_text=top;if(st=='off')o.subtitles=false;else if(st){o.sub_style=st;o.subtitles=true}if(l)o.layout=l;if(m){o.music_file=m;o.music_vol=+$('eo_vol').value}return o}
@@ -921,7 +939,7 @@ $('ed_x').onclick=()=>$('ed').close();
 $('ed_go').onclick=async()=>{const s=+$('ed_sn').value,e=+$('ed_en').value;if(!(e>s)){fail('Конец должен быть позже начала');return}
  const words={};$('ed_w').querySelectorAll('input').forEach(i=>{if(i.value!==i.defaultValue)words[i.dataset.i]=i.value.trim()});
  $('ed_go').disabled=true;$('ed_sp').classList.add('on');
- try{const r=await post('/api/rerender',{file:EDF,start:s,end:e,settings:edLook(),edits:{words,...(EDC.length||(EDM.cuts||[]).length?{cuts:EDC}:{}),...($('eo_ad').value!==$('eo_ad').defaultValue?{ad_scale:+$('eo_ad').value}:{})}});
+ try{const r=await post('/api/rerender',{file:EDF,start:s,end:e,settings:edLook(),edits:{words,...(ebDirty?{blur:EB}:{}),...(EDC.length||(EDM.cuts||[]).length?{cuts:EDC}:{}),...($('eo_ad').value!==$('eo_ad').defaultValue?{ad_scale:+$('eo_ad').value}:{})}});
   if(r.error||!r.clip){fail(r.error||'Не удалось пересобрать');return}
   const i=CL.findIndex(c=>c.file==EDF),nc=r.clip;if(i>=0){CL[i]=nc;repl[EDF]=nc;if(KEEP.delete(EDF))KEEP.add(nc.file)}
   ver[nc.file]=Date.now();libKey='';drawClips();loadReady();$('ed').close();toast(i>=0?'Клип пересобран':'Готово: исправленный клип сохранён рядом со старым')}

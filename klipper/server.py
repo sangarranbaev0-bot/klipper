@@ -192,7 +192,9 @@ def clip_meta(f):
         dur = 0
     return {"source": src, "start": d.get("start", c.get("start")), "end": d.get("end", c.get("end")),
             "words": d.get("words", []), "dur": dur, "cuts": d.get("cuts", []), "pad": core.PART_PAD,
-            "ad_scale": d.get("cfg", {}).get("ad_scale", 100)}
+            "ad_scale": d.get("cfg", {}).get("ad_scale", 100),
+            "has_ad": bool(d.get("cfg", {}).get("ad_file") or d.get("cfg", {}).get("banners")),
+            "blur_areas": d.get("cfg", {}).get("blur_areas") or []}
 
 
 def ai_meta(f):

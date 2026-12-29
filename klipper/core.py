@@ -2093,6 +2093,13 @@ def rerender(meta_path, start, end, edits, cfg, out=None, cancel=None):
         raise ValueError("Неверный размер рекламы")
     if cfg["video_format"] != "shorts":
         cfg["layout"] = "wide"
+    blur = (edits or {}).get("blur")  # области, замазанные в редакторе: весь список для этого клипа
+    if blur is None:  # не трогали: замазанное в клипе остаётся, плюс общие области из настроек
+        blur = [list(r) for r in dict.fromkeys(tuple(r) for r in (saved.get("blur_areas") or []) + (cfg.get("blur_areas") or []))]
+    else:
+        blur = safe.clean_settings({"blur_areas": blur}, DEFAULTS).get("blur_areas", [])
+        cfg["blur_on"] = True
+    cfg["blur_areas"] = blur
     folder = os.path.dirname(os.path.abspath(meta_path))
     cfg["streamer"] = meta.get("streamer") or folder_nick(folder, cfg)
     if not out:
