@@ -1296,8 +1296,17 @@ def _fit(at, file, total):
     return max(0.0, min(at, total - duration(file)))
 
 
+def missing_ads(cfg):
+    """Файлы рекламы из настроек, которых на диске уже нет (переместили, переименовали, удалили)."""
+    files = [cfg.get("ad_file")] + [b["file"] for b in extras.clean_banners(cfg.get("banners"))]
+    return [f for f in files if f and not os.path.isfile(f)]
+
+
 def _put_ads(clip, cfg):
-    banners = cfg.get("banners") or []
+    gone = set(missing_ads(cfg))  # нет файла — клип выходит без этой рекламы, а не пропадает
+    banners = [b for b in extras.clean_banners(cfg.get("banners")) if b["file"] not in gone]
+    if cfg["ad_file"] in gone:
+        cfg = {**cfg, "ad_file": ""}
     pause = {"yes": True, "no": False}.get(cfg.get("ad_pause"))
     if pause is not None:  # баннер «по кругу» идёт весь клип, ставить на паузу ради него нечего
         banners = [b if b.get("loop") else {**b, "mode": "stop" if pause else "over"} for b in banners]
@@ -1538,7 +1547,9 @@ PART_PAD = 90  # запас до и после момента: подгонка 
 
 
 NET_ERR = re.compile(r"Failed to resolve|getaddrinfo|timed out|Connection ?(reset|aborted|refused|error)|"
-                     r"RemoteDisconnected|TransportError|SSL|10054|10060|11001|Unable to find the server", re.I)
+                     r"RemoteDisconnected|TransportError|SSL|10054|10060|11001|Unable to find the server|"
+                     # ffmpeg в Windows отдаёт код сети без знака: 4294957242 = -10054 (соединение разорвано)
+                     r"code (429495723[56]|429495724[23]|4294956295)", re.I)
 # адрес не нашёлся или защищённое соединение не открылось: запрос не дошёл до сайта, повтор не задвоит ролик
 NO_DNS = re.compile(r"Unable to find the server|getaddrinfo|Failed to resolve|11001|handshake operation timed out", re.I)
 NET_WAIT = (5, 15, 30)  # паузы между повторами, секунды
@@ -1596,12 +1607,12 @@ def download(url, folder, progress=None, log=None, fmt=VIDEO_FMT, name="%(id)s",
     opts = {"format": fmt, "merge_output_format": "mp4",
             "outtmpl": os.path.join(folder, name + ".%(ext)s"), "ffmpeg_location": ffmpeg_exe(),
             "progress_hooks": [hook], "quiet": True, "noprogress": True,
-            "noplaylist": True, "max_filesize": 30 * 1024 ** 3, "socket_timeout": 60}
+            "noplaylist": True, "max_filesize": 30 * 1024 ** 3, "socket_timeout": 60,
+            "external_downloader_args": {"ffmpeg_i": NO_HANG}}  # и целое видео ffmpeg качает с переподключением
     if part:
         from yt_dlp.utils import download_range_func
         # точные границы: иначе кусок начинается с ближайшего ключевого кадра и время съезжает
-        opts.update(download_ranges=download_range_func(None, [part]), force_keyframes_at_cuts=True,
-                    external_downloader_args={"ffmpeg_i": NO_HANG})
+        opts.update(download_ranges=download_range_func(None, [part]), force_keyframes_at_cuts=True)
     with YoutubeDL(opts) as y:
         info = online(lambda: y.extract_info(url, download=True), log, cancel)
         path = y.prepare_filename(info) if os.path.exists(y.prepare_filename(info)) else \
@@ -2023,6 +2034,8 @@ def run(source, out_dir, cfg, log, progress, cancel):
         raise RuntimeError("Ярких моментов не нашлось. Уменьши отступы или длину минимального промежутка.")
     want = min(want, len(cand))
     log(f"Кандидатов: {len(cand)}. Режу клипы…")
+    for f in missing_ads(cfg):
+        log("Файл рекламы не найден, режу без него: " + f)
     snap = cfg["snap_phrases"] and cfg["mode"] != "parts"
     # два клипа режутся одновременно только на 4+ ядрах: энкодер x264 и так занимает все ядра
     cores = os.cpu_count() or 1

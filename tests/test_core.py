@@ -161,3 +161,20 @@ def test_network_error_keeps_real_reason(monkeypatch):
         raise OSError("SSL: CERTIFICATE_VERIFY_FAILED")
     with pytest.raises(ValueError, match="(?s)расширение.*CERTIFICATE_VERIFY_FAILED"):
         core.online(boom)
+
+
+def test_missing_banner_is_skipped_not_fatal(tmp_path):
+    gone = str(tmp_path / "нет.png")
+    cfg = {**core.DEFAULTS, "ad_file": gone, "banners": [{"file": gone, "mode": "over"}]}
+    assert core.missing_ads(cfg) == [gone, gone]
+    core._put_ads(str(tmp_path / "clip.mp4"), cfg)  # ни ошибки, ни запуска ffmpeg
+
+
+def test_ffmpeg_reset_code_is_network_error(monkeypatch):
+    import pytest
+    monkeypatch.setattr(core, "NET_WAIT", ())
+    def boom():
+        raise RuntimeError("ERROR: ffmpeg exited with code 4294957242")
+    with pytest.raises(ValueError, match="Нет связи"):
+        core.online(boom)
+    assert not core.NET_ERR.search("ERROR: ffmpeg exited with code 1")

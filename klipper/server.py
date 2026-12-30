@@ -375,6 +375,8 @@ def ad_apply(body):
     cfg = core.pick_ad(cfg, when, str(body.get("adfile") or "").strip().strip('"'), body.get("pause"), body.get("scale"))
     if when != "none" and not (cfg["ad_file"] or cfg.get("banners")):
         raise ValueError("Не выбран файл рекламы")
+    if gone := core.missing_ads(cfg):
+        raise ValueError(ask_ad(gone[0]))
     exclusive(lambda: core.redo_ads(str(f), cfg))
     try:  # редактор при пересборке должен помнить выбранную рекламу и её размер
         mp = meta_path(find_clip(body["file"]))
@@ -420,6 +422,10 @@ def discard_clip(f):
     return {"ok": True}
 
 
+def ask_ad(f):
+    return f"Файл рекламы не найден: {f}. Выбери его заново («Другой файл…») или отметь «Без рекламы»."
+
+
 def start_job(body):
     with lock:
         if job["running"]:
@@ -433,6 +439,8 @@ def start_job(body):
         ad = body.get("ad")
         if isinstance(ad, dict):  # выбор из окна перед нарезкой
             cfg = core.pick_ad(cfg, str(ad.get("time")), str(ad.get("file") or "").strip().strip('"'), ad.get("pause"), ad.get("scale"))
+            if gone := core.missing_ads(cfg):  # человек рядом: просим добавить, пока не начали резать
+                return {"error": ask_ad(gone[0])}
         job.update(running=True, log=[], progress=0.0, clips=[], error=None, signal=None, link=cfg.get("link", ""), t0=time.time(), pace=None)
         cancel.clear()
         cfg = {**cfg, "_on_signal": lambda g: job.update(signal=g)}  # дорожка стрима для интерфейса
