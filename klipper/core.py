@@ -1557,7 +1557,8 @@ def online(call, log=None, cancel=None):
             if wait is None:
                 host = re.search(r"host='([^']+)'", str(e))
                 raise ValueError(f"Нет связи с {host[1] if host else 'сайтом'}. Проверь интернет: открывается ли сайт "
-                                 "в браузере, и переключи VPN. Потом запусти нарезку ещё раз.") from e
+                                 "в браузере, и переключи VPN (VPN-расширение браузера на программу не действует). "
+                                 f"Потом запусти нарезку ещё раз. Ответ сети: {safe.redact(e)[:250]}") from e
             if log:
                 log(f"Нет связи, пробую ещё раз через {wait} с…")
             if cancel and cancel.wait(wait):

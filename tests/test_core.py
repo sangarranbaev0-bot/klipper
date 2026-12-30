@@ -151,3 +151,13 @@ def test_webcam_window_size():
     assert "1080:960" in g and g.count("scale=1080:480") == 2
     g = core.layout_graph({**base, "layout": "facecam", "cam_size": 30})
     assert "1080:576" in g and "1080:1344" in g
+
+
+def test_network_error_keeps_real_reason(monkeypatch):
+    import pytest
+    from klipper import core
+    monkeypatch.setattr(core, "NET_WAIT", ())
+    def boom():
+        raise OSError("SSL: CERTIFICATE_VERIFY_FAILED")
+    with pytest.raises(ValueError, match="(?s)расширение.*CERTIFICATE_VERIFY_FAILED"):
+        core.online(boom)
