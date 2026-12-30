@@ -6,7 +6,7 @@
 from functools import lru_cache
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
-import gc, json, math, os, random, re, shutil, subprocess, sys, tempfile, threading, time, wave
+import gc, importlib.util, json, math, os, random, re, shutil, subprocess, sys, tempfile, threading, time, wave
 import numpy as np
 from . import chat, extras, safe
 from . import fx as fx_marks
@@ -1578,6 +1578,8 @@ def online(call, log=None, cancel=None):
                 time.sleep(wait)
 
 
+AS_BROWSER = [False]  # каким способом соединения скачивание получилось в прошлый раз
+
 # оборвавшаяся связь: ffmpeg иначе ждёт данные бесконечно. 60 с тишины — ошибка, дальше обычные повторы
 NO_HANG = ["-rw_timeout", "60000000", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "10"]
 
@@ -1608,20 +1610,43 @@ def download(url, folder, progress=None, log=None, fmt=VIDEO_FMT, name="%(id)s",
             "outtmpl": os.path.join(folder, name + ".%(ext)s"), "ffmpeg_location": ffmpeg_exe(),
             "progress_hooks": [hook], "quiet": True, "noprogress": True,
             "noplaylist": True, "max_filesize": 30 * 1024 ** 3, "socket_timeout": 60,
+            # без этих ключей yt-dlp из кода не повторяет ни разу: один обрыв связи — и файл не докачан
+            "retries": 5, "fragment_retries": 10,
+            "retry_sleep_functions": {k: lambda n: min(2 ** n, 15) for k in ("http", "fragment")},
             "external_downloader_args": {"ffmpeg_i": NO_HANG}}  # и целое видео ffmpeg качает с переподключением
     if part:
         from yt_dlp.utils import download_range_func
         # точные границы: иначе кусок начинается с ближайшего ключевого кадра и время съезжает
         opts.update(download_ranges=download_range_func(None, [part]), force_keyframes_at_cuts=True)
-    with YoutubeDL(opts) as y:
-        info = online(lambda: y.extract_info(url, download=True), log, cancel)
-        path = y.prepare_filename(info) if os.path.exists(y.prepare_filename(info)) else \
-            os.path.splitext(y.prepare_filename(info))[0] + ".mp4"
-        nick = str(info.get("uploader_id") or "")
-        if not nick or re.match(r"UC[\w-]{22}$", nick):  # у YouTube это служебный номер канала
-            nick = str(info.get("uploader") or "")
-        WHO[os.path.abspath(path)] = nick
-        return path
+    def get(browser):
+        extra = {}
+        if browser:
+            from yt_dlp.networking.impersonate import ImpersonateTarget
+            extra["impersonate"] = ImpersonateTarget.from_str("chrome")
+        with YoutubeDL({**opts, **extra}) as y:
+            info = y.extract_info(url, download=True)
+            path = y.prepare_filename(info)
+            return info, path if os.path.exists(path) else os.path.splitext(path)[0] + ".mp4"
+
+    def attempt():
+        """Обычное соединение; если его рвут (фильтр провайдера, антивирус) — как из браузера Chrome."""
+        try:
+            return get(AS_BROWSER[0])
+        except Exception as e:
+            if (cancel and cancel.is_set()) or not NET_ERR.search(str(e)) or not importlib.util.find_spec("curl_cffi"):
+                raise
+            if log:
+                log("Соединение обрывается, пробую подключиться как браузер…")
+            got = get(not AS_BROWSER[0])
+            AS_BROWSER[0] = not AS_BROWSER[0]  # получилось: дальше начинаем с этого способа
+            return got
+
+    info, path = online(attempt, log, cancel)
+    nick = str(info.get("uploader_id") or "")
+    if not nick or re.match(r"UC[\w-]{22}$", nick):  # у YouTube это служебный номер канала
+        nick = str(info.get("uploader") or "")
+    WHO[os.path.abspath(path)] = nick
+    return path
 
 
 def _chat_times(url, dur, cfg, log, cancel, progress):

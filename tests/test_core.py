@@ -178,3 +178,50 @@ def test_ffmpeg_reset_code_is_network_error(monkeypatch):
     with pytest.raises(ValueError, match="Нет связи"):
         core.online(boom)
     assert not core.NET_ERR.search("ERROR: ffmpeg exited with code 1")
+
+
+def test_download_retries_dropped_connection(monkeypatch, tmp_path):
+    import pytest
+    import yt_dlp
+    seen = {}
+
+    class Stop(Exception):
+        pass
+
+    def fake(opts):
+        seen.update(opts)
+        raise Stop
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", fake)
+    with pytest.raises(Stop):
+        core.download("https://example.com/v", str(tmp_path))
+    assert seen["retries"] >= 5 and seen["fragment_retries"] >= 10
+    assert seen["retry_sleep_functions"]["fragment"](20) == 15
+
+
+def test_download_falls_back_to_browser_connection(monkeypatch, tmp_path):
+    import yt_dlp
+    tried = []
+    monkeypatch.setattr(core, "AS_BROWSER", [False])
+
+    class Fake:
+        def __init__(self, opts):
+            self.browser = "impersonate" in opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def extract_info(self, url, download):
+            tried.append(self.browser)
+            if not self.browser:
+                raise RuntimeError("('Connection aborted.', ConnectionResetError(10054))")
+            return {"uploader_id": "nick"}
+
+        def prepare_filename(self, info):
+            return str(tmp_path / "v.mp4")
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", Fake)
+    for _ in range(2):
+        assert core.download("https://example.com/v", str(tmp_path)).endswith("v.mp4")
+    assert tried == [False, True, True]  # второй раз сразу тем способом, что получился

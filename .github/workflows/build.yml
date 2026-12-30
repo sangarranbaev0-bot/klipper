@@ -59,7 +59,7 @@ jobs:
           pyinstaller --noconfirm --windowed $EXTRA --add-data "klipper/models${SEP}klipper/models" --name Klipper --icon "$ICON" \
             --add-data "klipper/ui${SEP}klipper/ui" \
             --collect-all faster_whisper --collect-all ctranslate2 --collect-all imageio_ffmpeg \
-            --collect-all yt_dlp --collect-all keyring --collect-all googleapiclient --collect-all google_auth_oauthlib --collect-data cv2 --collect-all webview \
+            --collect-all yt_dlp --collect-all curl_cffi --collect-all keyring --collect-all googleapiclient --collect-all google_auth_oauthlib --collect-data cv2 --collect-all webview \
             main.py
           # из описаний API Google нужны только YouTube, остальные сотни файлов лишние
           find dist -path "*discovery_cache/documents/*.json" ! -name "youtube*" -delete
