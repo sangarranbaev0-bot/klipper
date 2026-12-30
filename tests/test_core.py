@@ -180,32 +180,13 @@ def test_ffmpeg_reset_code_is_network_error(monkeypatch):
     assert not core.NET_ERR.search("ERROR: ffmpeg exited with code 1")
 
 
-def test_download_retries_dropped_connection(monkeypatch, tmp_path):
-    import pytest
-    import yt_dlp
-    seen = {}
-
-    class Stop(Exception):
-        pass
-
-    def fake(opts):
-        seen.update(opts)
-        raise Stop
-    monkeypatch.setattr(yt_dlp, "YoutubeDL", fake)
-    with pytest.raises(Stop):
-        core.download("https://example.com/v", str(tmp_path))
-    assert seen["retries"] >= 5 and seen["fragment_retries"] >= 10
-    assert seen["retry_sleep_functions"]["fragment"](20) == 15
-
-
-def test_download_falls_back_to_browser_connection(monkeypatch, tmp_path):
+def test_download_tries_old_way_first(monkeypatch, tmp_path):
     import yt_dlp
     tried = []
-    monkeypatch.setattr(core, "AS_BROWSER", [False])
 
     class Fake:
         def __init__(self, opts):
-            self.browser = "impersonate" in opts
+            self.opts = opts
 
         def __enter__(self):
             return self
@@ -214,14 +195,18 @@ def test_download_falls_back_to_browser_connection(monkeypatch, tmp_path):
             pass
 
         def extract_info(self, url, download):
-            tried.append(self.browser)
-            if not self.browser:
+            tried.append(("retries" in self.opts, "impersonate" in self.opts))
+            if "impersonate" not in self.opts:
                 raise RuntimeError("('Connection aborted.', ConnectionResetError(10054))")
             return {"uploader_id": "nick"}
 
         def prepare_filename(self, info):
             return str(tmp_path / "v.mp4")
     monkeypatch.setattr(yt_dlp, "YoutubeDL", Fake)
-    for _ in range(2):
-        assert core.download("https://example.com/v", str(tmp_path)).endswith("v.mp4")
-    assert tried == [False, True, True]  # второй раз сразу тем способом, что получился
+    assert core.download("https://example.com/v", str(tmp_path)).endswith("v.mp4")
+    assert tried == [(False, False), (True, False), (True, True)]
+
+
+def test_browser_connection_reset_is_network_error():
+    assert core.NET_ERR.search("Failed to perform, curl: (35) Recv failure: Connection was reset.")
+    assert not core.NET_ERR.search("curl: (23) Failure writing output")

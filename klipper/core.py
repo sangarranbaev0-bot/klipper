@@ -1549,7 +1549,8 @@ PART_PAD = 90  # запас до и после момента: подгонка 
 NET_ERR = re.compile(r"Failed to resolve|getaddrinfo|timed out|Connection ?(reset|aborted|refused|error)|"
                      r"RemoteDisconnected|TransportError|SSL|10054|10060|11001|Unable to find the server|"
                      # ffmpeg в Windows отдаёт код сети без знака: 4294957242 = -10054 (соединение разорвано)
-                     r"code (429495723[56]|429495724[23]|4294956295)", re.I)
+                     r"code (429495723[56]|429495724[23]|4294956295)|"
+                     r"Connection was reset|curl: \((7|28|35|52|56)\)", re.I)  # так пишет соединение «как из браузера»
 # адрес не нашёлся или защищённое соединение не открылось: запрос не дошёл до сайта, повтор не задвоит ролик
 NO_DNS = re.compile(r"Unable to find the server|getaddrinfo|Failed to resolve|11001|handshake operation timed out", re.I)
 NET_WAIT = (5, 15, 30)  # паузы между повторами, секунды
@@ -1577,8 +1578,6 @@ def online(call, log=None, cancel=None):
             if not cancel:
                 time.sleep(wait)
 
-
-AS_BROWSER = [False]  # каким способом соединения скачивание получилось в прошлый раз
 
 # оборвавшаяся связь: ffmpeg иначе ждёт данные бесконечно. 60 с тишины — ошибка, дальше обычные повторы
 NO_HANG = ["-rw_timeout", "60000000", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "10"]
@@ -1609,18 +1608,19 @@ def download(url, folder, progress=None, log=None, fmt=VIDEO_FMT, name="%(id)s",
     opts = {"format": fmt, "merge_output_format": "mp4",
             "outtmpl": os.path.join(folder, name + ".%(ext)s"), "ffmpeg_location": ffmpeg_exe(),
             "progress_hooks": [hook], "quiet": True, "noprogress": True,
-            "noplaylist": True, "max_filesize": 30 * 1024 ** 3, "socket_timeout": 60,
-            # без этих ключей yt-dlp из кода не повторяет ни разу: один обрыв связи — и файл не докачан
-            "retries": 5, "fragment_retries": 10,
-            "retry_sleep_functions": {k: lambda n: min(2 ** n, 15) for k in ("http", "fragment")},
-            "external_downloader_args": {"ffmpeg_i": NO_HANG}}  # и целое видео ffmpeg качает с переподключением
+            "noplaylist": True, "max_filesize": 30 * 1024 ** 3}
     if part:
         from yt_dlp.utils import download_range_func
         # точные границы: иначе кусок начинается с ближайшего ключевого кадра и время съезжает
-        opts.update(download_ranges=download_range_func(None, [part]), force_keyframes_at_cuts=True)
-    def get(browser):
+        opts.update(download_ranges=download_range_func(None, [part]), force_keyframes_at_cuts=True,
+                    external_downloader_args={"ffmpeg_i": NO_HANG})  # иначе ffmpeg может ждать вечно
+    def get(way):
         extra = {}
-        if browser:
+        if way:  # добавки: повторы после обрыва
+            extra = {"socket_timeout": 60, "retries": 5, "fragment_retries": 10,
+                     "external_downloader_args": {"ffmpeg_i": NO_HANG},
+                     "retry_sleep_functions": {k: lambda n: min(2 ** n, 15) for k in ("http", "fragment")}}
+        if way == 2:  # и соединение «как из браузера Chrome»
             from yt_dlp.networking.impersonate import ImpersonateTarget
             extra["impersonate"] = ImpersonateTarget.from_str("chrome")
         with YoutubeDL({**opts, **extra}) as y:
@@ -1629,17 +1629,16 @@ def download(url, folder, progress=None, log=None, fmt=VIDEO_FMT, name="%(id)s",
             return info, path if os.path.exists(path) else os.path.splitext(path)[0] + ".mp4"
 
     def attempt():
-        """Обычное соединение; если его рвут (фильтр провайдера, антивирус) — как из браузера Chrome."""
-        try:
-            return get(AS_BROWSER[0])
-        except Exception as e:
-            if (cancel and cancel.is_set()) or not NET_ERR.search(str(e)) or not importlib.util.find_spec("curl_cffi"):
-                raise
-            if log:
-                log("Соединение обрывается, пробую подключиться как браузер…")
-            got = get(not AS_BROWSER[0])
-            AS_BROWSER[0] = not AS_BROWSER[0]  # получилось: дальше начинаем с этого способа
-            return got
+        """Сначала обычное скачивание, как в 1.10.0; добавки — только если связь оборвалась."""
+        ways = [0, 1, 2] if importlib.util.find_spec("curl_cffi") else [0, 1]
+        for way in ways:
+            try:
+                return get(way)
+            except Exception as e:
+                if (cancel and cancel.is_set()) or way == ways[-1] or not NET_ERR.search(str(e)):
+                    raise
+                if log:
+                    log("Соединение обрывается, пробую другим способом…")
 
     info, path = online(attempt, log, cancel)
     nick = str(info.get("uploader_id") or "")
