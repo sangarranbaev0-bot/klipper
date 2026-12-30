@@ -1,6 +1,13 @@
 """Запуск: python main.py  — откроется окно (pywebview) или вкладка браузера."""
 import os, socket, sys, threading, time, webbrowser
 from pathlib import Path
+
+try:  # проверять сайты по сертификатам самой системы, как браузер (антивирусы подставляют свои)
+    import truststore
+    truststore.inject_into_ssl()  # до импорта сетевых библиотек
+except Exception:
+    pass  # старая система без поддержки: остаются сертификаты Python
+
 from klipper import server
 
 LOCK_PORT = 47652

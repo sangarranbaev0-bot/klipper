@@ -1,7 +1,8 @@
 numpy
 opencv-python-headless<5
 imageio-ffmpeg
-yt-dlp[curl-cffi]
+yt-dlp[curl-cffi]==2026.11.23
+truststore==0.10.5
 faster-whisper
 pywebview
 requests

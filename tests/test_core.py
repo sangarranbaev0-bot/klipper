@@ -210,3 +210,12 @@ def test_download_tries_old_way_first(monkeypatch, tmp_path):
 def test_browser_connection_reset_is_network_error():
     assert core.NET_ERR.search("Failed to perform, curl: (35) Recv failure: Connection was reset.")
     assert not core.NET_ERR.search("curl: (23) Failure writing output")
+
+
+def test_app_uses_system_certificates():
+    import pytest, subprocess, sys
+    pytest.importorskip("truststore")
+    root = __file__.rsplit("tests", 1)[0]
+    r = subprocess.run([sys.executable, "-c", "import main, ssl; print(ssl.SSLContext.__module__)"],
+                       cwd=root, capture_output=True, text=True)
+    assert r.stdout.startswith("truststore"), r.stderr[-500:]
