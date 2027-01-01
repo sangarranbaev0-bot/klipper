@@ -51,6 +51,11 @@ def target_dir():
     return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Programs" / "Klipper"
 
 
+def installed(app):
+    """Программа уже ставилась. uninstall.ps1 переживает сорвавшееся обновление, а Klipper.exe нет."""
+    return (app / "Klipper.exe").exists() or (app / "uninstall.ps1").exists()
+
+
 def safe_extract(zpath, dest, cb, act=None):
     """Распаковка с долей готовности; пути вне папки назначения отвергаются."""
     dest = Path(dest).resolve()
@@ -152,7 +157,7 @@ class Api:
             from klipper import VERSION
         except Exception:
             VERSION = ""
-        return {"version": VERSION, "dir": str(self._app), "update": (self._app / "Klipper.exe").exists()}
+        return {"version": VERSION, "dir": str(self._app), "update": installed(self._app)}
 
     def jslog(self, m):
         log("js: " + str(m)[:300])
@@ -169,7 +174,7 @@ class Api:
 
     def _run(self, ai):
         st = self._st
-        upd = (self._app / "Klipper.exe").exists()  # обновление: только файлы, без ярлыков на экране и без ИИ
+        upd = installed(self._app)  # обновление: только файлы, без ярлыков на экране и без ИИ
         ai = ai and not upd
         w_unpack = 0.2 if ai else 0.95  # с ИИ основное время: 4 ГБ из интернета
         try:

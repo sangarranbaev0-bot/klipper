@@ -74,3 +74,9 @@ def test_exe_is_extracted_last(tmp_path):
 def test_update_stops_everything_from_app_folder():
     c = setup_app.stop_cmd(pathlib.PureWindowsPath(r"C:\Users\O'Neil\Klipper"))
     assert r"StartsWith('C:\Users\O''Neil\Klipper\'" in c and "Stop-Process" in c
+
+
+def test_failed_update_still_counts_as_update(tmp_path):
+    assert not setup_app.installed(tmp_path)
+    (tmp_path / "uninstall.ps1").write_text("x")  # Klipper.exe уже удалён сорвавшимся обновлением
+    assert setup_app.installed(tmp_path)

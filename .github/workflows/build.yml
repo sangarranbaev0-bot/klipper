@@ -27,7 +27,12 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install -r requirements.txt pyinstaller
+      # тот же файл модели в каждой сборке: иначе обновление могло бы качать её заново
+      - uses: actions/cache@v4
+        id: model
+        with: { path: klipper/models/small, key: "whisper-small-int8-${{ runner.os }}-1" }
       - name: Модель распознавания речи (входит в установщик, потом ничего не докачивается)
+        if: steps.model.outputs.cache-hit != 'true'
         shell: bash
         run: |
           # веса сразу в int8: вдвое меньше, а программа всё равно считает в int8. Конвертер в отдельном окружении, чтобы torch не попал в сборку
@@ -70,6 +75,9 @@ jobs:
         run: |
           python -c "import shutil; shutil.make_archive('installer/payload', 'zip', 'dist/Klipper')"
           ls -la installer/payload.zip
+          # для обновления по файлам: тот же архив и список файлов с суммами
+          cp installer/payload.zip dist/Klipper-files.zip
+          python -c "from klipper import delta; delta.write_manifest('dist/Klipper', 'dist/manifest.json')"
           COMMON="--noconfirm --onefile --windowed --name Klipper-Setup --icon installer/icon.ico --paths . --add-data installer/payload.zip;. --add-data installer/setup.html;. --collect-all webview installer/setup_app.py"
           pyinstaller --splash installer/splash.png $COMMON || pyinstaller $COMMON
           ls -la dist/Klipper-Setup.exe
@@ -89,6 +97,8 @@ jobs:
           name: "Klipper-${{ matrix.os }}"
           path: |
             dist/Klipper-Setup.exe
+            dist/Klipper-files.zip
+            dist/manifest.json
             dist/Klipper.dmg
   release:
     needs: build

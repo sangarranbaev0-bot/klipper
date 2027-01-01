@@ -8,7 +8,7 @@ try:  # проверять сайты по сертификатам самой �
 except Exception:
     pass  # старая система без поддержки: остаются сертификаты Python
 
-from klipper import server, tray
+from klipper import delta, server, tray
 
 LOCK_PORT = 47652
 PORT_FILE = Path.home() / ".klipper_port"
@@ -64,6 +64,12 @@ class Api:
 
 if __name__ == "__main__":
     lock = take_lock()
+    if "--after-update" in sys.argv:
+        for _ in range(75):  # старая копия закрывается: ждём, пока отпустит замок
+            if lock is not None:
+                break
+            time.sleep(0.2)
+            lock = take_lock()
     if lock is None:
         if os.name == "nt":  # первый экземпляр покажет своё окно (в том числе из трея)
             try:
@@ -78,6 +84,8 @@ if __name__ == "__main__":
                 sys.exit(0)
         except OSError:
             pass  # файла нет или устарел — запускаем новый
+    if getattr(sys, "frozen", False):
+        delta.cleanup(Path(sys.executable).parent)
     srv, url = server.serve()
     threading.Thread(target=server.scheduler, daemon=True).start()  # публикации по времени
     try:

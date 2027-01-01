@@ -662,6 +662,43 @@ def run_install():
         UPD.update(state="error", err=str(e))
 
 
+def github_url(x):
+    host = urlparse(x).hostname or ""
+    return x.startswith("https://") and any(host == d or host.endswith("." + d) for d in ("github.com", "githubusercontent.com"))
+
+
+def update_files(info):
+    """Качает только изменившиеся файлы и перезапускает программу. False — не вышло, нужен полный установщик."""
+    import requests
+    from . import delta
+    urls = {n: u for n, u in info["assets"] if u.startswith("https://github.com/")}
+    man, files = urls.get("manifest.json"), urls.get("Klipper-files.zip")
+    if not man or not files:
+        return False
+
+    def prog(got, total):
+        UPD.update(pct=int(got * 100 / total), mb=got >> 20, tot=total >> 20)
+    try:
+        r = requests.get(man, timeout=30)
+        r.raise_for_status()
+        delta.apply(r.json(), files, Path(sys.executable).parent, prog, github_url,
+                    ready=lambda: not job.get("running") and not watcher.PUB_LOCK.locked())
+    except Exception as e:
+        log_line(f"обновление по файлам не вышло, качаю установщик целиком: {e!r}")
+        UPD.update(pct=0, mb=0, tot=0)
+        return False
+    UPD["state"] = "ready"
+    try:  # версия в списке программ Windows
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Klipper", 0, winreg.KEY_SET_VALUE) as k:
+            winreg.SetValueEx(k, "DisplayVersion", 0, winreg.REG_SZ, info["latest"].lstrip("v"))
+    except OSError:
+        pass
+    subprocess.Popen([sys.executable, "--after-update"], close_fds=True, env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"})
+    threading.Timer(1, lambda: os._exit(0)).start()
+    return True
+
+
 def install_update():
     """Скачивает установщик последней версии и запускает его. Windows — Klipper-Setup.exe, Mac — Klipper.dmg."""
     if UPD["state"] == "download":
@@ -685,14 +722,16 @@ def install_update():
     sha_url = next((u for n, u in info["assets"] if n == want + ".sha256"), None)
     if not sha_url or not sha_url.startswith("https://github.com/"):
         raise ValueError("В релизе нет контрольной суммы " + want + ".sha256, установка отменена")
-    path = os.path.join(tempfile.mkdtemp(), want)
     UPD.update(state="download", pct=0, err="")
+    if sys.platform == "win32" and getattr(sys, "frozen", False) and update_files(info):
+        return
+    path = os.path.join(tempfile.mkdtemp(), want)
     try:
         from . import fastget
 
         def prog(got, total):
             UPD.update(pct=int(got * 100 / total) if total else 0, mb=got >> 20, tot=total >> 20)
-        fastget.download(url, path, prog, check=lambda x: x.startswith("https://") and any((urlparse(x).hostname or "") == d or (urlparse(x).hostname or "").endswith("." + d) for d in ("github.com", "githubusercontent.com")))
+        fastget.download(url, path, prog, check=github_url)
         import hashlib
         want_sha = requests.get(sha_url, timeout=30).text.split()[0].lower()
         hs = hashlib.sha256()
