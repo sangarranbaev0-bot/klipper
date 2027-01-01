@@ -11,7 +11,7 @@ _lock = threading.Lock()
 HEX = re.compile(r"#?[0-9a-fA-F]{6}")
 # ключи, которых нет в DEFAULTS, но которые интерфейс вправе сохранять
 EXTRA = {"out_dir", "last_source"}
-RECT_KEYS = {"facecam": 4, "blur_areas": None}
+RECT_KEYS = {"facecam": 4, "frame2": 4, "blur_areas": None}
 
 
 def write_json(path, obj):
@@ -57,7 +57,7 @@ def _rect(v):
 
 
 # ключи, которые входят в пресет: поиск моментов и оформление (токены, каналы и пути публикации не входят)
-LOOK = ["ai_pick", "layout", "facecam", "cam_size", "subtitles", "sub_font", "sub_size", "sub_style", "sub_pos", "sub_dy", "sub_emoji", "sub_highlight",
+LOOK = ["ai_pick", "layout", "facecam", "frame2", "cam_size", "subtitles", "sub_font", "sub_size", "sub_style", "sub_pos", "sub_dy", "sub_emoji", "sub_highlight",
         "sub_highlight_color", "top_text", "hook_text", "hook_secs", "mask_profanity", "filler_video", "font_dir", "crf",
         "whisper_model", "clips", "len_min", "pre", "post", "min_gap", "skip_casino", "no_repeat", "words", "word_boost", "chat_weight",
         "audio_weight", "find_loud", "find_shots", "find_laugh", "find_scream", "find_hit", "find_wow",
@@ -121,7 +121,7 @@ def clean_settings(src, defaults):
                 v = str(v)
             elif k == "profiles":
                 v = clean_profiles(v)
-            elif k == "facecam":
+            elif k in ("facecam", "frame2"):
                 v = _rect(v) if v else v
             elif k == "blur_areas":
                 v = [_rect(r) for r in v]

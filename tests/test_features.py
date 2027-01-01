@@ -841,3 +841,15 @@ def test_tray_hides_only_when_enabled(monkeypatch):
     monkeypatch.setattr(server, "load_settings", lambda: {"tray": True})
     monkeypatch.setitem(tray._state, "icon", object())
     assert tray.on_closing(W()) is False and hidden == [1]
+
+
+def test_two_frames_layout(tmp_path):
+    from klipper import core, safe
+    cfg = {**core.DEFAULTS, **safe.clean_settings({"layout": "dual", "frame2": [0, 0.5, 1, 0.5]}, core.DEFAULTS),
+           "facecam": [0, 0, 0.5, 0.5]}
+    assert core.layout_parts("facecam+fill+dual") == (False, False, "dual")
+    src, out = str(tmp_path / "a.mp4"), str(tmp_path / "b.mp4")
+    assert core._run(["-f", "lavfi", "-i", "testsrc2=s=640x360:r=10:d=1", "-y", src]).returncode == 0
+    r = core._run(["-i", src, "-filter_complex", core.layout_graph(cfg), "-y", out])
+    assert r.returncode == 0, r.stderr[-300:]
+    assert core.extras.clip_size(out) == (1080, 1920) and cfg["frame2"] == [0, 0.5, 1, 0.5]

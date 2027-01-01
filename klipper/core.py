@@ -82,6 +82,7 @@ DEFAULTS = {
     "skip_ranges": [],      # [[с, по], …] секунды, где не искать моменты (ставит режим папки)
     "skip_intro": True,     # в режиме папки не брать заставки и «Ранее в сериале»
     "phrase_only": False,   # резать только места, где сказаны слова из поля «Слова»
+    "frame2": [0.2, 0.25, 0.6, 0.75],  # нижний из «Двух кадров»: x, y, ширина, высота
     "cut_live": False,      # резать Twitch, пока идёт эфир
     "autopilot": False,     # автопилот включён: слежка за каналами из связок, запоминается между запусками
     "profiles": [],         # профили публикации: свой канал/чат для каждого источника
@@ -533,9 +534,10 @@ def mask_word(w):
 def layout_parts(layout):
     """«facecam+fill+dialog» → (вебка сверху, залипалка снизу, основная картинка). Старое «filler» = вебка и залипалка."""
     t = set(str(layout).split("+"))
-    pic = next((p for p in ("dialog", "blur", "movie", "face", "wide") if p in t), "center")
+    pic = next((p for p in ("dual", "dialog", "blur", "movie", "face", "wide") if p in t), "center")
     # на «всём кадре» вебка уже видна: отдельное окно давало картинку в картинке
-    return bool(t & {"facecam", "filler"}) and pic not in ("blur", "movie"), bool(t & {"filler", "fill"}), pic
+    both = pic == "dual"  # два своих кадра занимают весь клип
+    return bool(t & {"facecam", "filler"}) and pic not in ("blur", "movie") and not both, bool(t & {"filler", "fill"}) and not both, pic
 
 
 def layout_graph(cfg, face=None, speaker=None):
@@ -543,6 +545,12 @@ def layout_graph(cfg, face=None, speaker=None):
     speaker(высота) — фильтр «камера на говорящем»: занимает окно вебки, а без неё всю картинку."""
     cam, fill, lay = layout_parts(cfg["layout"])
     shots = cfg.get("man_clip") or []
+    if lay == "dual":  # сверху и снизу по выбранному куску кадра, каждый на половину клипа
+        def half(r):
+            x, y, w, hh = r
+            return f"crop=iw*{w}:ih*{hh}:iw*{x}:ih*{y},scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960"
+        return (f"[0:v]split[a][b];[a]{half(cfg['facecam'])},setsar=1[top];[b]{half(cfg['frame2'])},setsar=1[bot];"
+                f"[top][bot]vstack,setsar=1")
     if cam or fill or speaker or shots:
         ch = int(extras.num(cfg, "cam_size", 25, 65, 50) * 19.2) // 2 * 2  # окно вебки, чётное число пикселей
         fh = min(612, (1920 - ch) // 4 * 2) if cam else 612  # большая вебка: залипалка уступает, чтобы игре осталось место
