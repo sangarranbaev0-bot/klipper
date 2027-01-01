@@ -36,3 +36,12 @@ def test_folder_mode_skips_intro(tmp_path):
     assert len(res) == 2
     for c, peak in zip(sorted(res, key=lambda c: c["peak"]), (120, 150)):
         assert abs(c["peak"] - peak) <= 6  # а не заставка в начале
+
+
+def test_picks_audio_track_by_language(tmp_path):
+    from klipper import core
+    src = str(tmp_path / "film.mkv")
+    assert core._run(["-f", "lavfi", "-i", "testsrc2=s=320x180:r=10:d=1", "-f", "lavfi", "-i", "sine=d=1",
+                      "-f", "lavfi", "-i", "sine=f=900:d=1", "-map", "0:v", "-map", "1:a", "-map", "2:a",
+                      "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=rus", "-y", src]).returncode == 0
+    assert core.audio_track(src, "ru") == 1 and core.audio_track(src, "en") == 0 and core.audio_track(src, "uk") == 0

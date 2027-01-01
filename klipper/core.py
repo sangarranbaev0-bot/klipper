@@ -84,6 +84,7 @@ DEFAULTS = {
     "skip_intro": True,     # в режиме папки не брать заставки и «Ранее в сериале»
     "phrase_only": False,   # резать только места, где сказаны слова из поля «Слова»
     "frame2": [0.2, 0.25, 0.6, 0.75],  # нижний из «Двух кадров»: x, y, ширина, высота
+    "audio_lang": "",       # озвучка фильма: "" — первая дорожка, ru | en | uk
     "cut_live": False,      # резать Twitch, пока идёт эфир
     "autopilot": False,     # автопилот включён: слежка за каналами из связок, запоминается между запусками
     "profiles": [],         # профили публикации: свой канал/чат для каждого источника
@@ -213,6 +214,16 @@ def _run(args, cpu=False, **kw):
         if not r.returncode:
             return r
     return _ff(args, **kw)  # на процессоре (или видеокарта не справилась)
+
+
+LANGS = {"ru": ("rus", "ru"), "en": ("eng", "en"), "uk": ("ukr", "uk")}
+
+
+def audio_track(path, lang):
+    """Номер звуковой дорожки с нужным языком (0 — первая). Нет такой: 0."""
+    err = subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", path], capture_output=True, text=True, errors="replace", **NO_WINDOW).stderr
+    tracks = re.findall(r"Stream #0:\d+(?:\[\w+\])?(?:\((\w+)\))?: Audio", err)
+    return next((i for i, t in enumerate(tracks) if t.lower() in LANGS.get(lang, ())), 0)
 
 
 def duration(path):
@@ -535,10 +546,15 @@ def mask_word(w):
 def layout_parts(layout):
     """«facecam+fill+dialog» → (вебка сверху, залипалка снизу, основная картинка). Старое «filler» = вебка и залипалка."""
     t = set(str(layout).split("+"))
-    pic = next((p for p in ("dual", "dialog", "blur", "movie", "face", "wide") if p in t), "center")
+    pic = next((p for p in ("react", "dual", "dialog", "blur", "movie", "face", "wide") if p in t), "center")
     # на «всём кадре» вебка уже видна: отдельное окно давало картинку в картинке
     both = pic == "dual"  # два своих кадра занимают весь клип
-    return bool(t & {"facecam", "filler"}) and pic not in ("blur", "movie") and not both, bool(t & {"filler", "fill"}) and not both, pic
+    nofill = pic in ("dual", "react")
+    return bool(t & {"facecam", "filler"}) and pic not in ("blur", "movie") and not both, bool(t & {"filler", "fill"}) and not nofill, pic
+
+
+def cam_height(cfg):
+    return int(extras.num(cfg, "cam_size", 25, 65, 50) * 19.2) // 2 * 2  # окно вебки, чётное число пикселей
 
 
 def layout_graph(cfg, face=None, speaker=None):
@@ -546,14 +562,24 @@ def layout_graph(cfg, face=None, speaker=None):
     speaker(высота) — фильтр «камера на говорящем»: занимает окно вебки, а без неё всю картинку."""
     cam, fill, lay = layout_parts(cfg["layout"])
     shots = cfg.get("man_clip") or []
-    if lay == "dual":  # сверху и снизу по выбранному куску кадра, каждый на половину клипа
-        def half(r):
+    if lay == "dual":  # сверху первый выбранный кадр (вебка), всё остальное занимает второй
+        ch = cam_height(cfg)
+        def fill(r, height):
             x, y, w, hh = r
-            return f"crop=iw*{w}:ih*{hh}:iw*{x}:ih*{y},scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960"
-        return (f"[0:v]split[a][b];[a]{half(cfg['facecam'])},setsar=1[top];[b]{half(cfg['frame2'])},setsar=1[bot];"
+            return f"crop=iw*{w}:ih*{hh}:iw*{x}:ih*{y},scale=1080:{height}:force_original_aspect_ratio=increase,crop=1080:{height},setsar=1"
+        return (f"[0:v]split[a][b];[a]{fill(cfg['facecam'], ch)}[top];[b]{fill(cfg['frame2'], 1920 - ch)}[bot];"
                 f"[top][bot]vstack,setsar=1")
+    if lay == "react":  # реакция: вебка сверху, экран стрима на всё остальное; чат и субтитры поверх экрана
+        def cover(height):
+            return f"scale=1080:{height}:force_original_aspect_ratio=increase,crop=1080:{height},setsar=1"
+        if not cam:
+            return f"[0:v]{cover(1920)}"
+        x, y, w, hh = cfg["facecam"]
+        ch = cam_height(cfg)
+        return (f"[0:v]split[a][b];[a]crop=iw*{w}:ih*{hh}:iw*{x}:ih*{y},{cover(ch)}[top];"
+                f"[b]{cover(1920 - ch)}[bot];[top][bot]vstack,setsar=1")
     if cam or fill or speaker or shots:
-        ch = int(extras.num(cfg, "cam_size", 25, 65, 50) * 19.2) // 2 * 2  # окно вебки, чётное число пикселей
+        ch = cam_height(cfg)
         fh = min(612, (1920 - ch) // 4 * 2) if cam else 612  # большая вебка: залипалка уступает, чтобы игре осталось место
         h = 1920 - ch * cam - fh * fill
 
@@ -961,17 +987,28 @@ def make_ass(words, cfg, label="", hook="", hi=None):
     if cfg.get("sub_y"):
         al, mv = 8, int(H * cfg["sub_y"])
     label = ass_text(label)
+    pic = layout_parts(cfg.get("layout", "center"))[2]
+    label_style, label_color = "Top", ""
+    if pic == "react" and not wide:
+        if not cfg.get("sub_y") and pos not in ("top", "middle"):
+            mv = max(0, 500 + dy)  # над окном чата
+        label_style, label_y = "Badge", 0
+    elif pic == "dual" and not wide:
+        if not cfg.get("top_y"):
+            top_y = cam_height(cfg) - 70  # заголовок на стыке двух кадров
+        label_y, label_color = top_y + int(n * .95), "{\\1c&H005CFF8C&}"
     hn = max(10, int(n * .9))
     head = (f"[Script Info]\nScriptType: v4.00+\nPlayResX: {W}\nPlayResY: {H}\n\n[V4+ Styles]\n" + st +
             f"Style: Default,{f},{int(n * k)},{pc},{sc},{oc},{bc},{bold},0,0,0,100,100,0,0,{bs},{ol},{sh},{al},60,60,{mv},1\n"
             f"Style: Top,{f},{int(n * .8)},&H0000E5FF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,6,2,8,60,60,{top_y},1\n"
+            f"Style: Badge,{f},38,&H00FFFFFF,&H000000FF,&H00E0561E,&H00E0561E,-1,0,0,0,100,100,0,0,3,14,0,7,36,36,34,1\n"
             f"Style: Hook,{f},{hn},&H00FFFFFF,&H000000FF,&H00000000,&HB4000000,-1,0,0,0,100,100,0,0,3,14,0,8,70,70,{hook_y},1\n\n"
             "[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n")
     lines = []
     if cfg["top_text"].strip():
-        lines.append(f"Dialogue: 0,0:00:00.00,9:00:00.00,Top,,0,0,0,,{_fit_fs(cfg['top_text'], int(n * .8), W - 140)}{ass_text(cfg['top_text'])}")
+        lines.append(f"Dialogue: 0,0:00:00.00,9:00:00.00,Top,,0,0,0,,{'{' + chr(92) + '1c&HFFFFFF&}' if pic == 'dual' else ''}{_fit_fs(cfg['top_text'], int(n * .8), W - 140)}{ass_text(cfg['top_text'])}")
     if label:
-        lines.append(f"Dialogue: 0,0:00:00.00,9:00:00.00,Top,,0,0,{label_y},,{_fit_fs(label, int(n * .8), W - 140)}{label.upper()}")
+        lines.append(f"Dialogue: 0,0:00:00.00,9:00:00.00,{label_style},,0,0,{label_y},,{label_color}{_fit_fs(label, int(n * .8), W - 140) if label_style == 'Top' else ''}{label.upper()}")
     hook = " ".join(ass_text(hook).split())
     if hook:  # появление: выезд из 70% с прозрачности и плавное исчезновение
         hs = max(0.5, min(float(cfg.get("hook_secs", 2.5)), 10.0))
@@ -1008,6 +1045,33 @@ def make_ass(words, cfg, label="", hook="", hi=None):
             lines.append(f"Dialogue: 0,{_ts(g[0][1])},{_ts(end)},Default,,0,0,0,,{{\\bord14\\blur12\\1c{oc}\\3c{oc}}}" + re.sub(r"\{[^}]*\}", "", text))
         lines.append(f"Dialogue: 1,{_ts(g[0][1])},{_ts(end)},Default,,0,0,0,,{text}")
     return head + "\n".join(lines) + "\n"
+
+
+def chat_ass(msgs, dur, font):
+    """Окно чата поверх клипа: события ASS с последними шестью сообщениями. msgs — [секунда клипа, ник, цвет, текст]."""
+    from .safe import ass_text
+    msgs = sorted(msgs)
+    if not msgs:
+        return ""
+    at = [0.0] + sorted({round(m[0], 1) for m in msgs if 0 < m[0] < dur})
+    steps = [at[0]]
+    for t in at[1:]:
+        if t - steps[-1] >= 0.25:  # чаще окно не обновляем: строки не прочитать
+            steps.append(t)
+    x, y, w, h = 30, 1455, 600, 340
+    out = [f"Dialogue: 3,{_ts(0)},{_ts(dur)},Default,,0,0,0,,{{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H201810&\\1a&H40&\\p1}}"
+           f"m {x} {y} l {x + w} {y} {x + w} {y + h} {x} {y + h}{{\\p0}}",
+           f"Dialogue: 4,{_ts(0)},{_ts(dur)},Default,,0,0,0,,{{\\an7\\pos({x + 18},{y + 12})\\fn{font}\\fs28\\bord0\\shad0}}"
+           f"{{\\1c&H3030E0&}}● {{\\1c&HDDDDDD&}}CHAT"]
+    for i, t in enumerate(steps):
+        end = steps[i + 1] if i + 1 < len(steps) else dur
+        for row, m in enumerate([m for m in msgs if m[0] <= t + 0.05][-6:]):
+            name, text = ass_text(m[1]), ass_text(m[3])
+            text = text[:max(8, 38 - len(name))]
+            col = _bgr(m[2], "53A8FF")[4:]
+            out.append(f"Dialogue: 4,{_ts(t)},{_ts(end)},Default,,0,0,0,,{{\\an7\\pos({x + 18},{y + 60 + row * 45})\\fn{font}\\fs30\\bord0\\shad0}}"
+                       f"{{\\1c&H{col}&}}{name}: {{\\1c&HFFFFFF&}}{text}")
+    return "\n".join(out) + "\n"
 
 
 MORE = 20  # на сколько секунд клип можно продлить, чтобы мысль договорили
@@ -1209,9 +1273,14 @@ def _cut_clip(src, m, out, cfg, words, work):
         hook = (extras.make_title(words, "") if str(cfg["hook_text"]).strip().lower() == "auto" else str(cfg["hook_text"]).strip())[:80]
     if cfg["sub_emoji"] and not extras.emoji_font():
         warn.append("эмодзи в субтитрах пропущены: в системе нет шрифта с эмодзи")
-    if (cfg["subtitles"] and words) or cfg["top_text"].strip() or m.get("part_label") or hook:
+    talk = []
+    if layout_parts(cfg["layout"])[2] == "react":
+        talk = [[(rm.t(x[0] - m["start"]) if rm and 0 <= x[0] - m["start"] else x[0] - m["start"]), *x[1:]] for x in m.get("chat") or []]
+        talk = [x for x in talk if x[0] is not None]
+    if (cfg["subtitles"] and words) or cfg["top_text"].strip() or m.get("part_label") or hook or talk:
         open(os.path.join(work, "s.ass"), "w", encoding="utf8").write(
-            make_ass(words if cfg["subtitles"] and words else [], cfg, m.get("part_label", ""), hook, hi))
+            make_ass(words if cfg["subtitles"] and words else [], cfg, m.get("part_label", ""), hook, hi)
+            + chat_ass(talk, dur2, cfg["sub_font"].replace(",", " ")))
         graph += ",ass=s.ass" + (f":fontsdir={shlex_q(cfg['font_dir'])}" if cfg["font_dir"] else "")
     stickers = fx_marks.ass(marks, (W, H), cfg.get("streamer", "") if cfg.get("nick") else "")
     if stickers:
@@ -1350,7 +1419,7 @@ def _finalize(src, out, m, raw, words, x, cfg, rm, warn):
         res["srt"] = extras.write_srt(words, base + ".srt", lead)
     st = m["start"]
     write_json(res["meta"], {
-        "source": src, "cuts": [[st + a, st + b] for a, b in m.get("cuts") or []], "streamer": cfg.get("streamer", ""), "start": st, "end": m["end"], "peak": m.get("peak"), "score": m.get("score"), "layout": cfg["layout"],
+        "source": src, "chat": m.get("chat") or [], "cuts": [[st + a, st + b] for a, b in m.get("cuts") or []], "streamer": cfg.get("streamer", ""), "start": st, "end": m["end"], "peak": m.get("peak"), "score": m.get("score"), "layout": cfg["layout"],
         "words": [{"w": w[0], "s": round(st + w[1], 3), "e": round(st + w[2], 3)} for w in raw],
         "title": title, "description": desc, "tags": res["tags"], "scores": scores,
         "cfg": {k: v for k, v in cfg.items() if (k in DEFAULTS or k == "banners") and k not in _NO_SAVE}})
@@ -1742,11 +1811,11 @@ def download(url, folder, progress=None, log=None, fmt=VIDEO_FMT, name="%(id)s",
     return path
 
 
-def _chat_times(url, dur, cfg, log, cancel, progress):
+def _chat_times(url, dur, cfg, log, cancel, progress, texts=None):
     """Времена сообщений чата или [] (тогда ищем только по звуку)."""
     try:
         if cfg["chat_file"]:
-            return chat.load_json(cfg["chat_file"])
+            return chat.load_json(cfg["chat_file"], texts)
         vid = chat.vod_id(url)
         if cfg["use_chat"] and vid:
             log("Качаю чат стрима…")
@@ -1758,7 +1827,7 @@ def _chat_times(url, dur, cfg, log, cancel, progress):
                     said[0] = m
                     log(f"Чат скачивается: {m}-я минута из {int(dur // 60)}")
             return chat.fetch(vid, dur, cancel, step,
-                              cfg.get("twitch_client") or None, cfg.get("twitch_hash") or None, log)
+                              cfg.get("twitch_client") or None, cfg.get("twitch_hash") or None, log, texts)
     except InterruptedError:
         raise
     except Exception as e:
@@ -2090,6 +2159,16 @@ def run(source, out_dir, cfg, log, progress, cancel):
     if not os.path.isfile(source):
         raise FileNotFoundError("Файл не найден: " + source)
     cfg["streamer"] = WHO.get(source) or folder_nick(out_dir, cfg)
+    if cfg["audio_lang"] and (track := audio_track(source, cfg["audio_lang"])):
+        # копия без перекодирования с нужной озвучкой: дальше всё берёт из неё первую дорожку
+        log("Беру выбранную озвучку…")
+        copy = os.path.join(out_dir, os.path.splitext(os.path.basename(source))[0] + f".{cfg['audio_lang']}.mkv")
+        r = _run(["-i", source, "-map", "0:v:0", "-map", f"0:a:{track}", "-c", "copy", "-y", copy])
+        if r.returncode:
+            log("Не получилось взять эту озвучку, режу с первой")
+        else:
+            source = os.path.abspath(copy)
+            temps.append(source)
     dur = duration(source)
     cfg["start"] = max(0, int(cfg["start"]))
     end = int(cfg["end"]) if cfg["end"] and cfg["end"] < dur else 0
@@ -2146,7 +2225,10 @@ def run(source, out_dir, cfg, log, progress, cancel):
             raise RuntimeError(f"Этих слов в речи не нашлось: «{cfg['words'].strip()}». Измени слова или сними галочку "
                                "«Резать только там, где сказаны мои слова»")
         score = np.zeros_like(score)  # остаются только места со словами
-    times = _chat_times(url, piece[1] if piece else dur, cfg, log, cancel, progress)
+    msgs = [] if layout_parts(cfg["layout"])[2] == "react" else None  # тексты нужны только для окна чата
+    times = _chat_times(url, piece[1] if piece else dur, cfg, log, cancel, progress, msgs)
+    if piece and msgs:
+        msgs = [[x[0] - piece[0], *x[1:]] for x in msgs if x[0] >= piece[0]]
     if piece:  # время чата отсчитано от начала эфира, а файл начинается с piece[0]
         times = [t - piece[0] for t in times if t >= piece[0]]
     if times:
@@ -2312,6 +2394,8 @@ def run(source, out_dir, cfg, log, progress, cancel):
             out = free_name(clip_dir, name + ("_part" if comp else ""), len(jobs) + 1)
             said[out] = words
             m = {**m, "_meta": not comp}
+            if msgs:  # сообщения клипа (и чуть раньше, чтобы окно не было пустым), в секундах этого видео
+                m["chat"] = [[x[0] - off, *x[1:]] for x in msgs if m["start"] + off - 40 <= x[0] < m["end"] + off][-300:]
             i = len(jobs)
             tick(i, 0.65)
             ccfg = {**cfg, "_progress": lambda f, i=i: tick(i, 0.65 + 0.35 * f), "_cpu": both and i % 2 == 1}
@@ -2588,7 +2672,7 @@ def rerender(meta_path, start, end, edits, cfg, out=None, cancel=None):
     except (TypeError, ValueError):
         raise ValueError("Вырезаемые куски заданы неверно")
     m = {"peak": meta.get("peak"), "start": start, "end": end, "score": meta.get("score") or 0, "_meta": True,
-         "cuts": [(a, b) for a, b in cuts if b > a]}
+         "cuts": [(a, b) for a, b in cuts if b > a], "chat": meta.get("chat") or []}
     if cancel and cancel.is_set():
         raise InterruptedError
     if meta.get("title"):

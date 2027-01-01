@@ -394,7 +394,7 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
  <div class="stage"><div class="frame"><video id="stimg" aria-label="Пример будущего клипа" muted autoplay loop playsinline hidden></video><video id="stv" controls playsinline hidden></video><i id="zones" class="appui" aria-hidden="true"><u><s>♥</s><s>💬</s><s>➦</s></u><p><b>@ваш_канал</b><span>Название клипа #shorts</span></p></i></div><div id="stcap"></div><button type="button" id="zonesb" class="sec sm" aria-pressed="true" title="Кнопки и подписи, которые будут поверх видео в TikTok и Shorts">Вид в TikTok и Shorts</button><button id="q_tr" class="sec full" style="margin-top:var(--s4)">Тест-рендер (6 секунд)</button></div>
  <aside id="lp" class="card" aria-label="Быстрые настройки">
   <label style="margin-top:0">Пресет</label><select id="lpset"></select>
-  <label>Кадр</label><div class="seg" id="q_layout" title="Можно включить несколько сразу"><button type="button" data-v="facecam">С вебкой</button><button type="button" data-v="dual">Два кадра</button><button type="button" data-v="fill">Залипалка</button><button type="button" data-v="center">Без вебки</button><button type="button" data-v="blur">Весь кадр</button><button type="button" data-v="dialog">Диалог</button></div>
+  <label>Кадр</label><div class="seg" id="q_layout" title="Можно включить несколько сразу"><button type="button" data-v="facecam">С вебкой</button><button type="button" data-v="dual">Два кадра</button><button type="button" data-v="react">Реакция с чатом</button><button type="button" data-v="fill">Залипалка</button><button type="button" data-v="center">Без вебки</button><button type="button" data-v="blur">Весь кадр</button><button type="button" data-v="dialog">Диалог</button></div>
   
   <div id="q_fill" hidden><label>Ролик-залипалка</label><div class="pr"><input class="q" data-k="filler_video" aria-label="Ролик-залипалка" placeholder="пусто — своя анимация"><button type="button" class="sec sm" data-pick="video">Выбрать…</button></div></div>
   <h4>Клипы</h4>
@@ -553,14 +553,15 @@ const TABS={
  ['skip_casino','Без казино, рулетки, ставок','b'],['ai_pick','ИИ выбирает лучшие моменты (нужна запущенная Ollama)','b'],['ollama_model','Модель Ollama','t'],
  ['extend_start','Начинать клип раньше, если мысль началась до пика','b'],['hook_score','Оценивать «зацепку» в начале клипа','b']],
 'Оформление':[
- ['layout','Кадр','s',[['center','По центру'],['face','Лицо крупно'],['dialog','Диалог: камера на того, кто говорит'],['dual','Два кадра (выделяются кнопкой на кадре)'],['facecam','Вебка сверху + игра'],['filler','Вебка + игра + залипалка'],['blur','Всё видео на размытом фоне'],['movie','Фильм/сериал: на размытом фоне + номер части']]],
+ ['audio_lang','Озвучка фильма (если дорожек несколько)','s',[['','Первая дорожка'],['ru','Русская'],['en','Английская'],['uk','Украинская']]],
+ ['layout','Кадр','s',[['center','По центру'],['face','Лицо крупно'],['dialog','Диалог: камера на того, кто говорит'],['dual','Два кадра (выделяются кнопкой на кадре)'],['react','Реакция: вебка, весь кадр и чат'],['facecam','Вебка сверху + игра'],['filler','Вебка + игра + залипалка'],['blur','Всё видео на размытом фоне'],['movie','Фильм/сериал: на размытом фоне + номер части']]],
  ['subtitles','Субтитры (Whisper, без интернета)','b'],['sub_style','Стиль субтитров','s',STYLES],
  ['hook_text','Заголовок-хук в начале (пусто — выкл., auto — сам, или свой текст)','t'],['top_text','Надпись сверху','t'],'+',
  ['facecam','Вебка: x, y, ширина, высота (доли 0–1)','c'],['frame2','Два кадра, нижний: x, y, ширина, высота','c'],
  ['sub_emoji','Эмодзи в субтитрах','b'],['sub_highlight','Подсвечивать ключевые слова','b'],['sub_highlight_color','Цвет подсветки (например #ffd400)','t'],
  ['hook_secs','Сколько секунд показывать хук','n'],
  ['whisper_model','Модель Whisper','s',[['tiny'],['base'],['small'],['medium'],['large-v3-turbo']]],
- ['sub_pos','Где субтитры','s',[['bottom','Снизу'],['middle','По центру'],['top','Сверху']]],['sub_dy','Субтитры ниже (+) или выше (−), пикселей','n'],['sub_font','Шрифт субтитров','t'],['sub_size','Размер субтитров','n'],['font_dir','Папка со своими шрифтами','t'],
+ ['cam_size','Высота вебки в клипе, % (25–65)','n'],['sub_pos','Где субтитры','s',[['bottom','Снизу'],['middle','По центру'],['top','Сверху']]],['sub_dy','Субтитры ниже (+) или выше (−), пикселей','n'],['sub_font','Шрифт субтитров','t'],['sub_size','Размер субтитров','n'],['font_dir','Папка со своими шрифтами','t'],
  ['mask_profanity','Закрывать мат (звёздочки и тишина)','b'],
  ['filler_video','Свой ролик-залипалка (mp4)','t'],
  ['overlay_image','Картинка/лого внизу (png)','t'],['overlay_pos','Где картинка','s',[['bottom','Снизу'],['top','Сверху'],['center','По центру'],['top-right','Справа вверху'],['bottom-right','Справа внизу']]],['overlay_size','Ширина картинки, % кадра','n'],
@@ -651,7 +652,7 @@ function read(){const s={...last};for(const k in F){const e=$('f_'+k);if(!e)cont
  s[k]=t=='b'?e.checked:t=='n'?+e.value:t=='c'?e.value.split(',').map(Number):t=='r'?e.value.split('\n').map(x=>x.trim()).filter(Boolean):t=='l'?e.value.split(',').map(x=>x.trim()).filter(Boolean):e.value}return s}
 function setField(k,v){const e=$('f_'+k);if(!e)return;if(e.type=='checkbox')e.checked=!!v;else{if(k=='layout')layOpt(e,v);e.value=v}e.dispatchEvent(new Event('change',{bubbles:true}))}
 // «Кадр» из нескольких частей: facecam+fill+dialog
-function parts(v){const t=String(v).split('+'),pic=['dual','dialog','blur','movie','face','wide'].find(p=>t.includes(p))||'center';
+function parts(v){const t=String(v).split('+'),pic=['react','dual','dialog','blur','movie','face','wide'].find(p=>t.includes(p))||'center';
  return{cam:(t.includes('facecam')||t.includes('filler'))&&pic!='blur'&&pic!='movie',fill:t.includes('fill')||t.includes('filler'),pic}}
 function layOpt(e,v){if(v&&![...e.options].some(o=>o.value==v))e.add(new Option('Несколько сразу (как в быстрых настройках)',v))}
 function setLayout(p){setField('layout',[p.cam&&'facecam',p.fill&&'fill',p.pic!='center'&&p.pic].filter(Boolean).join('+')||'center')}
@@ -1454,7 +1455,7 @@ function qSync(){const a=document.activeElement,g=k=>$('f_'+k);if(!g('clips'))re
  document.querySelectorAll('#q_wide [data-f]').forEach(e=>e.hidden=e.dataset.f!=vf);
  document.querySelector('#lp [data-k=clips]').closest('.r2').hidden=wide;
  document.querySelector('.stage .frame').classList.toggle('wide',wide);
- const l=parts(g('layout').value),lit={facecam:l.cam,fill:l.fill,center:!l.cam,blur:l.pic=='blur',dialog:l.pic=='dialog',dual:l.pic=='dual'};
+ const l=parts(g('layout').value),lit={facecam:l.cam,fill:l.fill,center:!l.cam,blur:l.pic=='blur',dialog:l.pic=='dialog',dual:l.pic=='dual',react:l.pic=='react'};
  document.querySelectorAll('#q_layout button').forEach(b=>{b.classList.toggle('on',lit[b.dataset.v]);b.setAttribute('aria-pressed',lit[b.dataset.v])});$('q_fill').hidden=!l.fill;
  if(a!==$('q_top')&&a!==$('q_top_own')){const h=g('hook_text').value,t=g('top_text').value,m=h=='auto'?'auto':(t||h)?'own':($('q_top').value=='own'?'own':'none');$('q_top').value=m;$('q_top_own').style.display=m=='own'?'':'none';if(m=='own')$('q_top_own').value=t||h}
  $('q_ad').checked=!!g('ad_file').value&&g('ad_when').value=='middle';styleSync()}
@@ -1466,7 +1467,7 @@ document.addEventListener('input',e=>{if(e.target.classList&&e.target.classList.
 document.addEventListener('change',e=>{if(e.target.classList&&e.target.classList.contains('q')){qSet(e.target);qSave()}
  else if(e.target.id&&e.target.id.startsWith('f_'))qSync()});
 document.querySelectorAll('#q_layout button').forEach(b=>b.onclick=()=>{const p=parts($('f_layout').value),v=b.dataset.v;
- if(v=='facecam'){p.cam=!p.cam;if(p.cam&&['blur','movie'].includes(p.pic))p.pic='center'}else if(v=='fill')p.fill=!p.fill;else if(v=='center'){p.cam=false;if(!['blur','dialog'].includes(p.pic))p.pic='center'}else{p.pic=p.pic==v?'center':v;if(p.pic=='blur')p.cam=false}
+ if(v=='facecam'){p.cam=!p.cam;if(p.cam&&['blur','movie'].includes(p.pic))p.pic='center'}else if(v=='fill')p.fill=!p.fill;else if(v=='center'){p.cam=false;if(!['blur','dialog'].includes(p.pic))p.pic='center'}else{p.pic=p.pic==v?'center':v;if(p.pic=='blur')p.cam=false;if(p.pic=='react')p.cam=true}
  setLayout(p);qSave()});
 function topSet(){const m=$('q_top').value,o=$('q_top_own').value;$('q_top_own').style.display=m=='own'?'':'none';
  setField('hook_text',m=='auto'?'auto':'');setField('top_text',m=='own'?o:'');qSave()}

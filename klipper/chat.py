@@ -18,10 +18,20 @@ def vod_id(url):
     return m.group(1) if m else None
 
 
-def load_json(path):
+def _msg(t, name, color, text):
+    return [float(t), str(name or "зритель")[:25], str(color or ""), " ".join(str(text or "").split())[:90]]
+
+
+def load_json(path, texts=None):
+    """texts — список, куда дописать [секунда, ник, цвет, сообщение] для окна чата на клипе."""
     d = json.load(open(path, encoding="utf8"))
     items = d["comments"] if isinstance(d, dict) else d
-    return [float(c.get("content_offset_seconds", c.get("contentOffsetSeconds", 0))) for c in items]
+    sec = lambda c: float(c.get("content_offset_seconds", c.get("contentOffsetSeconds", 0)))
+    if texts is not None:
+        for c in items:
+            m, u = c.get("message") or {}, c.get("commenter") or {}
+            texts.append(_msg(sec(c), u.get("display_name"), m.get("user_color"), m.get("body")))
+    return [sec(c) for c in items]
 
 
 def _wait(cancel, sec):
@@ -54,7 +64,7 @@ def _page(vid, off, cancel, client_id, sha):
         _wait(cancel, wait)
 
 
-def fetch(vid, total, cancel=None, progress=None, client_id=None, sha=None, log=None):
+def fetch(vid, total, cancel=None, progress=None, client_id=None, sha=None, log=None, texts=None):
     """Времена всех сообщений повтора чата. Листаем по времени (так Twitch не просит проверку).
     Если связь пропала посередине, отдаём то, что успели скачать."""
     times, off, empty, last = [], 0, 0, 0.0  # Twitch принимает только целые секунды
@@ -83,6 +93,12 @@ def fetch(vid, total, cancel=None, progress=None, client_id=None, sha=None, log=
         empty = 0
         got = [e["node"]["contentOffsetSeconds"] for e in edges]
         times += [t for t in got if t >= off]  # ответ может начинаться чуть раньше запрошенной секунды
+        for e, t in zip(edges, got) if texts is not None else []:
+            n = e["node"]
+            m = n.get("message") or {}
+            if t >= off:
+                texts.append(_msg(t, (n.get("commenter") or {}).get("displayName"), m.get("userColor"),
+                                  "".join(f.get("text") or "" for f in m.get("fragments") or [])))
         off = int(max(off, max(got))) + 1
         if progress:
             progress(min(off / total, 1))
