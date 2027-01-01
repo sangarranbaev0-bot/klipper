@@ -56,7 +56,15 @@ def test_only_changed_files_and_rollback(tmp_path, monkeypatch):
         delta.apply(man, url, app, lambda g, t: None)
     assert read() == old  # замена сорвалась: старая версия осталась целой
 
+    busy = [1]
+
+    def once(a, b):
+        if busy and busy.pop():
+            raise PermissionError(13, "занят")  # антивирус отпустил файл со второй попытки
+        real(a, b)
+    monkeypatch.setattr(delta.os, "replace", once)
     assert delta.apply(man, url, app, lambda g, t: None) == 2  # same.dll не качался
+    assert not busy
     delta.cleanup(app)
     assert read() == {**new, "uninstall.ps1": b"u"}
     with pytest.raises(ValueError):

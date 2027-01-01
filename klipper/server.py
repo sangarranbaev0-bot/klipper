@@ -684,7 +684,7 @@ def update_files(info):
         delta.apply(r.json(), files, Path(sys.executable).parent, prog, github_url,
                     ready=lambda: not job.get("running") and not watcher.PUB_LOCK.locked())
     except Exception as e:
-        log_line(f"обновление по файлам не вышло, качаю установщик целиком: {e!r}")
+        log_line(f"обновление по файлам не вышло, качаю установщик целиком: {type(e).__name__}: {e}")
         UPD.update(pct=0, mb=0, tot=0)
         return False
     UPD["state"] = "ready"

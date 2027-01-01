@@ -76,6 +76,17 @@ class Remote(io.RawIOBase):
                     pass
 
 
+def move(a, b):
+    """Переименование с ожиданием: антивирус или сама программа могут ненадолго занять файл."""
+    for attempt in range(20):
+        try:
+            return os.replace(a, b)
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(0.5)
+
+
 def apply(manifest, zip_url, app, cb, check=None, ready=lambda: True):
     """Приводит папку программы к манифесту. Либо меняются все файлы, либо ни один.
     ready() спрашивается перед заменой: пока качали, могла начаться нарезка."""
@@ -116,15 +127,15 @@ def apply(manifest, zip_url, app, cb, check=None, ready=lambda: True):
             dst = app / n
             if dst.exists():
                 old = dst.with_name(dst.name + ".old")  # Windows даёт переименовать и запущенный exe, и загруженную DLL
-                os.replace(dst, old)
+                move(dst, old)
                 undo.append((old, dst))
             if n in changed:
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(stage / n, dst)
+                move(stage / n, dst)
                 undo.append((dst, stage / n))
     except OSError:
         for now, was in reversed(undo):
-            os.replace(now, was)
+            move(now, was)
         raise
     return len(changed)
 

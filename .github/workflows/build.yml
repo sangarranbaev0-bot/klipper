@@ -69,6 +69,26 @@ jobs:
           # из описаний API Google нужны только YouTube, остальные сотни файлов лишние
           find dist -path "*discovery_cache/documents/*.json" ! -name "youtube*" -delete
           echo "Самое большое в сборке (МБ):"; du -am dist | sort -rn | head -25 || true  # на Mac head обрывает sort, и шаг падал
+      - name: Какие файлы держит запущенная программа (мешают обновлению по файлам)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: bash
+        run: |
+          dist/Klipper/Klipper.exe & sleep 30
+          python - <<'PY'
+          import os, pathlib
+          files = [p for p in pathlib.Path("dist/Klipper").rglob("*") if p.is_file()]
+          busy = []
+          for p in files:
+              try:
+                  os.replace(p, str(p) + ".probe")
+                  os.replace(str(p) + ".probe", p)
+              except OSError as e:
+                  busy.append(f"{p}: {e.winerror}")
+          print("ПРОВЕРЕНО", len(files), "ЗАНЯТО", len(busy))
+          print("\n".join(busy))
+          PY
+          taskkill //F //IM Klipper.exe || echo "программа не работала"
       - name: Windows installer (свой, окно на pywebview, программа внутри архива)
         if: runner.os == 'Windows'
         shell: bash
