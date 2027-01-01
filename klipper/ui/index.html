@@ -630,7 +630,8 @@ function read(){const s={...last};for(const k in F){const e=$('f_'+k);if(!e)cont
  s[k]=t=='b'?e.checked:t=='n'?+e.value:t=='c'?e.value.split(',').map(Number):t=='r'?e.value.split('\n').map(x=>x.trim()).filter(Boolean):t=='l'?e.value.split(',').map(x=>x.trim()).filter(Boolean):e.value}return s}
 function setField(k,v){const e=$('f_'+k);if(!e)return;if(e.type=='checkbox')e.checked=!!v;else{if(k=='layout')layOpt(e,v);e.value=v}e.dispatchEvent(new Event('change',{bubbles:true}))}
 // «Кадр» из нескольких частей: facecam+fill+dialog
-function parts(v){const t=String(v).split('+');return{cam:t.includes('facecam')||t.includes('filler'),fill:t.includes('fill')||t.includes('filler'),pic:['dialog','blur','movie','face','wide'].find(p=>t.includes(p))||'center'}}
+function parts(v){const t=String(v).split('+'),pic=['dialog','blur','movie','face','wide'].find(p=>t.includes(p))||'center';
+ return{cam:(t.includes('facecam')||t.includes('filler'))&&pic!='blur'&&pic!='movie',fill:t.includes('fill')||t.includes('filler'),pic}}
 function layOpt(e,v){if(v&&![...e.options].some(o=>o.value==v))e.add(new Option('Несколько сразу (как в быстрых настройках)',v))}
 function setLayout(p){setField('layout',[p.cam&&'facecam',p.fill&&'fill',p.pic!='center'&&p.pic].filter(Boolean).join('+')||'center')}
 let saving=0;
@@ -1428,7 +1429,7 @@ document.addEventListener('input',e=>{if(e.target.classList&&e.target.classList.
 document.addEventListener('change',e=>{if(e.target.classList&&e.target.classList.contains('q')){qSet(e.target);qSave()}
  else if(e.target.id&&e.target.id.startsWith('f_'))qSync()});
 document.querySelectorAll('#q_layout button').forEach(b=>b.onclick=()=>{const p=parts($('f_layout').value),v=b.dataset.v;
- if(v=='facecam')p.cam=!p.cam;else if(v=='fill')p.fill=!p.fill;else if(v=='center'){p.cam=false;if(!['blur','dialog'].includes(p.pic))p.pic='center'}else p.pic=p.pic==v?'center':v;
+ if(v=='facecam'){p.cam=!p.cam;if(p.cam&&['blur','movie'].includes(p.pic))p.pic='center'}else if(v=='fill')p.fill=!p.fill;else if(v=='center'){p.cam=false;if(!['blur','dialog'].includes(p.pic))p.pic='center'}else{p.pic=p.pic==v?'center':v;if(p.pic=='blur')p.cam=false}
  setLayout(p);qSave()});
 function topSet(){const m=$('q_top').value,o=$('q_top_own').value;$('q_top_own').style.display=m=='own'?'':'none';
  setField('hook_text',m=='auto'?'auto':'');setField('top_text',m=='own'?o:'');qSave()}

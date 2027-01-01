@@ -787,3 +787,14 @@ def test_chat_progress_and_cpu_reason(monkeypatch):
     monkeypatch.setattr(core, "DEVICE", "auto")
     monkeypatch.setitem(core.HW_ERR, "h264_nvenc", "The minimum required Nvidia driver for nvenc is 570.0 or newer")
     assert "драйвер NVIDIA устарел" in core.cpu_reason()
+
+
+def test_whole_frame_has_no_webcam_window():
+    assert core.layout_parts("facecam+blur") == (False, False, "blur")
+    assert core.layout_parts("blur+filler") == (False, True, "blur")
+    assert core.layout_parts("facecam+dialog") == (True, False, "dialog")
+    assert "vstack" not in core.layout_graph({**core.DEFAULTS, "layout": "facecam+blur"})
+
+
+def test_clip_files_have_no_keys():
+    assert {"tg_token", "tt_key", "tt_secret"} <= core._NO_SAVE

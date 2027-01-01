@@ -524,7 +524,8 @@ def layout_parts(layout):
     """«facecam+fill+dialog» → (вебка сверху, залипалка снизу, основная картинка). Старое «filler» = вебка и залипалка."""
     t = set(str(layout).split("+"))
     pic = next((p for p in ("dialog", "blur", "movie", "face", "wide") if p in t), "center")
-    return bool(t & {"facecam", "filler"}), bool(t & {"filler", "fill"}), pic
+    # на «всём кадре» вебка уже видна: отдельное окно давало картинку в картинке
+    return bool(t & {"facecam", "filler"}) and pic not in ("blur", "movie"), bool(t & {"filler", "fill"}), pic
 
 
 def layout_graph(cfg, face=None, speaker=None):
@@ -1186,7 +1187,8 @@ def _cut_clip(src, m, out, cfg, words, work):
 
 
 _NO_SAVE = {"tg_token", "tg_chat", "yt_secrets", "profiles", "channels", "twitch_client", "twitch_hash",
-            "yt_title", "yt_desc", "yt_tags", "caption", "delete_days", "keep_days", "update_repo", "chat_file", "skip_ranges"}
+            "yt_title", "yt_desc", "yt_tags", "caption", "delete_days", "keep_days", "update_repo", "chat_file", "skip_ranges",
+            "tt_key", "tt_secret"}  # ключи не пишем в файлы рядом с клипами
 
 
 def folder_nick(folder, cfg):
