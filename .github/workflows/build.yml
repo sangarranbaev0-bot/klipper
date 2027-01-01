@@ -96,6 +96,12 @@ jobs:
           print("\n".join(busy))
           PY
           taskkill //F //IM Klipper.exe || echo "программа не работала"
+      - name: base_library.zip из прошлого релиза, если содержимое то же (иначе обновление по файлам не пройдёт)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: bash
+        run: |
+          PYTHONIOENCODING=utf-8 python -c "from klipper import delta; print('тот же файл:', delta.reuse_library('dist/Klipper/_internal/base_library.zip', 'https://github.com/${{ github.repository }}/releases/latest/download/Klipper-files.zip'))" 
       - name: Windows installer (свой, окно на pywebview, программа внутри архива)
         if: runner.os == 'Windows'
         shell: bash

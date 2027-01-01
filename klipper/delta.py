@@ -27,6 +27,20 @@ def write_manifest(root, dest):
     Path(dest).write_text(json.dumps(man), "utf8")
 
 
+def reuse_library(path, prev_zip_url):
+    """При сборке релиза. base_library.zip держит открытым запущенная программа, заменить его нельзя.
+    PyInstaller каждый раз кладёт в него то же самое в другом порядке: тогда берём файл из прошлого релиза."""
+    name = "_internal/base_library.zip"
+    entries = lambda z: {i.filename: i.CRC for i in z.infolist()}
+    with zipfile.ZipFile(io.BufferedReader(Remote(prev_zip_url), 4 << 20)) as z:
+        prev = z.read(name)
+    with zipfile.ZipFile(io.BytesIO(prev)) as old, zipfile.ZipFile(path) as new:
+        same = entries(old) == entries(new)
+    if same:
+        Path(path).write_bytes(prev)
+    return same
+
+
 class Remote(io.RawIOBase):
     """Файл на сервере, который читается кусками (Range), чтобы zipfile брал из архива только нужное."""
 

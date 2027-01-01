@@ -67,6 +67,18 @@ def test_only_changed_files_and_rollback(tmp_path, monkeypatch):
     assert not busy
     delta.cleanup(app)
     assert read() == {**new, "uninstall.ps1": b"u"}
+    lib = lambda order: {n: b"pyc " + n.encode() for n in order}
+    for name, order in (("prev", "ab"), ("next", "ba")):
+        (tmp_path / name).mkdir()
+        with zipfile.ZipFile(tmp_path / name / "base_library.zip", "w") as z:
+            for n, body in lib(order).items():
+                z.writestr(zipfile.ZipInfo(n), body)
+    with zipfile.ZipFile(tmp_path / "srv" / "prev.zip", "w") as z:
+        z.write(tmp_path / "prev" / "base_library.zip", "_internal/base_library.zip")
+    nxt = tmp_path / "next" / "base_library.zip"
+    assert nxt.read_bytes() != (tmp_path / "prev" / "base_library.zip").read_bytes()
+    assert delta.reuse_library(nxt, url.replace("f.zip", "prev.zip"))
+    assert nxt.read_bytes() == (tmp_path / "prev" / "base_library.zip").read_bytes()
     with pytest.raises(ValueError):
         delta.apply({"../evil": ["0", 1]}, url, app, lambda g, t: None)
     srv.shutdown()
