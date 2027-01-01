@@ -346,6 +346,14 @@ def import_video(path):
     return {"file": str(out), "cut": total > 180}
 
 
+def style_video(path, look):
+    """Свой готовый клип: в библиотеку и сразу с текущим оформлением (субтитры, кадр, надписи)."""
+    r = import_video(path)
+    end = core.duration(r["file"])
+    rerender_clip({"file": r["file"], "start": 0, "end": end, "settings": look})
+    return r
+
+
 def save_copy(file, to):
     """«Скачать»: копия готового клипа туда, куда показал пользователь."""
     src = Path(find_clip(file)["file"])
@@ -1163,7 +1171,8 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/api/save_as":
             return self.send_json(save_copy(body.get("file"), body.get("to")))
         if self.path == "/api/import":
-            return self.send_json(import_video(body.get("path")))
+            look = body.get("style")
+            return self.send_json(style_video(body.get("path"), look) if isinstance(look, dict) else import_video(body.get("path")))
         if self.path == "/api/cover":
             return self.send_json(make_cover(body))
         if self.path == "/api/rerender_all":

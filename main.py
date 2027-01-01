@@ -44,6 +44,13 @@ class Api:
         r = webview.windows[0].create_file_dialog(webview.OPEN_DIALOG, file_types=(t.get(kind, t["video"]),))
         return r[0] if r else ""
 
+    def pick_videos(self):
+        """Несколько готовых клипов сразу: им добавят оформление."""
+        import webview
+        r = webview.windows[0].create_file_dialog(webview.OPEN_DIALOG, allow_multiple=True,
+                                                  file_types=("Видео (*.mp4;*.mkv;*.mov;*.avi;*.webm)",))
+        return list(r or [])
+
     def pick_json(self):
         """Файл доступа Google (client_secret.json)."""
         import webview

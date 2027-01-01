@@ -124,3 +124,14 @@ def test_video_ad_length_for_timeline(tmp_path):
     meta.write_text('{"source": "%s", "cfg": {"subtitles": false}}' % src, "utf8")
     r = core.ad_stage(str(meta), 1.0, {"ad_file": ad}, {}, str(tmp_path / "s.jpg"))
     assert 2.8 < r["ad_len"] < 3.2
+
+
+def test_own_clip_gets_current_style(tmp_path, monkeypatch):
+    from klipper import server
+    monkeypatch.setattr(server, "OUT_DIR", lambda: tmp_path / "out")
+    src = str(tmp_path / "clip.mp4")
+    assert core._run(["-f", "lavfi", "-i", "testsrc2=s=640x360:r=10:d=5", "-y", src]).returncode == 0
+    r = server.style_video(src, {"subtitles": False, "top_text": "Привет", "layout": "blur"})
+    d = json.loads(open(r["file"][:-4] + ".klipper.json", encoding="utf8").read())
+    assert d["cfg"]["top_text"] == "Привет" and d["layout"] == "blur"
+    assert core.extras.clip_size(r["file"]) == (1080, 1920)
