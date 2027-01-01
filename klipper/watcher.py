@@ -187,7 +187,7 @@ def kind(ch):
 
 def _ydl(url, flat=True, n=5):
     from yt_dlp import YoutubeDL
-    with YoutubeDL({"quiet": True, "extract_flat": flat, "playlistend": n, "skip_download": True}) as y:
+    with YoutubeDL({"quiet": True, "extract_flat": flat, "playlistend": n, "skip_download": True, "js_runtimes": core.js_runtimes()}) as y:
         return core.online(lambda: y.extract_info(url, download=False))
 
 

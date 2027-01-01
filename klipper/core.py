@@ -128,6 +128,13 @@ def ffmpeg_exe():
     return imageio_ffmpeg.get_ffmpeg_exe()
 
 
+def js_runtimes():
+    """YouTube отдаёт видео только если выполнить его JavaScript: маленький qjs лежит в сборке."""
+    qjs = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bin", "qjs.exe" if os.name == "nt" else "qjs")
+    extra = {"quickjs": {"path": qjs}} if os.path.isfile(qjs) else {}
+    return {"deno": {}, **extra}  # deno, если уже стоит у человека, быстрее
+
+
 DEVICE = "auto"  # где считать: auto | gpu | cpu (ставится из настроек перед нарезкой)
 BEST_SPEECH = "large-v3-turbo"
 
@@ -1676,7 +1683,7 @@ def download(url, folder, progress=None, log=None, fmt=VIDEO_FMT, name="%(id)s",
     opts = {"format": fmt, "merge_output_format": "mp4",
             "outtmpl": os.path.join(folder, name + ".%(ext)s"), "ffmpeg_location": ffmpeg_exe(),
             "progress_hooks": [hook], "quiet": True, "noprogress": True,
-            "noplaylist": True, "max_filesize": 30 * 1024 ** 3}
+            "noplaylist": True, "max_filesize": 30 * 1024 ** 3, "js_runtimes": js_runtimes()}
     if part:
         from yt_dlp.utils import download_range_func
         # точные границы: иначе кусок начинается с ближайшего ключевого кадра и время съезжает

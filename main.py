@@ -72,6 +72,10 @@ def selftest():
         list(m.transcribe(np.zeros(32000, np.float32), vad_filter=True, language="ru")[0])
         list(m.transcribe(np.zeros(16000, np.float32), language="ru")[0])
         core.face_boxes(np.zeros((360, 640), np.uint8), 40)
+        from yt_dlp.utils._jsruntime import QuickJsRuntime
+        from yt_dlp_ejs.yt import solver
+        assert solver.core() and solver.lib()
+        assert QuickJsRuntime(path=core.js_runtimes()["quickjs"]["path"]).info.supported
         os._exit(0)
     except BaseException:
         import traceback
