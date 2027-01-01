@@ -4,6 +4,7 @@
 поэтому одинаково на Windows и macOS.
 """
 from functools import lru_cache
+import contextlib
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
 import gc, importlib.util, json, math, os, random, re, shutil, subprocess, sys, tempfile, threading, time, wave
@@ -615,6 +616,26 @@ def _hex(c):
     return "0x" + c.lstrip("#")
 
 
+def black_bars(src, a, dur):
+    """Фильтр crop, срезающий чёрные полосы по краям кадра, или "". Кадры клипа объединяются, тёмные сцены не мешают."""
+    p = subprocess.run([ffmpeg_exe(), "-hide_banner", "-ss", str(a), "-t", str(dur), "-i", src, "-an",
+                        "-vf", f"fps=12/{max(dur, 1)},cropdetect=limit=24:round=2:skip=0:reset=0", "-f", "null", "-"],
+                       capture_output=True, text=True, errors="replace", **NO_WINDOW)
+    size = re.search(r"Video:.*?, (\d{2,5})x(\d{2,5})", p.stderr)
+    found = re.findall(r"crop=(\d+):(\d+):(\d+):(\d+)", p.stderr)
+    if not size or not found:
+        return ""
+    (W, H), (w, h, x, y) = map(int, size.groups()), map(int, found[-1])
+    # режем только настоящие полосы: с двух сторон поровну, заметные и не больше половины кадра
+    if abs(W - w - 2 * x) > W * .02:
+        w, x = W, 0
+    if abs(H - h - 2 * y) > H * .02:
+        h, y = H, 0
+    if w < W * .5 or h < H * .5 or (W - w < W * .04 and H - h < H * .04):
+        return ""
+    return f"crop={w}:{h}:{x}:{y}"
+
+
 def blur_prefix(cfg):
     """Размываем выбранные области исходного кадра до раскладки. Возвращает (граф, имя метки входа)."""
     areas = (cfg.get("blur_areas") or []) if cfg.get("blur_on", True) else []
@@ -874,6 +895,14 @@ _ST = {
 }
 
 
+def _fit_fs(text, size, width):
+    """Тег ASS, уменьшающий шрифт, если самое длинное слово шире кадра (перенос внутри слова libass не делает)."""
+    # shortcut: ширина буквы взята как 0.8 кегля (жирный прописной), без замера шрифта; узкий шрифт уменьшится чуть зря
+    longest = max(map(len, str(text).split()), default=0)
+    fs = int(width / (longest * 0.8)) if longest else size
+    return f"{{\\fs{fs}}}" if fs < size else ""
+
+
 def make_ass(words, cfg, label="", hook="", hi=None):
     """Субтитры по 3 слова + надпись сверху + заголовок-крючок. Стиль задаёт cfg["sub_style"].
     hi — номера слов для цветного выделения (если включено sub_highlight)."""
@@ -906,13 +935,13 @@ def make_ass(words, cfg, label="", hook="", hi=None):
             "[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n")
     lines = []
     if cfg["top_text"].strip():
-        lines.append(f"Dialogue: 0,0:00:00.00,9:00:00.00,Top,,0,0,0,,{ass_text(cfg['top_text'])}")
+        lines.append(f"Dialogue: 0,0:00:00.00,9:00:00.00,Top,,0,0,0,,{_fit_fs(cfg['top_text'], int(n * .8), W - 140)}{ass_text(cfg['top_text'])}")
     if label:
-        lines.append(f"Dialogue: 0,0:00:00.00,9:00:00.00,Top,,0,0,{label_y},,{label.upper()}")
+        lines.append(f"Dialogue: 0,0:00:00.00,9:00:00.00,Top,,0,0,{label_y},,{_fit_fs(label, int(n * .8), W - 140)}{label.upper()}")
     hook = " ".join(ass_text(hook).split())
     if hook:  # появление: выезд из 70% с прозрачности и плавное исчезновение
         hs = max(0.5, min(float(cfg.get("hook_secs", 2.5)), 10.0))
-        lines.append(f"Dialogue: 2,0:00:00.00,{_ts(hs)},Hook,,0,0,0,,{{\\fad(200,300)\\fscx70\\fscy70\\t(0,250,\\fscx100\\fscy100)}}{hook.upper()}")
+        lines.append(f"Dialogue: 2,0:00:00.00,{_ts(hs)},Hook,,0,0,0,,{{\\fad(200,300)\\fscx70\\fscy70\\t(0,250,\\fscx100\\fscy100)}}{_fit_fs(hook, hn, W - 180)}{hook.upper()}")
     hl = _bgr(cfg.get("sub_highlight_color")) if cfg.get("sub_highlight") else None
     hi = hi or set()
     efont = extras.emoji_font() if cfg.get("sub_emoji") else None
@@ -935,6 +964,8 @@ def make_ass(words, cfg, label="", hook="", hi=None):
             prev_hi = on
             t = ass_text(w[0])
             t = t.upper() if up else t
+            if fit := _fit_fs(w[0], int(n * k), W - 140):  # только это слово мельче
+                t = f"{fit}{t}{{\\fs{int(n * k)}}}"
             if efont and (em := extras.emoji_for(w[0])):
                 t += f"{{\\fn{efont}}}{em}{{\\fn{f}}}"
             parts.append(("{" + tag + "}" if tag else "") + t)
@@ -1086,6 +1117,10 @@ def _cut_clip(src, m, out, cfg, words, work):
                 warn.append("вебка не найдена: клип сделан без окна вебки")
         graph = layout_graph(cfg, face)
     pre, cur = blur_prefix(cfg)
+    cam, _, lay = layout_parts(cfg["layout"])
+    # «Весь кадр»: чёрные полосы фильма не должны занимать место (с вебкой и ручными кадрами координаты заданы по всему кадру)
+    if lay in ("blur", "movie") and not cam and not cfg.get("man_clip") and (bars := black_bars(src, m["start"], dur)):
+        graph = graph.replace("[0:v]", f"[0:v]{bars},", 1)
     if pre:
         graph = pre + graph.replace("[0:v]", cur, 1)
     fx, prog = fx_chain(cfg, random.Random(out), dur2)
@@ -1913,6 +1948,28 @@ def compile_video(done, said, name, out_dir, cfg, log):
     return [{**m, "file": out, "warn": warn, "rating": best["rating"], "label": best["label"], **x}]
 
 
+@contextlib.contextmanager
+def keep_awake():
+    """Пока идёт нарезка, компьютер не засыпает (экран гаснуть может). Не вышло — режем как обычно."""
+    mac = None
+    try:
+        if sys.platform == "win32":
+            import ctypes
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)  # CONTINUOUS | SYSTEM_REQUIRED, на этот поток
+        elif sys.platform == "darwin":
+            mac = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+    except OSError:
+        pass
+    try:
+        yield
+    finally:
+        if sys.platform == "win32":
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
+        elif mac:
+            mac.terminate()
+
+
+@keep_awake()
 def run(source, out_dir, cfg, log, progress, cancel):
     """source — путь к файлу или ссылка. Возвращает список готовых клипов (лучшие первыми)."""
     cfg = shape({**DEFAULTS, **cfg})

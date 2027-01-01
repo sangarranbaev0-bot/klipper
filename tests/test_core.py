@@ -1,3 +1,5 @@
+import subprocess
+import pytest
 import os
 import numpy as np
 from conftest import make_video
@@ -219,3 +221,30 @@ def test_app_uses_system_certificates():
     r = subprocess.run([sys.executable, "-c", "import main, ssl; print(ssl.SSLContext.__module__)"],
                        cwd=root, capture_output=True, text=True)
     assert r.stdout.startswith("truststore"), r.stderr[-500:]
+
+
+def test_long_word_shrinks_to_fit():
+    ass = core.make_ass([("ок", 0, 1)], {**core.DEFAULTS, "sub_size": 78}, hook="Англо-спанылистическая метка")
+    assert "{\\fs51}АНГЛО-СПАНЫЛИСТИЧЕСКАЯ" in ass
+    assert "\\fs" not in core.make_ass([("ок", 0, 1)], core.DEFAULTS, hook="Короткое название").replace("\\fscx", "").replace("\\fscy", "")
+
+
+def test_keep_awake_releases(monkeypatch):
+    import ctypes, types
+    calls = []
+    monkeypatch.setattr(core.sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(kernel32=types.SimpleNamespace(SetThreadExecutionState=calls.append)), raising=False)
+    with pytest.raises(ValueError), core.keep_awake():
+        raise ValueError
+    assert calls == [0x80000001, 0x80000000]
+
+
+def test_black_bars(tmp_path):
+    def make(name, vf):
+        out = str(tmp_path / name)
+        subprocess.run([core.ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=640x280:d=2:r=10",
+                        "-vf", vf, "-pix_fmt", "yuv420p", out], check=True)
+        return out
+    assert core.black_bars(make("bars.mp4", "pad=640:360:0:40:black"), 0, 2) == "crop=640:280:0:40"
+    assert core.black_bars(make("full.mp4", "scale=640:360"), 0, 2) == ""
+    assert core.black_bars(make("corner.mp4", "pad=640:360:0:0:black"), 0, 2) == ""  # чёрное только снизу: не полосы
