@@ -72,6 +72,7 @@ class Api:
 def selftest():
     """Проверка собранной программы в CI: распознавание речи и поиск лиц работают без убранных библиотек."""
     try:
+        import subprocess
         import numpy as np
         from faster_whisper import WhisperModel
         from klipper import core
@@ -85,6 +86,14 @@ def selftest():
         from klipper import adfind
         adfind._read(np.zeros((adfind.H, adfind.W, 3), np.uint8))
         assert QuickJsRuntime(path=core.js_runtimes()["quickjs"]["path"]).info.supported
+        if os.name == "nt":  # скрипт переноса на другой диск должен разбираться настоящим PowerShell
+            from klipper import move
+            ps = Path("move_check.ps1").resolve()
+            ps.write_text(move.script("C:\\O'Neil\\Klipper", "D:\\Klipper", 7), encoding="utf-8-sig")
+            cmd = "[void][scriptblock]::Create((Get-Content -Raw -Encoding UTF8 '" + str(ps).replace("'", "''") + "'))"
+            r = subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True, creationflags=0x08000000)
+            ps.unlink()
+            assert r.returncode == 0 and not r.stderr, r.stderr
         os._exit(0)
     except BaseException:
         import traceback
