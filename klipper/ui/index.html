@@ -331,6 +331,8 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 #q_find .sl{display:grid;grid-template-columns:92px minmax(0,1fr) 20px;align-items:center;gap:8px;margin:0;min-height:30px;font-size:13px}#q_find input{width:100%;min-height:0;margin:0;padding:0;accent-color:var(--ac);background:none;border:0}#q_find output{text-align:right;color:var(--ac);font-weight:700}
 @media(max-width:1200px){.nz{grid-template-columns:240px minmax(0,1fr) 250px}}
 @media(max-width:899px){.nz{grid-template-columns:minmax(0,1fr)}.src,.stage,#lp{grid-column:1;grid-row:auto;border:0}}
+/* ширина считается от высоты окна: рамка всегда 9:16 и не растягивается */
+.stage .frame:not(.wide){flex:none;width:min(100%,240px,calc((100vh - 230px)*9/16));height:auto}
 </style></head><body>
 <header class="bar0"><span class="logo">Клиппер</span>
  <nav id="nav" aria-label="Разделы"><b data-v="manual" tabindex="0" role="button">Нарезка</b><b data-v="clips" tabindex="0" role="button">Клипы</b><b data-v="edit" tabindex="0" role="button">Редактор</b><b data-v="pub" tabindex="0" role="button">Расписание</b><b data-v="auto" class="on" tabindex="0" role="button">Автопилот</b><b data-v="help" tabindex="0" role="button">Помощь</b></nav>

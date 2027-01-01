@@ -208,6 +208,8 @@ def test_manual_and_clips_tabs(ui):
     for s in ("#drop", "#source", "#lp", "#q_layout", "#q_all", "#go"):
         assert pg.is_visible(s), s
     assert pg.locator("#q_find input[type=range]").count() == 7
+    box = pg.locator(".stage .frame").bounding_box()
+    assert box["width"] <= 241 and abs(box["width"] / box["height"] - 9 / 16) < 0.02, box
     assert not pg.is_visible("#prog") and not pg.is_visible("#wiz")
     pg.click("#q_layout [data-v=blur]")
     assert pg.input_value("#f_layout") == "blur" and "on" in pg.get_attribute("#q_layout [data-v=blur]", "class")
