@@ -264,7 +264,11 @@ def watch_list(cfg):
     return list(dict.fromkeys(own + prof))
 
 
-def poll(channels, st, delay=300, now=time.time, live=is_live, lst=latest, log=None):
+LIVE_EVERY = 900  # во время эфира берём очередной кусок записи раз в 15 минут
+LIVE_CLIPS = 2
+
+
+def poll(channels, st, delay=300, now=time.time, live=is_live, lst=latest, log=None, cut=False):
     """Один обход. Возвращает [(канал, url_записи)] что пора резать."""
     todo = []
     def one(ch):
@@ -275,26 +279,41 @@ def poll(channels, st, delay=300, now=time.time, live=is_live, lst=latest, log=N
         first = ch not in st.get("init", {})
         if k == "tw":
             was, nowlive = st["live"].get(ch), live(url)
+            vod = "videos?filter=archives&sort=time"
+            keep = {x: was[x] for x in ("vid", "pos", "fail") if was and x in was}  # сколько эфира уже порезано
             if nowlive:
-                st["live"][ch] = {"t": now(), "on": True}
+                rec = st["live"][ch] = {**(keep if was and was.get("on") else {}), "t": now(), "on": True}
+                for vid, u, d in lst(url, vod)[:1] if cut else []:
+                    if rec.get("vid") != vid:
+                        rec.update(vid=vid, pos=0, fail=0)
+                    end = int(d) - 60  # самый край записи ещё дописывается
+                    if vid not in seen and end - rec["pos"] >= LIVE_EVERY:
+                        rec["part"] = [rec["pos"], end]
+                        todo.append((ch, u or f"https://www.twitch.tv/videos/{vid}", vid))
                 return
             if was and was.get("on"):
-                st["live"][ch] = {"t": now(), "on": False}   # эфир закончился, ждём delay
+                st["live"][ch] = {**keep, "t": now(), "on": False}   # эфир закончился, ждём delay
                 return
             if was and not was.get("on") and not was.get("done") and now() - was["t"] >= delay:
-                last = lst(url, "videos?filter=archives&sort=time")[:1]
+                last = lst(url, vod)[:1]
                 was["done"] = True  # только после ответа: иначе сбой сети терял запись навсегда
-                for vid, u, _ in last:
-                    if vid not in seen:
-                        todo.append((ch, u or f"https://www.twitch.tv/videos/{vid}", vid))
+                for vid, u, d in last:
+                    if vid in seen:
+                        continue
+                    if was.get("vid") == vid and was.get("pos"):  # часть уже нарезана в эфире: только остаток
+                        if d - was["pos"] < 60:
+                            seen.append(vid)
+                            continue
+                        was["part"] = [was["pos"], int(d)]
+                    todo.append((ch, u or f"https://www.twitch.tv/videos/{vid}", vid))
             elif first:
-                seen.extend(v for v, _, _ in lst(url, "videos?filter=archives&sort=time"))
+                seen.extend(v for v, _, _ in lst(url, vod))
         else:
             vids = lst(url, "videos") + lst(url, "streams")
             if first:
                 seen.extend(v for v, _, _ in vids)
             else:
-                todo += [(ch, u, vid) for vid, u, d in vids if vid not in seen and d > 60]  # Shorts пропускаем
+                todo.extend((ch, u, vid) for vid, u, d in vids if vid not in seen and d > 60)  # Shorts пропускаем
         st.setdefault("init", {})[ch] = True
 
     for ch in channels:
@@ -330,21 +349,35 @@ class Watcher(threading.Thread):
         due = every <= 1 or time.time() - getattr(self, "polled", 0) >= every * 60 - 5
         if due:
             self.polled = time.time()
-        for ch, url, vid in poll(watch_list(cfg), st, log=self.log) if due else []:
-            self.log(f"Автонарезка: новая запись {ch}")
+        for ch, url, vid in poll(watch_list(cfg), st, log=self.log, cut=bool(cfg.get("cut_live"))) if due else []:
+            rec = st["live"].get(ch) or {}
+            part = rec.pop("part", None) if rec.get("vid") == vid else None
+            on_air = bool(part and rec.get("on"))
+            self.log(f"Автонарезка: {'кусок эфира' if on_air else 'новая запись'} {ch}")
             try:
-                clips = self.run_job(url, publish.with_ad(cfg, ch, presets=self.presets()))  # блокирует, пока режет; баннер связки уже в настройках
+                mine = publish.with_ad(cfg, ch, presets=self.presets())  # баннер связки уже в настройках
+                if part:
+                    mine = {**mine, "_part": part, **({"clips": LIVE_CLIPS} if on_air else {})}
+                clips = self.run_job(url, mine)  # блокирует, пока режет
             except Exception as e:  # не отмечаем запись просмотренной: попробуем в следующий раз, но не бесконечно
                 n = st.setdefault("fails", {}).get(vid, 0) + 1
                 st["fails"][vid] = n
                 self.log(f"Автонарезка: {ch}: {redact(e)} (попытка {n} из 3)")
+                if on_air:  # кусок повторим; после трёх неудач пропускаем его
+                    rec["fail"] = rec.get("fail", 0) + 1
+                    if rec["fail"] >= 3:
+                        rec.update(pos=part[1], fail=0)
+                    continue
                 if n < 3:
                     st["seen"][ch] = [v for v in st["seen"][ch] if v != vid]
                     if st["live"].get(ch):
                         st["live"][ch]["done"] = False  # Twitch: даём ещё попытку
                     continue
                 clips = []
-            st["seen"][ch].append(vid)
+            if on_air:
+                rec.update(pos=part[1], fail=0)  # запись целиком ещё не просмотрена
+            else:
+                st["seen"].setdefault(ch, []).append(vid)
             found.append((ch, clips))
         with PLAN_LOCK:  # свежий план, чтобы не затереть то, что пользователь поправил, пока шла нарезка
             fresh = load()

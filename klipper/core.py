@@ -82,6 +82,7 @@ DEFAULTS = {
     "skip_ranges": [],      # [[с, по], …] секунды, где не искать моменты (ставит режим папки)
     "skip_intro": True,     # в режиме папки не брать заставки и «Ранее в сериале»
     "phrase_only": False,   # резать только места, где сказаны слова из поля «Слова»
+    "cut_live": False,      # резать Twitch, пока идёт эфир
     "autopilot": False,     # автопилот включён: слежка за каналами из связок, запоминается между запусками
     "profiles": [],         # профили публикации: свой канал/чат для каждого источника
     "channels": [],         # автонарезка: каналы Twitch/Kick/YouTube
@@ -1658,7 +1659,7 @@ def online(call, log=None, cancel=None):
 NO_HANG = ["-rw_timeout", "60000000", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "10"]
 
 
-def download(url, folder, progress=None, log=None, fmt=VIDEO_FMT, name="%(id)s", part=None, cancel=None):
+def download(url, folder, progress=None, log=None, fmt=VIDEO_FMT, name="%(id)s", part=None, cancel=None, from_start=False):
     """part=(с, по): скачать только этот отрезок видео (ffmpeg берёт из потока нужные куски)."""
     from yt_dlp import YoutubeDL
     from yt_dlp.postprocessor.ffmpeg import FFmpegPostProcessor
@@ -1684,16 +1685,18 @@ def download(url, folder, progress=None, log=None, fmt=VIDEO_FMT, name="%(id)s",
             "outtmpl": os.path.join(folder, name + ".%(ext)s"), "ffmpeg_location": ffmpeg_exe(),
             "progress_hooks": [hook], "quiet": True, "noprogress": True,
             "noplaylist": True, "max_filesize": 30 * 1024 ** 3, "js_runtimes": js_runtimes()}
+    # у записи идущего эфира ffmpeg без этого начал бы с конца плейлиста
+    ffin = NO_HANG + (["-live_start_index", "0"] if from_start else [])
     if part:
         from yt_dlp.utils import download_range_func
         # точные границы: иначе кусок начинается с ближайшего ключевого кадра и время съезжает
         opts.update(download_ranges=download_range_func(None, [part]), force_keyframes_at_cuts=True,
-                    external_downloader_args={"ffmpeg_i": NO_HANG})  # иначе ffmpeg может ждать вечно
+                    external_downloader_args={"ffmpeg_i": ffin})  # иначе ffmpeg может ждать вечно
     def get(way):
         extra = {}
         if way:  # добавки: повторы после обрыва
             extra = {"socket_timeout": 60, "retries": 5, "fragment_retries": 10,
-                     "external_downloader_args": {"ffmpeg_i": NO_HANG},
+                     "external_downloader_args": {"ffmpeg_i": ffin},
                      "retry_sleep_functions": {k: lambda n: min(2 ** n, 15) for k in ("http", "fragment")}}
         if way == 2:  # и соединение «как из браузера Chrome»
             from yt_dlp.networking.impersonate import ImpersonateTarget
@@ -2046,7 +2049,14 @@ def run(source, out_dir, cfg, log, progress, cancel):
     url = source
     temps = []  # скачанное программой: после удачной нарезки удаляется. Свои файлы пользователя сюда не попадают
     stream = False  # True: скачан только звук, видео берём отрезками
-    if re.match(r"https?://", source):
+    piece = cfg.get("_part") if re.match(r"https?://", source) else None
+    if piece:  # автонарезка эфира: только новый кусок записи
+        log(f"Скачиваю кусок записи: с {int(piece[0] // 60)}-й по {int(piece[1] // 60)}-ю минуту…")
+        source = download(url, out_dir, lambda f: progress(f * 0.15), log, name=f"%(id)s.live{int(piece[0])}",
+                          part=tuple(piece), cancel=cancel, from_start=True)
+        temps.append(os.path.abspath(source))
+        cfg["start"] = cfg["end"] = 0
+    elif re.match(r"https?://", source):
         if cfg["mode"] != "parts":  # по частям нужно всё видео
             try:
                 log("Скачиваю только звук записи, видео потом возьму отрезками…")
@@ -2120,7 +2130,9 @@ def run(source, out_dir, cfg, log, progress, cancel):
             raise RuntimeError(f"Этих слов в речи не нашлось: «{cfg['words'].strip()}». Измени слова или сними галочку "
                                "«Резать только там, где сказаны мои слова»")
         score = np.zeros_like(score)  # остаются только места со словами
-    times = _chat_times(url, dur, cfg, log, cancel, progress)
+    times = _chat_times(url, piece[1] if piece else dur, cfg, log, cancel, progress)
+    if piece:  # время чата отсчитано от начала эфира, а файл начинается с piece[0]
+        times = [t - piece[0] for t in times if t >= piece[0]]
     if times:
         z = chat.activity(times, rms.size, cfg["start"], cfg["chat_delay"])
         score = cfg["audio_weight"] * score + cfg["chat_weight"] * z

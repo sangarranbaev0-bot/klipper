@@ -814,7 +814,8 @@ function schedHtml(p){const t=(p.publish_times||[]).join(', ');
 const WATCH={1:'каждую минуту',5:'каждые 5 минут',15:'каждые 15 минут',60:'раз в час'};
 function howHtml(p){return `<div class="ad"><label>Оформление (пресет)<select class="lps"><option value="">Как в «Нарезке»</option>${Object.keys(pr||{}).map(k=>`<option ${k==p.preset?'selected':''}>${esc(k)}</option>`).join('')}</select></label>
   <label>Клипов выкладывать с одной записи (0 — все)<input class="sch" data-k="max" type="number" min="0" max="50" value="${+p.max_clips||0}"></label>
-  <label>Проверять каналы<select class="wmin">${opts(WATCH,last.watch_min||1)}</select></label></div>`}
+  <label>Проверять каналы<select class="wmin">${opts(WATCH,last.watch_min||1)}</select></label>
+  <label class="sw"><input type="checkbox" class="cutlive"${last.cut_live?' checked':''}><i></i><span>Резать во время эфира (Twitch)</span></label><div class="hint">Раз в 15 минут берётся новый кусок записи и из него делается до 2 клипов. Нужно, чтобы на канале сохранялись записи.</div></div>`}
 function todayHtml(s){const d=dayKey(new Date()),P=(s.plan||[]).filter(p=>String(p.when).slice(0,10)==d),L=(s.log||[]).slice(-8).reverse();
  return P.map(p=>`<div>${esc(String(p.when).slice(11,16))} · ${p.error?'<span class="bad">ошибка</span>':p.done?'выложено':p.hold?'ждёт твоего ОК':'в плане'} · ${PLACE[p.target]} · ${esc(p.caption||bn(p.file))}</div>`).join('')+L.map(x=>`<div class="hint" style="margin:0">${esc(x)}</div>`).join('')||'<div class="hint">Сегодня пока тихо.</div>'}
 function ytLeft(p){const h=Math.floor((p.yt_until*1000-Date.now())/36e5);
@@ -885,6 +886,7 @@ $('links').addEventListener('change',async e=>{if(e.target.classList.contains('l
     if(!T.every(x=>/^([01]?\d|2[0-3]):[0-5]\d$/.test(x))){fail('Время пиши так: 12:00, 18:00');return}p.publish_times=T.map(x=>x.padStart(5,'0'))}else p.max_clips=Math.max(0,Math.min(50,+e.target.value||0));
   await saveAll();toast('Расписание сохранено','info');apRender(window._s,true);return}
  if(e.target.classList.contains('asksw')){const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id);if(!p)return;p.ask=e.target.checked;apKey='';await saveAll();toast('Сохранено','info');apRender(window._s,true);return}
+ if(e.target.classList.contains('cutlive')){last.cut_live=e.target.checked;apKey='';await saveAll();toast('Сохранено','info');return}
  if(e.target.classList.contains('wmin')){last.watch_min=+e.target.value;await saveAll();toast('Сохранено','info');return}
  if(e.target.classList.contains('adpause')){const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id);if(!p)return;p.ad_pause=e.target.value;await saveAll();toast('Сохранено','info');return}
  if(e.target.classList.contains('adtime')){const p=PL().find(x=>x.id==e.target.closest('.link-c').dataset.id);if(!p)return;p.ad_time=e.target.value;await saveAll();toast('Сохранено','info');return}
