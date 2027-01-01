@@ -1427,7 +1427,9 @@ async function tick(){try{const s=await (await api('/api/state')).json();window.
   $('plan').querySelectorAll('button[data-o]').forEach(b=>b.onclick=()=>{const o=b.dataset.o,go=async()=>{const r=await post('/api/plan/'+o,{id:b.dataset.i});if(r&&r.error)fail(r.error)};
    if(o=='now')mini('Выложить сейчас?','<p>Клип уйдёт сразу, не дожидаясь своего времени.</p>','Выложить',go);else if(o=='remove')mini('Убрать из плана?','<p>Клип не выйдет в это время.</p>','Убрать',go);else go()});if($('pcd'))$('pcd').onclick=()=>post('/api/plan/clear_done',{})}
  $('hist').innerHTML=(s.history||[]).slice(0,15).map(h=>`<div>${esc(h.when)} · ${esc(String(h.source).slice(0,40))} · ${h.error?'⚠ '+esc(h.error):esc(clipsW(h.clips))}</div>`).join('')||'Пока пусто';
-}catch(e){}setTimeout(tick,1500)}
+}catch(e){}setTimeout(tick,document.hasFocus()||(window._s&&window._s.running)?1500:5000)}
+// окно не на виду: пример клипа не крутится впустую
+addEventListener('blur',()=>$('stimg').pause());addEventListener('focus',()=>$('stimg').play().catch(()=>{}));
 // --- «Нарезка»: простые поля, выбор файла, этапы, модель ---
 $('q_find').innerHTML=FIND.map(f=>`<label class="sl" title="${f[3]}"><span>${f[1]}</span><input class="q" data-k="${f[0]}" data-m="${f[2]}" type="range" min="0" max="10" aria-label="${f[1]}"><output></output></label>`).join('');
 const smartOn=()=>{const g=k=>($('f_'+k)||{});return !!(g('fx_autozoom').checked&&g('cut_pauses').checked)};

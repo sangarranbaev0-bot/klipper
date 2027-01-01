@@ -62,7 +62,26 @@ class Api:
         return r[0] if r else ""
 
 
+def selftest():
+    """Проверка собранной программы в CI: распознавание речи и поиск лиц работают без убранных библиотек."""
+    try:
+        import numpy as np
+        from faster_whisper import WhisperModel
+        from klipper import core
+        m = WhisperModel(core.bundled_model("small"), device="cpu", compute_type="int8")
+        list(m.transcribe(np.zeros(32000, np.float32), vad_filter=True, language="ru")[0])
+        list(m.transcribe(np.zeros(16000, np.float32), language="ru")[0])
+        core.face_boxes(np.zeros((360, 640), np.uint8), 40)
+        os._exit(0)
+    except BaseException:
+        import traceback
+        Path("selftest.log").write_text(traceback.format_exc(), "utf8")
+        os._exit(1)
+
+
 if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        selftest()
     lock = take_lock()
     if "--after-update" in sys.argv:
         for _ in range(75):  # старая копия закрывается: ждём, пока отпустит замок

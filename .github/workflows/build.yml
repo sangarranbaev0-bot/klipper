@@ -64,18 +64,25 @@ jobs:
           pyinstaller --noconfirm --windowed $EXTRA --add-data "klipper/models${SEP}klipper/models" --name Klipper --icon "$ICON" \
             --add-data "klipper/ui${SEP}klipper/ui" \
             --collect-all faster_whisper --collect-all ctranslate2 --collect-all imageio_ffmpeg \
-            --collect-all yt_dlp --collect-all curl_cffi --collect-all keyring --collect-all googleapiclient --collect-all google_auth_oauthlib --collect-data cv2 --collect-all webview --hidden-import pystray._win32 \
+            --collect-all yt_dlp --collect-all curl_cffi --collect-all keyring --collect-all googleapiclient --collect-all google_auth_oauthlib --collect-data cv2 --collect-all webview --hidden-import pystray._win32 --exclude-module av \
             main.py
           # из описаний API Google нужны только YouTube, остальные сотни файлов лишние
           find dist -path "*discovery_cache/documents/*.json" ! -name "youtube*" -delete
+          # видео читает ffmpeg, модуль видео OpenCV не нужен
+          find dist -name "opencv_videoio_ffmpeg*" -delete
           echo "Самое большое в сборке (МБ):"; du -am dist | sort -rn | head -25 || true  # на Mac head обрывает sort, и шаг падал
+      - name: Собранная программа распознаёт речь и ищет лица
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          timeout 300 dist/Klipper/Klipper.exe --selftest || { cat selftest.log; exit 1; }
       - name: Какие файлы держит запущенная программа (мешают обновлению по файлам)
         if: runner.os == 'Windows'
         continue-on-error: true
         shell: bash
         run: |
           dist/Klipper/Klipper.exe & sleep 30
-          python - <<'PY'
+          PYTHONIOENCODING=utf-8 python - <<'PY'
           import os, pathlib
           files = [p for p in pathlib.Path("dist/Klipper").rglob("*") if p.is_file()]
           busy = []
