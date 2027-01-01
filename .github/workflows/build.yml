@@ -64,15 +64,6 @@ jobs:
           chmod +x "klipper/bin/$N"
           python -c "import hashlib,sys;print('QJS_SHA256', hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" "klipper/bin/$N"
           if [ "$N" = "qjs.exe" ]; then echo "ff03398d74ea6e6bd3a8e58058f7003225abcac229d7d57775b7aaae812a49c7 *klipper/bin/$N" | sha256sum -c -; fi
-      - name: Проверка YouTube без движка и с ним (временный шаг)
-        if: runner.os == 'Windows'
-        continue-on-error: true
-        shell: bash
-        run: |
-          for R in "" "quickjs:klipper/bin/qjs.exe"; do
-            echo "=== движок: ${R:-нет}"
-            timeout 200 python -m yt_dlp --no-js-runtimes ${R:+--js-runtimes $R} --simulate --print "%(height)s %(format_id)s" -f "bv*[height<=1080]+ba/b" "https://www.youtube.com/watch?v=aqz-KE-bpKQ" 2>&1 | tail -8 || true
-          done
       - name: Build
         shell: bash
         run: |
