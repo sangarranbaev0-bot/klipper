@@ -69,6 +69,7 @@ DEFAULTS = {
     "fx_random": True,      # у каждого клипа своя случайная сила эффектов (до максимума)
     "blur_areas": [],       # области исходного кадра для размытия (реклама, ники): [x, y, w, h] долями
     "overlay_image": "", "overlay_pos": "bottom", "overlay_size": 60,  # картинка/логотип поверх (ширина, % кадра)
+    "blur_auto": False,     # самому искать рекламу букмекеров по надписям и размывать
     "blur_on": True,        # размытие включено (области остаются в настройках, даже когда выключено)
     "particles": "",        # snow | sparks | "" — частицы поверх клипа
     "ad_file": "", "ad_when": "middle", "ad_time": "", "ad_pause": "", "ad_scale": 100, "ad_xy": [],
@@ -1149,6 +1150,13 @@ def _cut_clip(src, m, out, cfg, words, work):
                 cfg = {**cfg, "layout": "+".join(sorted(t)) or "center"}
                 warn.append("вебка не найдена: клип сделан без окна вебки")
         graph = layout_graph(cfg, face)
+    if cfg.get("blur_auto") and cfg.get("blur_on", True):
+        try:
+            from . import adfind
+            if ads := adfind.find(ffmpeg_exe(), src, m["start"], dur, **NO_WINDOW):
+                cfg = {**cfg, "blur_areas": (cfg.get("blur_areas") or []) + ads}
+        except Exception as e:  # поиск рекламы не должен срывать нарезку
+            warn.append(f"поиск рекламы не сработал: {e}")
     pre, cur = blur_prefix(cfg)
     cam, _, lay = layout_parts(cfg["layout"])
     # «Весь кадр»: чёрные полосы фильма не должны занимать место (с вебкой и ручными кадрами координаты заданы по всему кадру)

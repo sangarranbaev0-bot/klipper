@@ -27,6 +27,8 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install -r requirements.txt pyinstaller
+      # чтение надписей на кадре; без зависимостей, иначе приедет второй OpenCV
+      - run: pip install --no-deps rapidocr-onnxruntime==1.2.3
       # тот же файл модели в каждой сборке: иначе обновление могло бы качать её заново
       - uses: actions/cache@v4
         id: model
@@ -71,7 +73,7 @@ jobs:
           ICON="installer/icon.ico"; [ "$RUNNER_OS" = "macOS" ] && ICON="installer/icon.icns"
           EXTRA=""; [ -f klipper/google_client.json ] && EXTRA="--add-data klipper/google_client.json${SEP}klipper"
           pyinstaller --noconfirm --windowed $EXTRA --add-data "klipper/models${SEP}klipper/models" --name Klipper --icon "$ICON" \
-            --add-data "klipper/ui${SEP}klipper/ui" --add-binary "klipper/bin/qjs*${SEP}klipper/bin" --collect-all yt_dlp_ejs \
+            --add-data "klipper/ui${SEP}klipper/ui" --add-binary "klipper/bin/qjs*${SEP}klipper/bin" --collect-all yt_dlp_ejs --collect-all rapidocr_onnxruntime --collect-all shapely \
             --collect-all faster_whisper --collect-all ctranslate2 --collect-all imageio_ffmpeg \
             --collect-all yt_dlp --collect-all curl_cffi --collect-all keyring --collect-all googleapiclient --collect-all google_auth_oauthlib --collect-data cv2 --collect-all webview --hidden-import pystray._win32 --exclude-module av \
             main.py

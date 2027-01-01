@@ -63,7 +63,7 @@ LOOK = ["ai_pick", "layout", "facecam", "frame2", "cam_size", "subtitles", "sub_
         "audio_weight", "find_loud", "find_shots", "find_laugh", "find_scream", "find_hit", "find_wow",
         "fx_zoom", "fx_tilt", "fx_hue", "fx_grain", "fx_vignette", "fx_sharpen", "fx_border", "fx_border_color",
         "fx_progress", "fx_progress_color", "fx_random", "fx_autozoom", "autozoom_pct", "cut_pauses", "particles",
-        "blur_areas", "blur_on", "overlay_image", "overlay_pos", "overlay_size", "ad_file", "ad_when", "norm_audio", "music_file",
+        "blur_areas", "blur_on", "blur_auto", "overlay_image", "overlay_pos", "overlay_size", "ad_file", "ad_when", "norm_audio", "music_file",
         "music_vol", "sfx", "intro_file", "outro_file"]
 PSTR = ("name", "tg_token", "tg_chat", "yt_secrets", "yt_title", "yt_desc", "yt_tags", "caption", "preset")
 TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")

@@ -82,6 +82,8 @@ def selftest():
         from yt_dlp.utils._jsruntime import QuickJsRuntime
         from yt_dlp_ejs.yt import solver
         assert solver.core() and solver.lib()
+        from klipper import adfind
+        adfind._read(np.zeros((adfind.H, adfind.W, 3), np.uint8))
         assert QuickJsRuntime(path=core.js_runtimes()["quickjs"]["path"]).info.supported
         os._exit(0)
     except BaseException:
