@@ -313,6 +313,24 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 .ap3 .acts{display:flex;flex-direction:column;align-items:stretch;gap:0}.ap3 .acts .link{align-self:center}.ap3 .pill,.ap3 .warnp{align-self:flex-start;margin-bottom:var(--s2)}
 .link-c .clips>.hint,.link-c .hint{max-width:none}
 .lcl>.hint,#edgrid>.hint{grid-column:1/-1}
+
+/* ===== «Нарезка»: настройки слева, ссылка по центру, клип справа ===== */
+#v_manual.on{grid-template-rows:minmax(0,1fr) auto}
+.nz{grid-template-columns:290px minmax(0,1fr) 310px}
+#lp{grid-column:1;grid-row:1;border:0;border-right:1px solid var(--line)}
+.src{grid-column:2;grid-row:1;padding:22px clamp(14px,3vw,36px);border:0}
+.stage{grid-column:3;grid-row:1;border-left:1px solid var(--line)}
+.src .drop{margin:0 0 10px}.src .drop #source{min-height:46px;font-size:14px}.src .drop .picks{display:flex;gap:14px}.src .drop .picks button{width:auto;margin:0}
+.goline{display:flex;gap:10px;margin-bottom:14px}.goline button{margin:0}.goline #go{flex:1;min-height:48px;font-size:16px;font-weight:700}
+#empty{margin-top:var(--s4);padding:34px 18px;border:1px solid var(--line);border-radius:var(--r2);color:var(--mut);text-align:center;line-height:1.7}
+#empty[hidden],#tl[hidden]{display:none}#tl{grid-row:2}
+#lp .chk{flex-direction:row-reverse;justify-content:space-between}
+#lp .chk input{appearance:none;-webkit-appearance:none;width:38px;height:22px;border-radius:11px;background:#3A3E48;position:relative;cursor:pointer;margin:0}
+#lp .chk input::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}
+#lp .chk input:checked{background:var(--ac)}#lp .chk input:checked::after{left:19px}
+#q_find .sl{display:grid;grid-template-columns:92px minmax(0,1fr) 20px;align-items:center;gap:8px;margin:0;min-height:30px;font-size:13px}#q_find input{width:100%;min-height:0;margin:0;padding:0;accent-color:var(--ac);background:none;border:0}#q_find output{text-align:right;color:var(--ac);font-weight:700}
+@media(max-width:1200px){.nz{grid-template-columns:240px minmax(0,1fr) 250px}}
+@media(max-width:899px){.nz{grid-template-columns:minmax(0,1fr)}.src,.stage,#lp{grid-column:1;grid-row:auto;border:0}}
 </style></head><body>
 <header class="bar0"><span class="logo">Клиппер</span>
  <nav id="nav" aria-label="Разделы"><b data-v="manual" tabindex="0" role="button">Нарезка</b><b data-v="clips" tabindex="0" role="button">Клипы</b><b data-v="edit" tabindex="0" role="button">Редактор</b><b data-v="pub" tabindex="0" role="button">Расписание</b><b data-v="auto" class="on" tabindex="0" role="button">Автопилот</b><b data-v="help" tabindex="0" role="button">Помощь</b></nav>
@@ -351,16 +369,15 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
  <div id="edgrid" class="epgrid"></div></div></section>
 <section class="view" id="v_help"><div class="vh"><h1>Помощь</h1></div><section class="card"><h3>Сделать клипы из стрима</h3><p>Вставь ссылку на запись или выбери файл вверху и нажми «Сделать клипы».</p><p>Справа: сколько клипов, какой длины и что искать (смех, выстрелы, крики).</p><button type="button" class="sec sm" data-go="manual">Открыть «Нарезку»</button></section><section class="card"><h3>Поправить готовый клип</h3><p>Под клипом кнопка «Редактор».</p><p>Слева в редакторе: реклама, текст, субтитры, кадр, замазать, музыка, эффекты, звуки, стикеры, обложка.</p><p>Эффект или звук: поставь бегунок на нужную секунду и нажми кнопку. Убрать: крестик в списке или «Отменить».</p><p>Чтобы всё применилось, нажми «Сохранить». «На все клипы» переносит оформление на всю запись.</p><button type="button" class="sec sm" data-go="clips">Открыть «Клипы»</button></section><section class="card"><h3>Когда выйдут клипы</h3><p>Неделя по дням: клип можно перетащить мышью на другой день.</p><p>«Выпустить» и «Сейчас» отправляют клип без ожидания.</p><button type="button" class="sec sm" data-go="pub">Открыть «Расписание»</button></section><section class="card"><h3>Чтобы всё делалось само</h3><p>Три колонки: чьи стримы, как резать, куда выкладывать.</p><p>«Спрашивать перед выходом»: клипы ждут твоего ОК и сами не выходят.</p><p>Программа должна быть запущена, а компьютер включён.</p><button type="button" class="sec sm" data-go="auto">Открыть «Автопилот»</button></section><section class="card"><h3>Если что-то не так</h3><p>Кнопка «Обновить» внизу меню ставит новую версию.</p><p>Все настройки: шестерёнка внизу меню, там есть поиск.</p><p>Если видишь ошибку, сфотографируй её целиком и пришли разработчику.</p></section></section>
 <section class="view" id="v_manual">
- <div class="top"><h1>Нарезка</h1>
+ <div class="nz"><div class="src">
  <div class="drop" id="drop">
   <div class="cap">Перетащите видео или вставьте ссылку</div>
   <input id="source" aria-label="Ссылка (YouTube, Twitch, VK…) или путь к файлу" placeholder="https://… или C:\Видео\stream.mp4">
   <div class="picks"><button id="pickf" class="link" title="Ctrl+O">Выбрать файл</button><button id="pickd" class="link" title="Папка с сериями">Выбрать папку</button></div>
   <div class="hint" id="pickhint"></div>
  </div>
-<button id="stop" class="sec" style="display:none">Остановить</button><button id="go" title="Enter в поле ссылки">Сделать клипы</button></div>
- <div class="nz"><div class="src">
- <div id="profw" class="card" style="display:none"><label style="margin-top:0">Куда публиковать</label><select id="prof"></select></div>
+<div class="goline"><button id="stop" class="sec" style="display:none">Остановить</button><button id="go" title="Enter в поле ссылки">Сделать клипы</button></div>
+<div id="profw" class="card" style="display:none"><label style="margin-top:0">Куда публиковать</label><select id="prof"></select></div>
  <details class="more"><summary>Найти момент по фразе</summary><div class="pr"><input class="fq" aria-label="Фраза" placeholder="например: невероятно"><button class="sec fqb">Найти</button></div></details>
  <div id="sres"></div>
  <div class="card" id="prog" style="display:none;margin-top:var(--s4)">
@@ -369,33 +386,33 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
   <div class="bar"><i id="pb"></i></div><div id="eta"></div><label class="chk" id="offw" hidden><input id="offpc" type="checkbox"> <span id="offt">Выключить компьютер, когда всё нарежется</span></label><div id="err" class="err"></div>
   <details class="more"><summary>Подробнее</summary><div id="log"></div></details>
  </div>
+ <div id="empty">Вставь ссылку на запись стрима или перетащи сюда видео и нажми «Сделать клипы».<br>Найденные моменты появятся здесь.</div>
  <h3 id="momh" hidden>Найденные моменты</h3><div id="moms"></div>
  </div>
- <div class="stage"><div class="frame"><video id="stimg" aria-label="Пример будущего клипа" muted autoplay loop playsinline hidden></video><video id="stv" controls playsinline hidden></video><i id="zones" class="appui" aria-hidden="true"><u><s>♥</s><s>💬</s><s>➦</s></u><p><b>@ваш_канал</b><span>Название клипа #shorts</span></p></i></div><div id="stcap"></div><button type="button" id="zonesb" class="sec sm" aria-pressed="true" title="Кнопки и подписи, которые будут поверх видео в TikTok и Shorts">Вид в TikTok и Shorts</button></div>
+ <div class="stage"><div class="frame"><video id="stimg" aria-label="Пример будущего клипа" muted autoplay loop playsinline hidden></video><video id="stv" controls playsinline hidden></video><i id="zones" class="appui" aria-hidden="true"><u><s>♥</s><s>💬</s><s>➦</s></u><p><b>@ваш_канал</b><span>Название клипа #shorts</span></p></i></div><div id="stcap"></div><button type="button" id="zonesb" class="sec sm" aria-pressed="true" title="Кнопки и подписи, которые будут поверх видео в TikTok и Shorts">Вид в TikTok и Shorts</button><button id="q_tr" class="sec full" style="margin-top:var(--s4)">Тест-рендер (6 секунд)</button></div>
  <aside id="lp" class="card" aria-label="Быстрые настройки">
   <label style="margin-top:0">Пресет</label><select id="lpset"></select>
-  <label>Кадр</label><div class="seg" id="q_layout"><button type="button" data-v="facecam">С вебкой</button><button type="button" data-v="fill">Залипалка</button><button type="button" data-v="center">Без вебки</button><button type="button" data-v="blur">Весь кадр</button><button type="button" data-v="dialog">Диалог</button></div>
-  <div class="hint">Можно включить несколько: например «С вебкой», «Залипалка» и «Диалог».</div>
+  <label>Кадр</label><div class="seg" id="q_layout" title="Можно включить несколько сразу"><button type="button" data-v="facecam">С вебкой</button><button type="button" data-v="fill">Залипалка</button><button type="button" data-v="center">Без вебки</button><button type="button" data-v="blur">Весь кадр</button><button type="button" data-v="dialog">Диалог</button></div>
+  
   <div id="q_fill" hidden><label>Ролик-залипалка</label><div class="pr"><input class="q" data-k="filler_video" aria-label="Ролик-залипалка" placeholder="пусто — своя анимация"><button type="button" class="sec sm" data-pick="video">Выбрать…</button></div></div>
-  <label>Формат</label><select class="q" data-k="video_format" aria-label="Формат"><option value="shorts">Shorts (вертикальные)</option><option value="video">Обычные видео 16:9</option><option value="compilation">Подборка 16:9 (одно длинное)</option></select>
-  <div id="q_wide" hidden><div class="r2"><div data-f="video"><label>Видео за раз</label><input class="q" data-k="video_n" type="number" min="1" max="20"></div><div data-f="video"><label>Длина, мин</label><input class="q" data-k="video_min" type="number" min="1" max="9"></div></div><div data-f="compilation"><label>Длина подборки, мин</label><input class="q" data-k="comp_min" type="number" min="3" max="30"></div><div class="hint">Видео 16:9 берёт весь кадр: раскладка с вебкой здесь не применяется.</div></div>
-  <details class="grp"><summary>Компьютер и распознавание</summary>
-  <label>Где считать</label><select class="q" data-k="device" aria-label="Где считать"><option value="auto">Оптимально (сам выберет)</option><option value="gpu">Видеокарта</option><option value="both">Видеокарта + процессор вместе</option><option value="cpu">Процессор</option></select>
-  <label>Распознавание речи</label><select class="q" data-k="speech" aria-label="Распознавание речи"><option value="best">Точное (умнее, медленнее)</option><option value="fast">Быстрое</option></select></details>
   <h4>Клипы</h4>
   <div class="r2"><div><label>Клипов</label><input class="q" data-k="clips" type="number" min="1" max="50"></div><div><label>Длина, сек</label><div class="r2"><input class="q" data-k="len_min" type="number" min="3" max="170" aria-label="От"><input class="q" data-k="len_max" type="number" min="5" max="180" aria-label="До"></div></div></div>
   <label class="chk"><input class="q" data-k="skip_casino" type="checkbox"> Без казино</label>
   <label class="chk"><input class="q" data-k="no_repeat" type="checkbox"> Не повторять моменты</label>
   <label class="chk"><input class="q" data-k="ai_pick" type="checkbox"> ИИ выбирает моменты (Ollama)</label>
   <div id="aib" class="hint"></div>
-  <details class="grp"><summary>Что искать</summary><div id="q_find"></div></details>
+  <details class="grp" open><summary>Что искать</summary><div id="q_find"></div></details>
   <details class="grp" open><summary>Оформление</summary>
   <label class="chk"><input class="q" data-k="subtitles" type="checkbox"> Субтитры</label>
   <label class="chk"><input class="q" data-k="mask_profanity" type="checkbox"> Закрывать мат</label>
   <label class="chk"><input class="q" data-k="blur_on" type="checkbox"> Размыть рекламу на стриме</label>
   <label class="chk"><input id="q_ad" type="checkbox"> Реклама в середине клипа</label>
   <label>Текст сверху</label><select id="q_top"><option value="none">Нет</option><option value="auto">Из фразы клипа</option><option value="own">Свой текст</option></select><input id="q_top_own" placeholder="Свой текст" style="display:none"></details>
-  <button id="q_tr" class="sec full" style="margin-top:var(--s4)">Тест-рендер (6 секунд)</button>
+  <label>Формат</label><select class="q" data-k="video_format" aria-label="Формат"><option value="shorts">Shorts (вертикальные)</option><option value="video">Обычные видео 16:9</option><option value="compilation">Подборка 16:9 (одно длинное)</option></select>
+  <div id="q_wide" hidden><div class="r2"><div data-f="video"><label>Видео за раз</label><input class="q" data-k="video_n" type="number" min="1" max="20"></div><div data-f="video"><label>Длина, мин</label><input class="q" data-k="video_min" type="number" min="1" max="9"></div></div><div data-f="compilation"><label>Длина подборки, мин</label><input class="q" data-k="comp_min" type="number" min="3" max="30"></div><div class="hint">Видео 16:9 берёт весь кадр: раскладка с вебкой здесь не применяется.</div></div>
+  <details class="grp"><summary>Компьютер и распознавание</summary>
+  <label>Где считать</label><select class="q" data-k="device" aria-label="Где считать"><option value="auto">Оптимально (сам выберет)</option><option value="gpu">Видеокарта</option><option value="both">Видеокарта + процессор вместе</option><option value="cpu">Процессор</option></select>
+  <label>Распознавание речи</label><select class="q" data-k="speech" aria-label="Распознавание речи"><option value="best">Точное (умнее, медленнее)</option><option value="fast">Быстрое</option></select></details>
   <button id="q_all" class="full" style="margin-top:var(--s2)">Все настройки</button>
  </aside>
  </div>
@@ -1041,7 +1058,7 @@ function moments(){const L=sorted();$('momh').hidden=!L.length;
  $('moms').innerHTML=L.map(c=>`<button type="button" data-sel="${encodeURIComponent(c.file)}">${c.thumb?`<img src="${esc(clipUrl(c.thumb,c.file))}" alt="">`:`<video src="${esc(clipUrl(c.file,c.file))}#t=0.5" muted preload="metadata"></video>`}<span><b>${esc(c.title||bn(c.file))}</b><small>${fmt(c.start)} · оценка ${esc(c.rating||0)}</small></span></button>`).join('');
  pick(CL.some(c=>c.file==SEL)?SEL:(L[0]?L[0].file:''));tlKey='';timeline(window._s||{})}
 function timeline(s){const g=s.signal,key=JSON.stringify([g&&g.dur,g&&g.score.length,CL.map(c=>[c.file,c.start,c.end])]);if(key==tlKey)return;tlKey=key;
- const dur=g?+g.dur:0,off=g?+g.off||0:0;$('tle').hidden=!!g;$('tlbars').innerHTML=g?g.score.map(v=>`<i style="height:${Math.round(6+v*90)}%"></i>`).join(''):'';
+ const dur=g?+g.dur:0,off=g?+g.off||0:0;$('tle').hidden=!!g;$('tl').hidden=!g;$('tlbars').innerHTML=g?g.score.map(v=>`<i style="height:${Math.round(6+v*90)}%"></i>`).join(''):'';
  $('tlc').innerHTML=g?[0,.25,.5,.75,1].map(k=>`<span>${fmt(off+dur*k)}</span>`).join(''):'<span>0:00</span>';
  $('tlm').innerHTML=g&&dur?CL.map(c=>`<button type="button" data-sel="${encodeURIComponent(c.file)}" style="left:min(${Math.max(0,(c.start-off)/dur*100)}%,100% - 22px);width:${Math.max(0,(c.end-c.start)/dur*100)}%" title="${fmt(c.start)}" class="${c.file==SEL?'on':''}">${esc(c.rating||'')}</button>`).join(''):''}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-sel]');if(b)pick(decodeURIComponent(b.dataset.sel))});
@@ -1396,7 +1413,7 @@ async function tick(){try{const s=await (await api('/api/state')).json();window.
  $('prog').style.display=(s.running||s.error||(s.poweroff||{}).on)?'':'none';
  $('pb').style.width=(s.progress*100)+'%';{const g=$('log'),t=s.log.join('\n');if(g.textContent!==t){const end=g.scrollHeight-g.scrollTop-g.clientHeight<24,y=g.scrollTop;g.textContent=t;g.scrollTop=end?1e9:y}}// вниз только если уже внизу
  $('status').textContent=s.running?stageText(s):s.error?'Ошибка':s.clips.length?'Готово: '+clipsW(s.clips.length):'Готов к работе';
- window._s=s;timeline(s);$('err').textContent=s.error||'';
+ window._s=s;timeline(s);$('err').textContent=s.error||'';$('empty').hidden=s.running||!!s.error||!$('momh').hidden;
  if(s.error&&s.error!==lastErr)fail(s.error);lastErr=s.error||'';
  if(wasRun&&!s.running&&!s.error){toast(s.clips.length?'Готово: '+clipsW(s.clips.length):'Нарезка завершена');done();}
  wasRun=s.running;
@@ -1410,7 +1427,7 @@ async function tick(){try{const s=await (await api('/api/state')).json();window.
  $('hist').innerHTML=(s.history||[]).slice(0,15).map(h=>`<div>${esc(h.when)} · ${esc(String(h.source).slice(0,40))} · ${h.error?'⚠ '+esc(h.error):esc(clipsW(h.clips))}</div>`).join('')||'Пока пусто';
 }catch(e){}setTimeout(tick,1500)}
 // --- «Нарезка»: простые поля, выбор файла, этапы, модель ---
-$('q_find').innerHTML=findHtml();
+$('q_find').innerHTML=FIND.map(f=>`<label class="sl" title="${f[3]}"><span>${f[1]}</span><input class="q" data-k="${f[0]}" data-m="${f[2]}" type="range" min="0" max="10" aria-label="${f[1]}"><output></output></label>`).join('');
 const smartOn=()=>{const g=k=>($('f_'+k)||{});return !!(g('fx_autozoom').checked&&g('cut_pauses').checked)};
 const qs=()=>document.querySelectorAll('.q');
 function qSync(){const a=document.activeElement,g=k=>$('f_'+k);if(!g('clips'))return;
