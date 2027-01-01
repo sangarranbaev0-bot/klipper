@@ -48,6 +48,14 @@ def ai_pct(f, start):
 
 
 def target_dir():
+    try:  # программу могли перенести на другой диск: обновляем там, где она стоит
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINST_KEY) as k:
+            moved = Path(winreg.QueryValueEx(k, "InstallLocation")[0])
+        if moved.name == "Klipper" and installed(moved):
+            return moved
+    except (ImportError, OSError):
+        pass
     return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Programs" / "Klipper"
 
 

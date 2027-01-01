@@ -978,6 +978,14 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/api/history/clear":
             safe.write_json(HISTORY, [])
             return self.send_json({"ok": True})
+        if self.path == "/api/move":
+            if job.get("running") or watcher.PUB_LOCK.locked():
+                raise ValueError("Сначала дождись конца нарезки и загрузки")
+            from . import move
+            new = move.start(body.get("folder"))
+            self.send_json({"ok": True, "dir": new})
+            threading.Timer(1, lambda: os._exit(0)).start()
+            return
         if self.path == "/api/quit":
             self.send_json({"ok": True})
             threading.Timer(0.5, lambda: os._exit(0)).start()

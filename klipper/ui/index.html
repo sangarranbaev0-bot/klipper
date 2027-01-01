@@ -634,6 +634,7 @@ function extra(k){
  if(k=='Публикация')return ['',`<button id="tgc" class="sec full">Найти id чата по токену (сначала нажми «Старт» в своём боте)</button><div class="hint">Токены хранятся только у тебя на компьютере. Связки «стример → канал» настраиваются на вкладке «Автопилот».</div>`];
  if(k=='Сервис')return [`<label class="chk"><input id="auto" type="checkbox"> Запускать вместе с системой (Windows и Mac)</label>
   <label class="chk" id="trayw"><input id="tray" type="checkbox"> Крестик сворачивает в трей, а не закрывает программу</label>
+  <button id="mvapp" class="sec full">Перенести программу на другой диск</button>
   <button id="upd" class="sec full">Проверить обновления</button><div class="hint" id="uhint"></div>
   <button id="rep" class="sec full">Собрать отчёт для поддержки (без токенов)</button><div class="hint" id="rhint"></div>`,
   `<button id="qadd" class="sec full">Добавить в очередь (вместо запуска сразу)</button><div class="hint" id="qhint"></div>
@@ -704,6 +705,11 @@ function bind(){bindPick();
   if(r.error){$('fhint').textContent=r.error;return}$('f_filler_video').value=r.file;setLayout({...parts($('f_layout').value),cam:true,fill:true});$('fhint').textContent='Готово: '+r.file});
  on('tr',async()=>{const src=$('source').value.trim();if(!src){fail('Укажи видеофайл на вкладке «Нарезка»');return}toast('Рендерю тест…','info');const r=await post('/api/test_render',{source:src,settings:read(),t:30});if(r.error){fail(r.error);return}toast('Тест готов');const v=$('trv');v.style.display='block';v.src=r.file;v.play()});
  on('qadd',async()=>{const src=$('source').value.trim();if(!src){fail('Укажи видео на вкладке «Нарезка»');return}const r=await post('/api/queue',{source:src,settings:read()});$('qhint').textContent='В очереди: '+r.queued});
+ on('mvapp',async()=>{
+ if(!window.pywebview){toast('Доступно в установленной программе','info');return}
+ const f=await window.pywebview.api.pick_folder();if(!f)return;
+ if(!confirm('Перенести программу в «'+f+'»? Она закроется и откроется уже оттуда. Настройки и клипы останутся на месте.'))return;
+ const r=await post('/api/move',{folder:f});if(r&&r.error)fail(r.error);else if(r)toast('Переношу в '+r.dir+', подожди…','info')});
  on('upd',async()=>{const r=await post('/api/update',{});$('uhint').textContent=r.error||(r.new?'Есть новая версия '+r.latest+': '+r.url:'У тебя последняя версия '+r.current)});
  on('rep',async()=>{const r=await post('/api/report',{});$('rhint').textContent=r.error||'Готово: '+r.file});
  on('hclr',()=>post('/api/history/clear'));

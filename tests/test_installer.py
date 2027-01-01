@@ -80,3 +80,34 @@ def test_failed_update_still_counts_as_update(tmp_path):
     assert not setup_app.installed(tmp_path)
     (tmp_path / "uninstall.ps1").write_text("x")  # Klipper.exe уже удалён сорвавшимся обновлением
     assert setup_app.installed(tmp_path)
+
+
+def test_move_guards_and_script(tmp_path):
+    from klipper import move
+    old = tmp_path / "Programs" / "Klipper"
+    old.mkdir(parents=True)
+    with pytest.raises(ValueError):  # не наша установка: удалять такую папку нельзя
+        move.destination(old, tmp_path)
+    (old / "uninstall.ps1").write_text("x")
+    disk = tmp_path / "D"
+    disk.mkdir()
+    assert move.destination(old, disk) == (disk / "Klipper").resolve()
+    for bad in (old.parent, old, "", str(tmp_path / "нет")):
+        with pytest.raises(ValueError):
+            move.destination(old, bad)
+    (disk / "Klipper").mkdir()
+    (disk / "Klipper" / "чужое.txt").write_text("x")
+    with pytest.raises(ValueError):
+        move.destination(old, disk)
+    ps = move.script("C:\\O'Neil\\Klipper", "D:\\Klipper", 7)
+    assert "$old='C:\\O''Neil\\Klipper'" in ps and "-ge 8" in ps and ps.index("-ge 8") < ps.index("Remove-Item -LiteralPath $old")
+
+
+@pytest.mark.skipif(__import__("sys").platform != "win32", reason="разбор скрипта есть только в PowerShell")
+def test_move_script_parses(tmp_path):
+    import subprocess
+    from klipper import move
+    ps = tmp_path / "m.ps1"
+    ps.write_text(move.script("C:\\O'Neil\\Klipper", "D:\\Klipper", 7), encoding="utf-8-sig")
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", f"[void][scriptblock]::Create((Get-Content -Raw '{ps}'))"], capture_output=True)
+    assert r.returncode == 0 and not r.stderr, r.stderr
