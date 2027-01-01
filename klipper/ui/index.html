@@ -622,7 +622,10 @@ function extra(k){
 let last={};
 function val(f,v){const e=$('f_'+f[0]),t=f[2];
  if(t=='b')e.checked=!!v;else if(t=='c')e.value=(v||[]).join(', ');else if(t=='r')e.value=(v||[]).join('\n');else if(t=='l')e.value=(v||[]).join(', ');else{if(f[0]=='layout')layOpt(e,v);e.value=v??''}}
-function fill(s){last=s;for(const k in F)if(s[k]!==undefined&&$('f_'+k))val(F[k],s[k])}
+function fill(s){last=s;for(const k in F)if(s[k]!==undefined&&$('f_'+k))val(F[k],s[k]);phraseUi()}
+// без слов галочка «только мои слова» ничего не делает: не даём ей стоять
+function phraseUi(){const c=$('f_phrase_only'),w=$('f_words');if(!c||!w)return;c.disabled=!w.value.trim();if(c.disabled)c.checked=false;c.parentElement.title=c.disabled?'Сначала впиши слова в поле «Слова, которые искать» на вкладке «Нарезка»':''}
+['input','change'].forEach(t=>document.addEventListener(t,e=>{if(e.target.id=='f_words')phraseUi()}))
 function read(){const s={...last};for(const k in F){const e=$('f_'+k);if(!e)continue;const t=F[k][2];
  s[k]=t=='b'?e.checked:t=='n'?+e.value:t=='c'?e.value.split(',').map(Number):t=='r'?e.value.split('\n').map(x=>x.trim()).filter(Boolean):t=='l'?e.value.split(',').map(x=>x.trim()).filter(Boolean):e.value}return s}
 function setField(k,v){const e=$('f_'+k);if(!e)return;if(e.type=='checkbox')e.checked=!!v;else{if(k=='layout')layOpt(e,v);e.value=v}e.dispatchEvent(new Event('change',{bubbles:true}))}
@@ -1456,6 +1459,7 @@ function stageIdx(s){for(let i=s.log.length-1;i>=0;i--){const l=s.log[i];
  return /https?:/.test($('source').value)&&s.progress<.2?0:2}
 function stageText(s){const l=(s.log[s.log.length-1]||''),m=l.match(/Клип (\d+)\/(\d+)/);
  if(wholeDl(s))return 'Отрезок не скачался, качаю всю запись…';
+ if(l.startsWith('Чат скачивается'))return l;
  if(m)return `Рендер ${m[1]} из ${m[2]}`;if(/Файл \d+\/\d+/.test(l))return l;return ['Скачиваю запись стрима…','Слушаю голос и читаю чат…','Ищу яркие моменты…','Монтирую клипы…'][stageIdx(s)]}
 const wholeDl=s=>(s.log||[]).slice(-1).some(l=>l.startsWith('Скачано '))&&s.log.some(l=>l.startsWith('Отрезок не скачался'));
 const fdur=t=>{t=Math.max(0,Math.floor(t));const h=Math.floor(t/3600),m=Math.floor(t%3600/60);return (h?h+' ч ':'')+(h||m?m+' мин ':'')+t%60+' с'};

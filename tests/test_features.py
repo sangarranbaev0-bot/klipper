@@ -766,3 +766,24 @@ def test_chat_survives_rate_limit_and_network(monkeypatch):
     # разовый сбой и пустой ответ по лимиту не теряют сообщения; долгий обрыв оставляет скачанное
     assert chat.fetch("1", 600, log=said.append) == [5, 50]
     assert "не весь" in said[0]
+
+
+def test_chat_progress_and_cpu_reason(monkeypatch):
+    from klipper import chat, server
+    said = []
+
+    def fetch(vid, total, cancel, progress, *a):
+        for f in (0, 0.001, 0.5):
+            progress(f)
+        return [1]
+    monkeypatch.setattr(chat, "fetch", fetch)
+    core._chat_times("https://twitch.tv/videos/1", 600, {**core.DEFAULTS, "use_chat": True, "chat_file": ""},
+                     said.append, None, lambda f: None)
+    assert [s for s in said if s.startswith("Чат скачивается")] == ["Чат скачивается: 0-я минута из 10", "Чат скачивается: 5-я минута из 10"]
+    monkeypatch.setitem(server.job, "log", [])
+    for s in said:
+        server.log_line(s)
+    assert server.job["log"][-1].endswith("5-я минута из 10") and len(server.job["log"]) == 2
+    monkeypatch.setattr(core, "DEVICE", "auto")
+    monkeypatch.setitem(core.HW_ERR, "h264_nvenc", "The minimum required Nvidia driver for nvenc is 570.0 or newer")
+    assert "драйвер NVIDIA устарел" in core.cpu_reason()

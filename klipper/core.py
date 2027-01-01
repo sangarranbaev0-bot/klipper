@@ -143,6 +143,19 @@ HW = {"h264_nvenc": "-preset p4 -rc vbr -cq {q} -b:v 0", "h264_qsv": "-global_qu
       "h264_videotoolbox": "-q:v {best}"}  # Mac: аппаратный кодировщик чипов Apple
 
 
+HW_ERR = {}  # кодировщик -> что ответил ffmpeg: иначе непонятно, почему считает процессор
+
+
+def cpu_reason():
+    """Почему видео кодирует процессор, а не видеокарта."""
+    if DEVICE == "cpu":
+        return ": так выбрано в разделе «Компьютер и распознавание»"
+    err = HW_ERR.get("h264_nvenc", "")
+    if "minimum required Nvidia driver" in err or "required nvenc API version" in err:
+        return ": драйвер NVIDIA устарел, обновите его (нужна версия 570 или новее)"
+    return ": видеокарта не запустилась, подробности в файле журнала"
+
+
 @lru_cache(maxsize=1)
 def hw_encoder():
     """Первый кодировщик видеокарты, который реально работает на этом компьютере, или None."""
@@ -151,6 +164,7 @@ def hw_encoder():
                  "-pix_fmt", "yuv420p", "-f", "null", "-"], timeout=60)
         if not r.returncode:
             return enc
+        HW_ERR[enc] = " | ".join((r.stderr or "").strip().splitlines()[-4:])[:400]
     return None
 
 
@@ -1656,7 +1670,14 @@ def _chat_times(url, dur, cfg, log, cancel, progress):
         vid = chat.vod_id(url)
         if cfg["use_chat"] and vid:
             log("Качаю чат стрима…")
-            return chat.fetch(vid, dur, cancel, lambda f: progress(0.4 + f * 0.05),
+            said = [-1]
+
+            def step(f):
+                progress(0.4 + f * 0.05)
+                if (m := int(f * dur // 60)) != said[0]:
+                    said[0] = m
+                    log(f"Чат скачивается: {m}-я минута из {int(dur // 60)}")
+            return chat.fetch(vid, dur, cancel, step,
                               cfg.get("twitch_client") or None, cfg.get("twitch_hash") or None, log)
     except InterruptedError:
         raise
@@ -2110,7 +2131,10 @@ def run(source, out_dir, cfg, log, progress, cancel):
 
     enc = hw_encoder() if DEVICE != "cpu" else None
     both = bool(enc) and cfg["device"] == "both"
-    log(f"Видео кодирует {'видеокарта (' + enc + ')' if enc else 'процессор'}{' и процессор по очереди клипов' if both else ''}")
+    log(f"Видео кодирует {'видеокарта (' + enc + ')' if enc else 'процессор' + cpu_reason()}{' и процессор по очереди клипов' if both else ''}")
+    if not enc and DEVICE != "cpu":
+        for k, v in HW_ERR.items():  # в файл журнала, по этим строкам видно, что чинить
+            log(f"{k}: {v}")
     pool = ThreadPoolExecutor(workers)
     lost, lost_why = 0, ""  # отрезки, которые не скачались подряд
     try:

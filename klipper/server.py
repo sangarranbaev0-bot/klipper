@@ -71,7 +71,7 @@ def hist_add(rec):
 
 def log_line(s):
     s = safe.redact(s)
-    if s.startswith("Скачано ") and job["log"] and job["log"][-1].startswith("Скачано "):
+    if any(s.startswith(p) and job["log"] and job["log"][-1].startswith(p) for p in ("Скачано ", "Чат скачивается: ")):
         job["log"][-1] = s  # счётчик обновляется на месте, журнал не растёт
         return
     job["log"].append(s)
