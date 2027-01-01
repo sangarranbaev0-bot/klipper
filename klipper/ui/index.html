@@ -1395,7 +1395,7 @@ document.addEventListener('keydown',e=>{if(e.key=='Enter'&&e.target.classList.co
 
 // --- состояние ---
 function updUi(u){const b=$('updb');if(!b||!u)return;const i=u.info;b.title='';
- if(u.state=='download'){b.disabled=true;b.textContent='Скачиваю '+u.pct+'%'+(u.tot?' ('+u.mb+' из '+u.tot+' МБ)':'')+'…'}
+ if(u.state=='download'){b.disabled=true;b.textContent=(u.check?'Проверяю файлы ':'Скачиваю ')+u.pct+'%'+(u.tot?' ('+u.mb+' из '+u.tot+' МБ)':'')+'…'}
  else if(u.state=='ready'){b.disabled=true;b.textContent='Запускаю установку…'}
  else if(u.state=='error'){b.disabled=false;b.textContent='Ошибка, повторить';b.title=u.err;if(u.err&&u.err!=window._ue){window._ue=u.err;fail('Обновление: '+u.err)}}
  else if(i&&i.new){b.disabled=false;b.classList.remove('sec');b.textContent='Обновить до '+i.latest}

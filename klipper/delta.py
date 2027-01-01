@@ -7,6 +7,8 @@ import os
 import shutil
 import time
 import zipfile
+import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import fastget
@@ -67,19 +69,15 @@ class Remote(io.RawIOBase):
         self.pos = off + (0, self.pos, self.size)[whence]
         return self.pos
 
-    def readinto(self, b):
-        n = min(len(b), self.size - self.pos)
-        if n <= 0:
-            return 0
+    def read_range(self, a, b):
+        """Байты [a, b) файла."""
         for attempt in range(5):
             try:
-                with fastget._open(self.final, {"Range": f"bytes={self.pos}-{self.pos + n - 1}"}, self.check) as r:
+                with fastget._open(self.final, {"Range": f"bytes={a}-{b - 1}"}, self.check) as r:
                     data = r.read()
-                if r.status != 206 or len(data) != n:
+                if r.status != 206 or len(data) != b - a:
                     raise RuntimeError("Загрузка оборвалась")
-                b[:n] = data
-                self.pos += n
-                return n
+                return data
             except Exception:
                 if attempt == 4:
                     raise
@@ -88,6 +86,29 @@ class Remote(io.RawIOBase):
                     self._resolve()  # временная ссылка GitHub могла истечь
                 except Exception:
                     pass
+
+    def readinto(self, b):
+        n = min(len(b), self.size - self.pos)
+        if n <= 0:
+            return 0
+        b[:n] = self.read_range(self.pos, self.pos + n)
+        self.pos += n
+        return n
+
+
+def entry(remote, info, got, step=2 << 20):
+    """Один файл из архива: берём ровно его байты, большие — в несколько потоков."""
+    a = info.header_offset  # локальный заголовок: 30 байт + имя + доп. поле, потом сжатые данные
+    b = min(remote.size, a + 30 + len(info.filename.encode()) + 1024 + info.compress_size)
+    parts = []
+    with ThreadPoolExecutor(6) as pool:
+        for ch in pool.map(lambda p: remote.read_range(p, min(b, p + step)), range(a, b, step)):
+            parts.append(ch)
+            got(len(ch))
+    raw = b"".join(parts)  # shortcut: файл целиком в памяти, при файлах в гигабайты писать на диск
+    start = 30 + int.from_bytes(raw[26:28], "little") + int.from_bytes(raw[28:30], "little")
+    data = raw[start:start + info.compress_size]
+    return zlib.decompress(data, -15) if info.compress_type == zipfile.ZIP_DEFLATED else data
 
 
 def move(a, b):
@@ -101,34 +122,57 @@ def move(a, b):
             time.sleep(0.5)
 
 
-def apply(manifest, zip_url, app, cb, check=None, ready=lambda: True):
+def apply(manifest, zip_url, app, cb, check=None, ready=lambda: True, checked=lambda i, n: None, log=lambda s: None):
     """Приводит папку программы к манифесту. Либо меняются все файлы, либо ни один.
     ready() спрашивается перед заменой: пока качали, могла начаться нарезка."""
     app = Path(app).resolve()
     for name in manifest:
         if app not in (app / name).resolve().parents:
             raise ValueError("Неверный путь в списке файлов")
-    changed = [n for n, (h, size) in manifest.items()
-               if not ((app / n).is_file() and (app / n).stat().st_size == size and sha256(app / n) == h)]
+    t0 = time.time()
+    try:  # что проверено в прошлый раз: [сумма, размер, время изменения]; такие файлы не перечитываем
+        seen = json.loads((app / ".manifest.json").read_text("utf8"))
+    except (OSError, ValueError):
+        seen = {}
+
+    def differs(n):
+        h, size = manifest[n]
+        try:
+            st = (app / n).stat()
+            if st.st_size != size:
+                return True
+            if seen.get(n) == [h, size, st.st_mtime_ns]:
+                return False
+            return sha256(app / n) != h
+        except OSError:
+            return True
+    changed = []
+    with ThreadPoolExecutor(4) as pool:
+        for i, (n, diff) in enumerate(zip(manifest, pool.map(differs, manifest)), 1):
+            checked(i, len(manifest))
+            if diff:
+                changed.append(n)
+    t1 = time.time()
     changed.sort(key=lambda n: n == "Klipper.exe")  # exe последним: это признак законченного обновления
     stage = app / ".upd"
     shutil.rmtree(stage, ignore_errors=True)
     if changed:
-        with zipfile.ZipFile(io.BufferedReader(Remote(zip_url, check), 4 << 20)) as z:
-            total = sum(z.getinfo(n).compress_size for n in changed) or 1
-            got = 0
-            for n in changed:
-                info, h = z.getinfo(n), hashlib.sha256()
-                part = info.compress_size / (info.file_size or 1)
-                (stage / n).parent.mkdir(parents=True, exist_ok=True)
-                with z.open(info) as src, open(stage / n, "wb") as out:
-                    for ch in iter(lambda: src.read(1 << 20), b""):
-                        out.write(ch)
-                        h.update(ch)
-                        got += len(ch) * part
-                        cb(int(got), total)
-                if h.hexdigest() != manifest[n][0]:
-                    raise ValueError("Контрольная сумма не совпала: " + n)
+        remote = Remote(zip_url, check)
+        with zipfile.ZipFile(io.BufferedReader(remote, 1 << 16)) as z:
+            infos = [z.getinfo(n) for n in changed]
+        total = sum(i.compress_size for i in infos) or 1
+        done = [0]
+
+        def got(k):
+            done[0] += k
+            cb(min(done[0], total), total)
+        for n, info in zip(changed, infos):
+            body = entry(remote, info, got)
+            if hashlib.sha256(body).hexdigest() != manifest[n][0]:
+                raise ValueError("Контрольная сумма не совпала: " + n)
+            (stage / n).parent.mkdir(parents=True, exist_ok=True)
+            (stage / n).write_bytes(body)
+        log(f"обновление по файлам: проверка {t1 - t0:.0f} с, загрузка {time.time() - t1:.0f} с, {total >> 20} МБ")
     if not ready():
         raise RuntimeError("Идёт нарезка: дождись конца и повтори")
     # библиотеки, которых в новой версии нет; вне _internal ничего чужого не трогаем
@@ -151,6 +195,8 @@ def apply(manifest, zip_url, app, cb, check=None, ready=lambda: True):
         for now, was in reversed(undo):
             move(now, was)
         raise
+    (app / ".manifest.json").write_text(json.dumps(
+        {n: [h, size, (app / n).stat().st_mtime_ns] for n, (h, size) in manifest.items()}), "utf8")
     return len(changed)
 
 

@@ -42,7 +42,7 @@ def test_only_changed_files_and_rollback(tmp_path, monkeypatch):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{srv.server_port}/f.zip"
     read = lambda: {p.relative_to(app).as_posix(): p.read_bytes() for p in app.rglob("*")
-                    if p.is_file() and ".upd" not in p.parts}
+                    if p.is_file() and ".upd" not in p.parts and p.name != ".manifest.json"}
 
     real = delta.os.replace
 
@@ -67,6 +67,24 @@ def test_only_changed_files_and_rollback(tmp_path, monkeypatch):
     assert not busy
     delta.cleanup(app)
     assert read() == {**new, "uninstall.ps1": b"u"}
+    hashed = []
+    real_sha = delta.sha256
+    monkeypatch.setattr(delta, "sha256", lambda p: hashed.append(p) or real_sha(p))
+    assert delta.apply(man, url, app, lambda g, t: None) == 0 and not hashed  # проверенное не перечитываем
+    (app / "Klipper.exe").write_bytes(b"bad exe")  # тот же размер, другое содержимое
+    import os
+    os.utime(app / "Klipper.exe", ns=(1, 1))
+    assert delta.apply(man, url, app, lambda g, t: None) == 1
+    assert (app / "Klipper.exe").read_bytes() == b"new exe"
+    import zipfile as zf
+    big = bytes(range(256)) * 4096
+    with zf.ZipFile(tmp_path / "srv" / "big.zip", "w", zf.ZIP_STORED) as z:
+        z.writestr("a", b"x")
+        z.writestr("big", big)
+    remote = delta.Remote(url.replace("f.zip", "big.zip"))
+    with zf.ZipFile(tmp_path / "srv" / "big.zip") as z:
+        seen = []
+        assert delta.entry(remote, z.getinfo("big"), seen.append, step=100_000) == big and len(seen) > 5
     lib = lambda order: {n: b"pyc " + n.encode() for n in order}
     for name, order in (("prev", "ab"), ("next", "ba")):
         (tmp_path / name).mkdir()

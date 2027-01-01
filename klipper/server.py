@@ -677,15 +677,19 @@ def update_files(info):
         return False
 
     def prog(got, total):
-        UPD.update(pct=int(got * 100 / total), mb=got >> 20, tot=total >> 20)
+        UPD.update(pct=int(got * 100 / total), mb=got >> 20, tot=total >> 20, check=False)
+
+    def checked(i, n):
+        UPD.update(pct=int(i * 100 / n), mb=0, tot=0, check=True)
     try:
         r = requests.get(man, timeout=30)
         r.raise_for_status()
         delta.apply(r.json(), files, Path(sys.executable).parent, prog, github_url,
+                    checked=checked, log=log_line,
                     ready=lambda: not job.get("running") and not watcher.PUB_LOCK.locked())
     except Exception as e:
         log_line(f"обновление по файлам не вышло, качаю установщик целиком: {type(e).__name__}: {e}")
-        UPD.update(pct=0, mb=0, tot=0)
+        UPD.update(pct=0, mb=0, tot=0, check=False)
         return False
     UPD["state"] = "ready"
     try:  # версия в списке программ Windows
