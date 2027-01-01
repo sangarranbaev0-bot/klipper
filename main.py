@@ -8,7 +8,7 @@ try:  # проверять сайты по сертификатам самой �
 except Exception:
     pass  # старая система без поддержки: остаются сертификаты Python
 
-from klipper import server
+from klipper import server, tray
 
 LOCK_PORT = 47652
 PORT_FILE = Path.home() / ".klipper_port"
@@ -65,6 +65,12 @@ class Api:
 if __name__ == "__main__":
     lock = take_lock()
     if lock is None:
+        if os.name == "nt":  # первый экземпляр покажет своё окно (в том числе из трея)
+            try:
+                socket.create_connection(("127.0.0.1", LOCK_PORT), 2).close()
+                sys.exit(0)
+            except OSError:
+                pass
         try:
             old = PORT_FILE.read_text("utf8").strip()
             if old.startswith("http://127.0.0.1:"):
@@ -80,8 +86,9 @@ if __name__ == "__main__":
         pass
     try:
         import webview
-        webview.create_window("Клиппер", url, width=1180, height=800, min_size=(900, 640),
-                              background_color="#0E0F13", js_api=Api())
+        window = webview.create_window("Клиппер", url, width=1180, height=800, min_size=(900, 640),
+                                       background_color="#0E0F13", js_api=Api())
+        tray.attach(window, lock)
         webview.start()
     except Exception:  # pywebview нет или нет WebView — открываем в браузере
         webbrowser.open(url)

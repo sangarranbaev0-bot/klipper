@@ -161,7 +161,7 @@ dialog::backdrop{background:#000a}
 #edbl{position:absolute;pointer-events:none;touch-action:none}#edbl.draw{pointer-events:auto;cursor:crosshair}#edbl i{position:absolute;border:2px dashed var(--ac);background:rgba(0,0,0,.35);backdrop-filter:blur(8px);pointer-events:none}#edbl i.fr{border-color:#a97bff;background:none;backdrop-filter:none}#edbl i.cm{border-color:#3DD68C;background:none;backdrop-filter:none}
 #ed_w{display:flex;flex-wrap:wrap;gap:6px;margin-top:var(--s2)}#ed_w input{width:auto;min-width:50px;field-sizing:content;padding:4px 8px;min-height:34px}
 #cv_img{width:100%;border-radius:var(--r1);margin-top:var(--s2)}.appui{position:absolute;inset:0;pointer-events:none;z-index:2;color:#fff;font:600 11px/1.3 var(--sans);text-shadow:0 0 3px #000}.appui[hidden]{display:none}.appui u{position:absolute;right:3%;bottom:19%;display:flex;flex-direction:column;gap:10px;text-decoration:none}.appui s{text-decoration:none;width:28px;height:28px;border-radius:50%;background:#0007;display:grid;place-items:center;font-size:14px}.appui p{position:absolute;left:4%;right:20%;bottom:5%;margin:0;text-align:left}.appui p b,.appui p span{display:block}
-.wide>.appui{display:none}
+.wide>.appui{display:none}#offw[hidden],#trayw[hidden]{display:none}
 #ed_hint:empty{display:none}
 .edbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0 0;padding:4px 6px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r2) var(--r2) 0 0}.edbar button{margin:0;width:auto;min-height:32px}.edz{margin:0 0 0 auto;display:flex;gap:6px;align-items:center}.edz input{width:140px;min-height:0}
 .edscroll{flex:none;height:clamp(180px,34vh,340px);overflow:auto;background:#121317;border:1px solid var(--line);border-top:0;border-radius:0 0 var(--r2) var(--r2)}
@@ -366,7 +366,7 @@ input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
  <div class="card" id="prog" style="display:none;margin-top:var(--s4)">
   <div id="status">Готов к работе</div>
   <ol class="stages" id="stages"><li>Загрузка</li><li>Распознавание</li><li>Поиск моментов</li><li>Рендер</li></ol>
-  <div class="bar"><i id="pb"></i></div><div id="eta"></div><div id="err" class="err"></div>
+  <div class="bar"><i id="pb"></i></div><div id="eta"></div><label class="chk" id="offw" hidden><input id="offpc" type="checkbox"> <span id="offt">Выключить компьютер, когда всё нарежется</span></label><div id="err" class="err"></div>
   <details class="more"><summary>Подробнее</summary><div id="log"></div></details>
  </div>
  <h3 id="momh" hidden>Найденные моменты</h3><div id="moms"></div>
@@ -612,6 +612,7 @@ function extra(k){
   <button class="sec sm" id="fgen" style="margin-top:6px">Создать ролик и подставить</button><div class="hint" id="fhint"></div>`];
  if(k=='Публикация')return ['',`<button id="tgc" class="sec full">Найти id чата по токену (сначала нажми «Старт» в своём боте)</button><div class="hint">Токены хранятся только у тебя на компьютере. Связки «стример → канал» настраиваются на вкладке «Автопилот».</div>`];
  if(k=='Сервис')return [`<label class="chk"><input id="auto" type="checkbox"> Запускать вместе с системой (Windows и Mac)</label>
+  <label class="chk" id="trayw"><input id="tray" type="checkbox"> Крестик сворачивает в трей, а не закрывает программу</label>
   <button id="upd" class="sec full">Проверить обновления</button><div class="hint" id="uhint"></div>
   <button id="rep" class="sec full">Собрать отчёт для поддержки (без токенов)</button><div class="hint" id="rhint"></div>`,
   `<button id="qadd" class="sec full">Добавить в очередь (вместо запуска сразу)</button><div class="hint" id="qhint"></div>
@@ -688,6 +689,8 @@ function bind(){bindPick();
  on('tgc',async()=>{const r=await post('/api/tg/connect',{token:$('f_tg_token').value.trim()});if(r.error)fail(r.error);else{$('f_tg_chat').value=r.chat;toast('Чат найден: '+(r.who||r.chat)+'. Если это не ты, нажми «Старт» в своём боте и повтори','info')}});
  on('quit',async()=>{try{await post('/api/quit',{})}catch(e){}document.body.innerHTML='<p style="padding:30px">Программа закрыта. Можно закрыть вкладку.</p>'});
  if($('auto'))$('auto').onchange=async e=>{const r=await post('/api/autostart',{on:e.target.checked});if(r.error){fail(r.error);e.target.checked=!e.target.checked}};
+ $('offpc').onchange=e=>post('/api/poweroff',{on:e.target.checked});
+ if($('tray'))$('tray').onchange=e=>post('/api/tray',{on:e.target.checked});
  $('snd').checked=snd();$('snd').onchange=e=>setSnd(e.target.checked);
  $('updb').onclick=async()=>{const b=$('updb');if(b.disabled)return;b.disabled=true;b.textContent='Проверяю…';
  try{const r=await post('/api/update',{});if(r.error){fail(r.error);return}
@@ -1388,7 +1391,9 @@ async function tick(){try{const s=await (await api('/api/state')).json();window.
  const fs=$('fstyle');if(fs&&!fs.options.length)fs.innerHTML=Object.entries(s.styles||{}).map(([k,v])=>`<option value="${esc(k)}">${esc(v)}</option>`).join('');
  modelUi(s.model);qSync();stageUi(s);RUN=s.running;apRender(s);linkProg(s);
  $('go').disabled=s.running;$('stop').style.display=s.running?'block':'none';
- $('prog').style.display=(s.running||s.error)?'':'none';
+ {const o=s.poweroff||{};$('offw').hidden=!(s.win&&(s.running||o.on));$('offpc').checked=!!o.on;$('offt').textContent=o.soon?'Компьютер выключится через минуту. Сними галочку, чтобы отменить':'Выключить компьютер, когда всё нарежется';
+  if($('tray')&&!window._trayLoaded){window._trayLoaded=true;$('tray').checked=!!s.settings.tray;$('trayw').hidden=!s.win}}
+ $('prog').style.display=(s.running||s.error||(s.poweroff||{}).on)?'':'none';
  $('pb').style.width=(s.progress*100)+'%';{const g=$('log'),t=s.log.join('\n');if(g.textContent!==t){const end=g.scrollHeight-g.scrollTop-g.clientHeight<24,y=g.scrollTop;g.textContent=t;g.scrollTop=end?1e9:y}}// вниз только если уже внизу
  $('status').textContent=s.running?stageText(s):s.error?'Ошибка':s.clips.length?'Готово: '+clipsW(s.clips.length):'Готов к работе';
  window._s=s;timeline(s);$('err').textContent=s.error||'';

@@ -10,3 +10,4 @@ keyring
 google-api-python-client
 google-auth-oauthlib
 Pillow
+pystray; sys_platform == "win32"

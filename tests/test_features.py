@@ -798,3 +798,46 @@ def test_whole_frame_has_no_webcam_window():
 
 def test_clip_files_have_no_keys():
     assert {"tg_token", "tt_key", "tt_secret"} <= core._NO_SAVE
+
+
+def test_poweroff_only_after_last_job(monkeypatch):
+    from klipper import server
+    started = []
+
+    class T:
+        def __init__(self, delay, fn):
+            self.daemon = False
+
+        def start(self):
+            started.append("start")
+
+        def cancel(self):
+            started.append("cancel")
+    monkeypatch.setattr(server.threading, "Timer", T)
+    monkeypatch.setitem(server.job, "running", False)
+    server.cancel.clear()
+    monkeypatch.setattr(server, "queue", [])
+    server.next_queued()
+    assert started == []  # не просили
+    server.set_poweroff(True)
+    server.queue.append({})
+    server.maybe_power_off()
+    assert started == []  # очередь не пуста
+    server.queue.clear()
+    server.maybe_power_off()
+    server.set_poweroff(False)
+    assert started == ["start", "cancel"]
+
+
+def test_tray_hides_only_when_enabled(monkeypatch):
+    from klipper import server, tray
+    hidden = []
+
+    class W:
+        def hide(self):
+            hidden.append(1)
+    monkeypatch.setattr(server, "load_settings", lambda: {"tray": False})
+    assert tray.on_closing(W()) is True and not hidden
+    monkeypatch.setattr(server, "load_settings", lambda: {"tray": True})
+    monkeypatch.setitem(tray._state, "icon", object())
+    assert tray.on_closing(W()) is False and hidden == [1]

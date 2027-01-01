@@ -101,6 +101,7 @@ TT = {"profile": "", "state": "idle", "err": ""}  # вход в TikTok, как Y
 def merge_settings(new):
     """Настройки из запроса: чужие ключи отбрасываются, «***» вместо секрета означает «не менять»."""
     new = safe.clean_settings(new, core.DEFAULTS)
+    new.pop("tray", None)  # меняется только галочкой (/api/tray): старые копии настроек в окне и пресетах его не затрут
     for k in SECRETS:
         if new.get(k) == "***":
             del new[k]
@@ -477,11 +478,35 @@ def start_job(body):
     return {"ok": True}
 
 
+power = {"on": False, "timer": None}  # «выключить компьютер после нарезки»: на один раз, не сохраняется
+OFF_DELAY = 60
+
+
+def _power_off():
+    # без /f: программы с несохранённой работой не закрываются силой
+    subprocess.run(["shutdown", "/s", "/t", "0"], **core.NO_WINDOW)
+
+
+def set_poweroff(on):
+    if power["timer"]:
+        power["timer"].cancel()
+    power.update(on=bool(on), timer=None)
+
+
+def maybe_power_off():
+    if not power["on"] or power["timer"] or queue or job["running"] or cancel.is_set():
+        return
+    power["timer"] = threading.Timer(OFF_DELAY, _power_off)
+    power["timer"].daemon = True
+    power["timer"].start()
+
+
 def next_queued():
     if queue and not cancel.is_set():  # следующая в очереди
         nxt = queue.pop(0)
         if "error" in start_job(nxt):  # слот успела занять автонарезка: возвращаем задачу в начало очереди
             queue.insert(0, nxt)
+    maybe_power_off()
 
 
 def run_blocking(url, cfg):
@@ -794,7 +819,8 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({**job, "settings": public_settings(), "out_dir": str(OUT),
                                    "watching": bool(watch["w"]), "presets": presets(),
                                    "plan": watcher.load().get("plan", []), "styles": filler.STYLES,
-                                   "queue": len(queue), "update": UPD, "ai": ai_state(), "model": MODEL, "yt": YT, "tt": TT,
+                                   "queue": len(queue), "update": UPD, "win": os.name == "nt",
+                                   "poweroff": {"on": power["on"], "soon": bool(power["timer"])}, "ai": ai_state(), "model": MODEL, "yt": YT, "tt": TT,
                                    "google": {"ready": bool(publish.google_client_path()), "bundled": publish.bundled_client()}, "history": read_history()})
         if path == "/api/frame":
             try:
@@ -930,6 +956,12 @@ class H(BaseHTTPRequestHandler):
             return self.send_json(UPD["info"])
         if self.path == "/api/report":
             return self.send_json({"file": make_report()})
+        if self.path == "/api/poweroff":
+            set_poweroff(body.get("on"))
+            return self.send_json({"ok": True})
+        if self.path == "/api/tray":
+            save_settings({**load_settings(), "tray": bool(body.get("on"))})
+            return self.send_json({"ok": True})
         if self.path == "/api/autostart":
             set_autostart(bool(body["on"]))
             return self.send_json({"ok": True})
