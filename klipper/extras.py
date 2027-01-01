@@ -491,16 +491,14 @@ def make_thumb(clip, out_jpg, title, peak_t, cfg=None):
     W, H = (1920, 1080) if W > H else (1080, 1920)
     aw, ah = W // 4, H // 4
     try:
-        import cv2
         n = 8
         p = subprocess.run([core.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-i", clip, "-vf",
                             f"fps={n}/{d:.3f},scale={aw}:{ah}", "-frames:v", str(n), "-pix_fmt", "gray", "-f", "rawvideo", "-"],
                            capture_output=True, **core.NO_WINDOW)
-        det = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
         best = 0
         for i in range(len(p.stdout) // (aw * ah)):
             img = np.frombuffer(p.stdout, np.uint8, aw * ah, i * aw * ah).reshape(ah, aw)
-            f = det.detectMultiScale(img, 1.1, 5, minSize=(24, 24))
+            f = core.face_boxes(img, 24)
             a = max((r[2] * r[3] for r in f), default=0)
             if a > best:
                 best, t = a, min((i + 0.5) * d / n, d - 0.1)

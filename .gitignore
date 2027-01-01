@@ -3,5 +3,6 @@ __pycache__/
 dist/
 build/
 
-klipper/models/
+klipper/models/*
+!klipper/models/face_detection_yunet_*
 klipper/google_client.json

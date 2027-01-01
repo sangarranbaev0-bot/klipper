@@ -248,3 +248,7 @@ def test_black_bars(tmp_path):
     assert core.black_bars(make("bars.mp4", "pad=640:360:0:40:black"), 0, 2) == "crop=640:280:0:40"
     assert core.black_bars(make("full.mp4", "scale=640:360"), 0, 2) == ""
     assert core.black_bars(make("corner.mp4", "pad=640:360:0:0:black"), 0, 2) == ""  # чёрное только снизу: не полосы
+
+
+def test_face_model_loads():
+    assert core.face_boxes(np.zeros((360, 640), np.uint8), 24) == []

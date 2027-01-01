@@ -580,6 +580,25 @@ def layout_graph(cfg, face=None, speaker=None):
     return "[0:v]crop='min(iw,ih*9/16)':'min(ih,iw*16/9)',scale=1080:1920,setsar=1"
 
 
+@lru_cache(1)
+def _yunet_bytes():  # читаем сами: OpenCV на Windows не открывает файл из папки с русскими буквами в пути
+    return np.fromfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "face_detection_yunet_2023mar.onnx"), np.uint8)
+
+
+def face_boxes(gray, min_size):
+    """Лица на сером кадре (нейросеть YuNet): квадраты (x, y, w, h) не меньше min_size, целиком в кадре."""
+    import cv2
+    H, W = gray.shape
+    det = cv2.FaceDetectorYN.create("onnx", _yunet_bytes(), np.empty(0, np.uint8), (W, H), 0.7)
+    found = det.detect(cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR))[1]
+    out = []
+    for x, y, w, h in ([] if found is None else found[:, :4]):
+        side = int(min(h, W, H))  # остальной код настроен на квадратную рамку лица
+        if side >= min_size:
+            out.append((int(min(max(x + w / 2 - side / 2, 0), W - side)), int(min(max(y, 0), H - side)), side, side))
+    return out
+
+
 def find_cam(src, a, dur, cam):
     """Где вебка в этом клипе: [x, y, w, h] долями кадра. None: лица нет и окно вебки никто не настраивал."""
     from . import dialog
@@ -596,17 +615,14 @@ def find_cam(src, a, dur, cam):
 
 def face_center(src, a, b):
     """Где лицо в кадре (доли 0–1): медиана по 6 кадрам клипа. Окно не следит за лицом, а стоит на месте."""
-    import cv2
     d = max(b - a, 1)
     p = subprocess.run([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-ss", str(a), "-t", str(d), "-i", src,
                         "-vf", f"fps=6/{d},scale=640:360", "-pix_fmt", "gray", "-f", "rawvideo", "-"],
                        capture_output=True, **NO_WINDOW)
-    det = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
     pts = []
     for i in range(len(p.stdout) // (640 * 360)):
         img = np.frombuffer(p.stdout, np.uint8, 640 * 360, i * 640 * 360).reshape(360, 640)
-        f = det.detectMultiScale(img, 1.1, 5, minSize=(40, 40))
-        if len(f):
+        if f := face_boxes(img, 40):
             x, y, w, h = max(f, key=lambda r: r[2] * r[3])
             pts.append(((x + w / 2) / 640, (y + h / 2) / 360))
     return (float(np.median([q[0] for q in pts])), float(np.median([q[1] for q in pts]))) if pts else None

@@ -24,21 +24,16 @@ def _frames(src, a, dur, fps):
 
 def faces(src, a, dur):
     """Люди в кадре: [(x, y, w, h)] в точках 960×540, слева направо. Случайные срабатывания отсеяны."""
-    import cv2
-    det = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
-    side = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_profileface.xml")
     groups, n = [], 0
     for img in _frames(src, a, dur, 2):
         n += 1
-        found = list(det.detectMultiScale(img, 1.1, 6, minSize=(28, 28)))
-        found += list(side.detectMultiScale(img, 1.1, 6, minSize=(28, 28)))
-        found += [(W - x - w, y, w, h) for x, y, w, h in side.detectMultiScale(img[:, ::-1], 1.1, 6, minSize=(28, 28))]
+        found = core.face_boxes(img, 28)
         hit = set()
         for x, y, w, h in found:
             for g in groups:
                 gx, gy, gw, gh = g[-1]
                 if abs(x + w / 2 - gx - gw / 2) < gw * .8 and abs(y + h / 2 - gy - gh / 2) < gh * .8:
-                    if id(g) not in hit:  # одно лицо, найденное двумя детекторами, считаем один раз
+                    if id(g) not in hit:  # в одном кадре берём из группы только одно лицо
                         g.append((x, y, w, h))
                         hit.add(id(g))
                     break
