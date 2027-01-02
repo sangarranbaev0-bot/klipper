@@ -73,7 +73,7 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/esr.zip" https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip
           echo "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d *$RUNNER_TEMP/esr.zip" | sha256sum -c -
           mkdir -p klipper/bin
-          unzip -o -j "$RUNNER_TEMP/esr.zip" realesrgan-ncnn-vulkan.exe vcomp140.dll -d klipper/bin
+          python -c "import sys,zipfile;z=zipfile.ZipFile(sys.argv[1]);[z.extract(n,'klipper/bin') for n in ('realesrgan-ncnn-vulkan.exe','vcomp140.dll')]" "$RUNNER_TEMP/esr.zip"
       - name: Build
         shell: bash
         run: |
