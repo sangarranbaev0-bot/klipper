@@ -1,5 +1,5 @@
 """Улучшение качества готового клипа нейросетью Real-ESRGAN (ncnn, считает на видеокарте через Vulkan).
-Кадр уменьшается вдвое, нейросеть увеличивает его вчетверо и убирает шум и артефакты, затем он ужимается до исходного размера."""
+Кадр крупного клипа уменьшается вдвое, нейросеть увеличивает его вчетверо и убирает шум и артефакты, затем он ужимается до исходного размера."""
 import os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -35,7 +35,8 @@ def run(ffmpeg, src, dst, progress, cmd=None, encode=None, **popen):
         tmp = Path(tmp)
         for d in ("low", "in", "out"):
             (tmp / d).mkdir()
-        ff(["-i", str(src), "-an", "-vf", f"fps={fps},scale={w // 4 * 2}:{h // 4 * 2}", "-q:v", "2", str(tmp / "low" / "%06d.jpg")])
+        k = 2 if min(w, h) >= 900 else 1  # в маленьком ролике уменьшенный вдвое мелкий текст превращается в кашу
+        ff(["-i", str(src), "-an", "-vf", f"fps={fps},scale={w // k // 2 * 2}:{h // k // 2 * 2}", "-q:v", "2", str(tmp / "low" / "%06d.jpg")])
         frames = sorted((tmp / "low").iterdir())
         parts = []
         for start in range(0, len(frames), CHUNK):
