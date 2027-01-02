@@ -7,3 +7,4 @@ klipper/models/*
 !klipper/models/face_detection_yunet_*
 klipper/google_client.json
 klipper/bin/
+!klipper/models/enhance/

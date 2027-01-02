@@ -8,7 +8,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import aisetup, core, extras, filler, publish, safe, tiktok, watcher
+from . import aisetup, core, enhance, extras, filler, publish, safe, tiktok, watcher
 
 UI = Path(__file__).parent / "ui"
 OUT = Path.home() / "Videos" / "Klipper" if sys.platform == "win32" else Path.home() / "Movies" / "Klipper"
@@ -280,6 +280,39 @@ def rerender_clip(body):
     job["clips"] = [new if x is c else x for x in job["clips"]]
     watcher.made_add([new])
     return {"clip": new}
+
+
+ENH = {"state": "idle", "pct": 0, "err": ""}
+
+
+def enhance_clip(file):
+    """Запускает улучшение клипа в фоне. Оригинал остаётся в папке _original."""
+    if watcher.PUB_LOCK.locked():
+        raise ValueError("Идёт загрузка ролика: дождись конца и повтори")
+    if job.get("running") or ENH["state"] == "work":
+        raise ValueError("Идёт нарезка или другое улучшение, дождись конца")
+    c = find_clip(file)
+    f, mp = Path(c["file"]), meta_path(c)
+    meta = json.loads(mp.read_text("utf8"))
+    if meta.get("enhanced") == f.stat().st_size:
+        raise ValueError("Этот клип уже улучшен")
+
+    def work():
+        keep = f.parent / "_original" / f.name
+        keep.parent.mkdir(exist_ok=True)
+        shutil.copy2(f, keep)
+        enhance.run(core.ffmpeg_exe(), f, f, lambda x: ENH.update(pct=int(x * 100)), encode=core._run, **core.NO_WINDOW)
+        safe.write_json(mp, {**meta, "enhanced": f.stat().st_size})
+
+    def bg():
+        try:
+            exclusive(work)
+            ENH.update(state="done", pct=100)
+        except Exception as e:
+            ENH.update(state="error", err=safe.redact(e))
+    ENH.update(state="work", pct=0, err="")
+    threading.Thread(target=bg, daemon=True).start()
+    return dict(ENH)
 
 
 def make_cover(body):
@@ -1183,6 +1216,8 @@ class H(BaseHTTPRequestHandler):
             return self.send_json(style_video(body.get("path"), look) if isinstance(look, dict) else import_video(body.get("path")))
         if self.path == "/api/cover":
             return self.send_json(make_cover(body))
+        if self.path == "/api/enhance":
+            return self.send_json(enhance_clip(body["file"]) if body.get("file") else dict(ENH))
         if self.path == "/api/rerender_all":
             return self.send_json(rerender_all(body))
         if self.path == "/api/rerender":

@@ -85,6 +85,9 @@ def selftest():
         assert solver.core() and solver.lib()
         from klipper import adfind
         adfind._read(np.zeros((adfind.H, adfind.W, 3), np.uint8))
+        from klipper import enhance
+        if os.name == "nt":  # на сборочной машине нет видеокарты: проверяем, что всё на месте
+            assert enhance.tool() and (enhance.HERE / "models" / "enhance" / (enhance.MODEL + ".bin")).is_file()
         assert QuickJsRuntime(path=core.js_runtimes()["quickjs"]["path"]).info.supported
         if os.name == "nt":  # скрипт переноса на другой диск должен разбираться настоящим PowerShell
             from klipper import move

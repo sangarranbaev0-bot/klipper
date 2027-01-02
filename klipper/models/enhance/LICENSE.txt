@@ -1,0 +1,2 @@
+realesr-general-x4v3: Real-ESRGAN (c) 2021 Xintao Wang, BSD-3-Clause, https://github.com/xinntao/Real-ESRGAN
+Converted to ncnn with tools/convert_enhance_model.py. Runtime: realesrgan-ncnn-vulkan (MIT).
